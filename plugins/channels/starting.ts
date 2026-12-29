@@ -90,7 +90,7 @@ export const start = Effect.fnUntraced(function* (
 	if (run !== null) return yield* refuseReply(run, handle);
 	const ready = yield* kickoff.ready(handle);
 	return yield* Effect.gen(function* () {
-		const n = yield* kickoff.begin(message, by, ready);
+		const n = yield* kickoff.begin({ ...message, parts: labelled(message.parts, ready) }, by, ready);
 		if (n === "no-thread")
 			return yield* refusal(`channels: no thread ${message.root}`, { message: messages.message("threadGone") });
 		if (n === "full") return yield* full(ready.cap);
@@ -104,6 +104,10 @@ export const start = Effect.fnUntraced(function* (
 		return n;
 	}).pipe(background);
 });
+
+/** `parts` with the handle called by its name now: the page wrote its label, which the thread and the agent read. */
+const labelled = (parts: readonly SendPart[], { handle, name }: Ready): readonly SendPart[] =>
+	parts.map((part) => (Predicate.isString(part) || handlesIn([part])[0] !== handle ? part : { ...part, label: name }));
 
 /** Tries the run of thread `root` again, for `by`. */
 export const tryAgain = Effect.fnUntraced(function* (root: number, by: Author) {
@@ -173,9 +177,14 @@ export function sessionName(parts: readonly SendPart[], handle: string): string 
 	const line =
 		words
 			.split("\n")
-			.map((each) => each.replaceAll(/\s+/g, " ").trim())
-			// What is left before the words once the handle is taken out: "@builder, fix it", "ok @builder: go".
-			.map((each) => each.replace(/^[\s,:;.–-]+/, ""))
+			.map((each) => each.replaceAll(/\s+/g, " "))
+			// What the handle leaves behind it: "@builder, fix it", "ok @builder: go".
+			.map((each) =>
+				each
+					.replace(/^[\s,:;.–-]+/, "")
+					.replaceAll(/ ([,:;.])/g, "$1")
+					.trim(),
+			)
 			.find((each) => each !== "") ?? "";
 	if (line === "") return `@${handle}`;
 	return line.length <= NAME_MAX ? line : `${line.slice(0, NAME_MAX - 1).trimEnd()}…`;

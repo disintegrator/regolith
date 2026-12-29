@@ -1,0 +1,221 @@
+// Following a session, in memory: what is seen of it and what its transcript holds are the test's, and so is the clock,
+// so the plugin's waits cost nothing. What a real session shows is followed.test.ts's.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import type { ChannelId } from "../contract.ts";
+import { follow, Followed, type Sight, type Worker } from "../following.ts";
+import { LOOK_MS, QUIET_MS } from "../pace.ts";
+import type { FollowedRun } from "../run-rows.ts";
+
+type Summary = Extract<Sight, { kind: "known" }>["known"]["summary"];
+type Facts = NonNullable<Extract<Sight, { kind: "known" }>["known"]["facts"]>;
+
+const IDLE: Summary = { run: "idle", busy: 0, answeredAt: ids.epochMs(10) };
+const BUSY: Summary = { run: "busy", busy: 1, answeredAt: ids.epochMs(0) };
+const STOPPED: Summary = { ...IDLE, run: "stopped", reason: "aborted" };
+const FACTS: Facts = { active: false, wakeAt: null, open: [], at: ids.epochMs(20), incarnation: "i", told: 3 };
+const known = (summary: Summary, facts: Partial<Facts> | null = {}): Sight => ({
+	kind: "known",
+	known: { summary, facts: facts === null ? null : { ...FACTS, ...facts } },
+});
+
+/** A session under the test's hands, followed while `steps` run; what was written of its run. */
+async function followed(
+	steps: (session: {
+		readonly see: (sight: Sight) => Effect.Effect<void>;
+		readonly wait: (ms: number) => Effect.Effect<void>;
+		readonly written: string[];
+		readonly ended: Effect.Effect<boolean>;
+		state: {
+			worker: Worker;
+			taken: boolean;
+			asked: number;
+			standing: FollowedRun["standing"];
+			wakes: number;
+			newer: boolean;
+		};
+	}) => Effect.Effect<void>,
+) {
+	const written: string[] = [];
+	const state = {
+		worker: "alive" as Worker,
+		taken: true,
+		asked: 1,
+		standing: "working" as FollowedRun["standing"],
+		wakes: 0,
+		newer: false,
+	};
+	await Effect.runPromise(
+		Effect.gen(function* () {
+			const sights = yield* Queue.unbounded<Sight>();
+			const run = Effect.sync(() => ({
+				channel: "c" as ChannelId,
+				root: 1,
+				standing: state.standing,
+				startedWith: 1,
+				asked: state.asked,
+				settledUpTo: 0,
+			}));
+			const session = Followed.of({
+				run,
+				sights: Stream.fromQueue(sights),
+				open: (requests) => Stream.succeed(requests.length),
+				hasTaken: () => Effect.sync(() => state.taken),
+				takenUp: () => Effect.sync(() => void (state.asked = 0)),
+				started: () => Effect.sync(() => void (state.standing = "working")),
+				stand: (standing, reason) =>
+					Effect.sync(() => {
+						if (state.newer) return false;
+						const waits = state.asked === 0 || standing === "working" ? "" : " (waiting)";
+						written.push(`${standing}${reason === "" ? "" : ` ${reason}`}${waits}`);
+						return true;
+					}),
+				shut: Effect.sync(() => void written.push("shut")),
+				worker: Effect.sync(() => state.worker),
+				wake: Effect.sync(() => {
+					state.wakes++;
+				}),
+			});
+			const fiber = yield* Effect.forkChild(Effect.provideService(follow(false), Followed, session));
+			yield* steps({
+				// The follower's own turns, of which a sight takes several.
+				see: (sight) =>
+					Queue.offer(sights, sight).pipe(Effect.andThen(Effect.repeat(Effect.yieldNow, { times: 50 }))),
+				wait: (ms) => TestClock.adjust(ms),
+				written,
+				ended: Effect.sync(() => fiber.pollUnsafe() !== undefined),
+				state,
+			});
+			yield* Fiber.interrupt(fiber);
+		}).pipe(Effect.provide(TestClock.layer())),
+	);
+}
+
+describe("settled", () => {
+	it("only once it was quiet long enough", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, wait, written, ended }) {
+				yield* see(known(IDLE));
+				yield* wait(QUIET_MS - 1);
+				assert.deepEqual(written, []);
+				yield* see(known(BUSY));
+				yield* see(known(IDLE));
+				yield* wait(QUIET_MS - 1);
+				assert.deepEqual(written, ["working 0 0"]);
+				yield* wait(1);
+				assert.deepEqual(written, ["working 0 0", "settled"]);
+				assert.ok(yield* ended);
+			}),
+		));
+
+	it("not by facts that are older than the last ones told", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, wait, written, ended, state }) {
+				state.newer = true;
+				yield* see(known(IDLE));
+				yield* wait(QUIET_MS);
+				assert.equal(yield* ended, false);
+				state.newer = false;
+				yield* see(known(IDLE, { told: 4 }));
+				yield* wait(QUIET_MS);
+				assert.deepEqual(written, ["settled"]);
+			}),
+		));
+});
+
+describe("a message the agent hasn't taken up", () => {
+	it("keeps a session that is quiet at work for as long as that may be a delay, and then waits", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, wait, written, state }) {
+				state.taken = false;
+				yield* see(known(IDLE));
+				yield* wait(QUIET_MS - 1);
+				assert.deepEqual(written, []);
+				yield* wait(1);
+				assert.deepEqual(written, ["settled (waiting)"]);
+			}),
+		));
+
+	it("behind a Stop is said to wait, and the run to have stopped", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, wait, written, state }) {
+				state.taken = false;
+				yield* see(known(STOPPED));
+				assert.deepEqual(written, []);
+				yield* wait(QUIET_MS);
+				assert.deepEqual(written, ["stopped aborted (waiting)"]);
+			}),
+		));
+
+	it("is looked for no more once it is found, and a Stop is said at once", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, written, state }) {
+				yield* see(known(STOPPED));
+				assert.deepEqual(written, ["stopped aborted"]);
+				assert.equal(state.asked, 0);
+			}),
+		));
+});
+
+describe("a run that could not start", () => {
+	it("stays so, unless its message is in the transcript after all", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, written, state, ended }) {
+				Object.assign(state, { standing: "could-not-start", taken: false });
+				yield* see(known(BUSY, { active: true }));
+				assert.deepEqual([written, state.standing, yield* ended], [[], "could-not-start", true]);
+			}),
+		));
+
+	it("is at work once its message is found there", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, written, state }) {
+				Object.assign(state, { standing: "could-not-start" });
+				yield* see(known(BUSY, { active: true }));
+				assert.deepEqual([written, state.standing], [["working 0 0"], "working"]);
+			}),
+		));
+});
+
+describe("a worker that is not there while the run is at work", () => {
+	it("is started again, looked for only now and then", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, wait, state }) {
+				yield* see(known(BUSY, { active: true }));
+				state.worker = "none";
+				yield* wait(LOOK_MS - 1);
+				assert.equal(state.wakes, 0);
+				yield* wait(1);
+				assert.equal(state.wakes, 1);
+				state.worker = "alive";
+				yield* wait(LOOK_MS * 3);
+				assert.equal(state.wakes, 1);
+			}),
+		));
+
+	it("is not looked for while a person is asked", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, wait, written, state }) {
+				state.worker = "none";
+				yield* see(known(BUSY, { open: [{ request: "r", type: "t" }] }));
+				yield* wait(LOOK_MS * 2);
+				assert.deepEqual([written, state.wakes], [["needs-you 1 0 (waiting)"], 0]);
+			}),
+		));
+
+	it("that can't run fails it, after one try", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, wait, written, state, ended }) {
+				yield* see(known(BUSY, { active: true }));
+				state.worker = "failed";
+				yield* wait(LOOK_MS);
+				assert.deepEqual([written.at(-1), state.wakes, yield* ended], ["failed worker (waiting)", 1, true]);
+			}),
+		));
+});

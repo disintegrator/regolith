@@ -28,7 +28,8 @@ import { type ChannelId, ChannelKind, type HandleId, HandleMention, type RunCard
 import { world } from "./world.ts";
 
 const REPOSITORY = await pluginRepository("channels");
-export const QUIET = 150;
+// Longer than a busy machine takes from a person's answer to the run it starts.
+export const QUIET = 300;
 await writeFile(
 	join(REPOSITORY, "plugins/channels/pace.ts"),
 	[`QUIET_MS = ${QUIET}`, "LOOK_MS = 200", "DELIVERY_MS = 5000", "AGAIN_MS = [50, 100]", "ACCESS_MS = 2000"]
@@ -47,7 +48,7 @@ export async function runs({ idleMs = 60_000, plugins = [] as readonly string[] 
 	const as = async <T>(who: PiRoamPrincipal, run: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> =>
 		(await server.client(who, context)).root(run, context);
 	const asServer = <T>(run: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> => server.host.root(run, context);
-	const held = (ctx: Ctx<PiRoamPrincipal>, channel: ChannelId = w.channel, workspace = w.project) =>
+	const held = (ctx: Ctx<PiRoamPrincipal>, channel: ChannelId, workspace = w.project) =>
 		ctx.get(ChannelKind.contract, { workspace, thing: channel });
 	/** A handle in the project whose model answers with `answers` in turn. */
 	const handle = async (name: string, answers: readonly string[], instructions = ""): Promise<HandleId> => {
@@ -57,63 +58,69 @@ export async function runs({ idleMs = 60_000, plugins = [] as readonly string[] 
 	};
 	const at = (id: HandleId, label = "builder"): SendPart =>
 		mentionPart(HandleMention, { workspace: w.project, thing: id }, label);
-	/** Posts as a person does, over their own link. */
-	const post = (
-		parts: readonly SendPart[],
-		{ root = 0, who = by as PiRoamPrincipal, channel = w.channel, workspace = w.project } = {},
-	): Promise<number> =>
-		as(who, async (ctx) =>
-			withTicks(await held(ctx, channel, workspace), "write")!.post(
-				{ root, parts: [...parts], audience: "everyone" },
-				ctx,
-			),
-		);
-	/** The run of thread `root`, once `done`. */
-	const run = (root: number, done: (card: RunCard) => boolean, what: string, channel = w.channel): Promise<RunCard> =>
-		as(by, async (ctx) => {
-			const { runs } = await held(ctx, channel);
-			const found = (rows: readonly RunCard[]) => rows.find((card) => card.root === root);
-			const { rows } = await until(
-				runs!,
-				(list) => {
-					const card = found(list.rows);
-					return card !== undefined && done(card);
-				},
-				within(what, ctx),
+	/** What is done in one channel. */
+	const inside = (channel: ChannelId) => {
+		/** Posts as a person does, over their own link. */
+		const post = (
+			parts: readonly SendPart[],
+			{ root = 0, who = by as PiRoamPrincipal, from = w.project } = {},
+		): Promise<number> =>
+			as(who, async (ctx) =>
+				withTicks(await held(ctx, channel, from), "write")!.post(
+					{ root, parts: [...parts], audience: "everyone" },
+					ctx,
+				),
 			);
-			return found(rows)!;
-		});
-	const standing = (root: number, wanted: RunCard["standing"]) =>
-		run(root, (card) => card.standing === wanted, `the run of thread ${root} to be ${wanted}`);
-	/** Every standing of thread `root`'s run from now on, until `stop`. */
-	const record = async (root: number) => {
-		const seen: string[] = [];
-		const end = Promise.withResolvers<void>();
-		const ready = Promise.withResolvers<void>();
-		const recording = as(by, async (ctx) => {
-			const watch = await (await held(ctx)).runs!.watch(ctx);
-			const see = (rows: readonly RunCard[]) => {
-				const card = rows.find((each) => each.root === root);
-				if (card !== undefined && seen.at(-1) !== card.standing) seen.push(card.standing);
-			};
-			see(watch.value.rows);
-			watch.start(async (call) => {
-				if (call.kind === "value") see(call.value.rows);
+		/** The run of thread `root`, once `done`. */
+		const run = (root: number, done: (card: RunCard) => boolean, what: string): Promise<RunCard> =>
+			as(by, async (ctx) => {
+				const { runs } = await held(ctx, channel);
+				const found = (rows: readonly RunCard[]) => rows.find((card) => card.root === root);
+				const { rows } = await until(
+					runs!,
+					(list) => {
+						const card = found(list.rows);
+						return card !== undefined && done(card);
+					},
+					within(what, ctx),
+				);
+				return found(rows)!;
 			});
-			ready.resolve();
-			await end.promise;
-			await watch.stop();
-		});
-		await ready.promise;
-		return {
-			seen,
-			stop: async () => {
-				end.resolve();
-				await recording;
-				return seen;
-			},
+		const standing = (root: number, wanted: RunCard["standing"]) =>
+			run(root, (card) => card.standing === wanted, `the run of thread ${root} to be ${wanted}`);
+		/** Every standing of thread `root`'s run from now on, until `stop`. */
+		const record = async (root: number) => {
+			const seen: string[] = [];
+			const end = Promise.withResolvers<void>();
+			const ready = Promise.withResolvers<void>();
+			const recording = as(by, async (ctx) => {
+				const watch = await (await held(ctx, channel)).runs!.watch(ctx);
+				const see = (rows: readonly RunCard[]) => {
+					const card = rows.find((each) => each.root === root);
+					if (card !== undefined && seen.at(-1) !== card.standing) seen.push(card.standing);
+				};
+				see(watch.value.rows);
+				watch.start(async (call) => {
+					if (call.kind === "value") see(call.value.rows);
+				});
+				ready.resolve();
+				await end.promise;
+				await watch.stop();
+			});
+			await ready.promise;
+			return {
+				seen,
+				stop: async () => {
+					end.resolve();
+					await recording;
+					return seen;
+				},
+			};
 		};
+		return { channel, post, run, standing, record };
 	};
+	/** A channel of a test's own on the file's server. */
+	const room = async (name = "room", place = w.project) => inside(await w.makeChannel(name, place));
 	/** The entries of `session`'s main conversation, oldest first. */
 	const entries = (session: SessionId): Promise<EntryRecord[]> =>
 		asServer(async (ctx) => {
@@ -131,10 +138,7 @@ export async function runs({ idleMs = 60_000, plugins = [] as readonly string[] 
 		held,
 		handle,
 		at,
-		post,
-		run,
-		standing,
-		record,
+		room,
 		entries,
 		server: () => server,
 		restart: async () => {

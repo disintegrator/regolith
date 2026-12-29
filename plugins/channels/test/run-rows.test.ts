@@ -1,0 +1,133 @@
+// What is stored of runs: the cap, who is first in a thread, and that nothing comes back to a channel that is gone.
+// `kindServer`: the store alone, without a session.
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { BACKGROUND_CONTEXT as context, type PersonId, type Reference } from "@earendil-works/pi-roam/v1";
+import { ids, type KindServer, kindServer } from "@earendil-works/pi-roam/v1/testing";
+import { type ChannelId, ChannelKind } from "../contract.ts";
+import { channelsPlugin } from "../plugin.ts";
+import channelsServer from "../server.ts";
+import { ChannelStore } from "../store.ts";
+
+const ANN = { person: "p1" as PersonId, name: "Ann" };
+const SESSION = ids.session("01900000-0000-7000-8000-000000000001");
+
+let k: KindServer<typeof ChannelKind>;
+let channel: ChannelId;
+beforeEach(async () => {
+	const root = fileURLToPath(new URL("../", import.meta.url));
+	k = await kindServer({ name: channelsPlugin.name, root, server: channelsServer }, ChannelKind, context);
+	channel = await k.thingIn(k.pi, "general");
+});
+afterEach(() => k.close());
+
+type Store = Reference<typeof ChannelStore>;
+const store = <T>(run: (held: Store, ctx: Parameters<Store["newest"]>[1]) => Promise<T>): Promise<T> =>
+	k.host.root(async (ctx) => run(await ctx.get(ChannelStore, {}), ctx), context);
+const message = (root: number) => ({
+	channel,
+	root,
+	author: { kind: "person", ...ANN } as const,
+	kind: "said" as const,
+	parts: ["go"],
+	audience: "everyone" as const,
+	answer: null,
+});
+const begin = (root = 0, cap = 5) =>
+	store((held, ctx) =>
+		held.begin(
+			{ message: message(root), beginning: { handle: "h", handleName: "builder", startedBy: ANN, cap } },
+			ctx,
+		),
+	);
+const cards = () => store(async (held, ctx) => (await held.runs.of.page({ channel }, 100, ctx)).items);
+const messages = () => store(async (held, ctx) => (await held.top.of.page({ channel }, 100, ctx)).items.length);
+
+it("a channel takes five runs at once, and the sixth is stored with neither run nor message", async () => {
+	const begun = await Promise.all(Array.from({ length: 7 }, () => begin()));
+	assert.deepEqual(begun.map((each) => (each.kind === "begun" ? each.kind : each.why)).toSorted(), [
+		...Array.from({ length: 5 }, () => "begun"),
+		"full",
+		"full",
+	]);
+	assert.deepEqual([(await cards()).length, await messages()], [5, 5]);
+	await store((held, ctx) => held.couldNotStart({ channel, root: 1, reason: "refused" }, ctx));
+	assert.equal((await begin()).kind, "begun", "one that could not start takes no place");
+});
+
+it("a thread has one run: of two at once the second is told so", async () => {
+	await store((held, ctx) => held.add(message(0), ctx));
+	const both = await Promise.all([begin(1), begin(1)]);
+	assert.deepEqual(both, [
+		{ kind: "begun", n: 2 },
+		{ kind: "not", why: "has-run" },
+	]);
+	assert.deepEqual(
+		(await cards()).map(({ root, startedWith }) => [root, startedWith]),
+		[[1, 2]],
+	);
+});
+
+it("a run that could not start begins again once, under the cap", async () => {
+	await begin();
+	const again = (cap: number) => store((held, ctx) => held.beginAgain({ channel, root: 1, cap }, ctx));
+	assert.equal(await again(5), "not-waiting");
+	await store((held, ctx) => held.couldNotStart({ channel, root: 1, reason: "refused" }, ctx));
+	await begin();
+	assert.equal(await again(1), "full");
+	assert.deepEqual(await Promise.all([again(2), again(2)]), ["begun", "not-waiting"]);
+});
+
+it("where a run stands is not written by facts older than the last ones told", async () => {
+	await begin();
+	const stand = (told: number) =>
+		store((held, ctx) => held.stand({ session: SESSION, standing: "settled", reason: "", told }, ctx));
+	await store(async (held, ctx) => {
+		await held.link({ channel, root: 1, session: SESSION }, ctx);
+		await held.queue({ channel, root: 1, n: 1, whenBusy: "followUp" }, ctx);
+		await held.delivered({ channel, root: 1, n: 1 }, ctx);
+		const now = { active: true, wakeAt: null, open: [], at: ids.epochMs(1) };
+		await held.tell({ session: SESSION, incarnation: "i", now }, ctx);
+	});
+	assert.equal(await stand(0), false);
+	assert.equal((await cards())[0]?.standing, "working");
+	assert.equal(await stand(1), true);
+	assert.equal((await cards())[0]?.standing, "settled");
+});
+
+it("a channel deleted while a run starts gets no rows back", async () => {
+	await begin();
+	const left = await store(async (held, ctx) => {
+		await held.clear({ channel }, ctx);
+		await held.link({ channel, root: 1, session: SESSION }, ctx);
+		await held.queue({ channel, root: 1, n: 1, whenBusy: "followUp" }, ctx);
+		await held.couldNotStart({ channel, root: 1, reason: "refused" }, ctx);
+		await held.delivered({ channel, root: 1, n: 1 }, ctx);
+		await held.notDelivered({ channel, root: 1, n: 1, reason: "no-send" }, ctx);
+		await held.stand({ session: SESSION, standing: "settled", reason: "", told: 0 }, ctx);
+		const now = { active: true, wakeAt: null, open: [], at: ids.epochMs(1) };
+		await held.tell({ session: SESSION, incarnation: "i", now }, ctx);
+		return {
+			facts: (await held.facts.of.page({ session: SESSION }, 1, ctx)).items,
+			waiting: (await held.waiting.all.page({}, 1, ctx)).items,
+		};
+	});
+	assert.deepEqual([await cards(), await messages(), left], [[], 0, { facts: [], waiting: [] }]);
+});
+
+it("the thread handed over is its newest hundred messages, and how many more there are", async () => {
+	await store(async (held, ctx) => {
+		for (let n = 1; n <= 105; n++) await held.add(message(n === 1 ? 0 : 1), ctx);
+	});
+	await begin(1);
+	const letter = await store(async (held, ctx) => {
+		await held.link({ channel, root: 1, session: SESSION }, ctx);
+		await held.queue({ channel, root: 1, n: 106, whenBusy: "followUp" }, ctx);
+		return held.letter({ channel, n: 106 }, ctx);
+	});
+	assert.deepEqual(
+		[letter?.before.length, letter?.before[0]?.n, letter?.before.at(-1)?.n, letter?.earlier],
+		[100, 6, 105, 5],
+	);
+});

@@ -1,0 +1,95 @@
+// Delivering a message, in memory: what fails, and when, is the test's, and so is the clock.
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { forbidden, type PersonId } from "@earendil-works/pi-roam/v1";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import { RoamError } from "../../../shared/roam.ts";
+import type { ChannelId } from "../contract.ts";
+import { deliver, type Letter, Mail } from "../delivering.ts";
+import { ACCESS_MS, AGAIN_MS, DELIVERY_MS } from "../pace.ts";
+
+const [ANN, BEN, CARL] = ["ann", "ben", "carl"] as PersonId[] as [PersonId, PersonId, PersonId];
+const LETTER: Letter = {
+	channel: "c" as ChannelId,
+	channelName: "general",
+	root: 1,
+	n: 4,
+	session: ids.session("s"),
+	author: { person: ANN, name: "Ann" },
+	whenBusy: "followUp",
+	words: "go",
+	before: [
+		{ n: 1, name: "Ben", words: "From Ben", person: BEN },
+		{ n: 2, name: "Carl", words: "From Carl", person: CARL },
+		{ n: 3, name: "", words: "From an agent", person: null },
+	],
+	earlier: 5,
+};
+const down = Effect.fail(new RoamError({ cause: new Error("down") }));
+
+/** Delivers the letter through `over` and the clock's whole run; what came of it. */
+async function delivered(over: Partial<Mail["Service"]> = {}) {
+	const came: string[] = [];
+	let sent = "";
+	const mail = Mail.of({
+		maySend: () => Effect.succeed(true),
+		lost: () => Effect.never,
+		isArchived: () => Effect.succeed(false),
+		send: (_letter, text) => Effect.sync(() => void (sent = text)),
+		delivered: () => Effect.sync(() => void came.push("delivered")),
+		notDelivered: (_letter, reason) => Effect.sync(() => void came.push(reason)),
+		...over,
+	});
+	await Effect.runPromise(
+		Effect.gen(function* () {
+			const fiber = yield* Effect.forkChild(Effect.provideService(deliver(LETTER), Mail, mail));
+			for (let at = 0; at < 10; at++) yield* TestClock.adjust(DELIVERY_MS);
+			yield* Fiber.join(fiber);
+		}).pipe(Effect.provide(TestClock.layer())),
+	);
+	return { came, sent };
+}
+
+it("hands over only the words of people who may send there, an unanswered question counting as no", async () => {
+	const { came, sent } = await delivered({
+		maySend: (_session, person) =>
+			person === CARL ? Effect.succeed(true).pipe(Effect.delay(ACCESS_MS + 1)) : Effect.succeed(true),
+	});
+	assert.deepEqual(came, ["delivered"]);
+	assert.ok(sent.includes("From Ben"));
+	assert.ok(!sent.includes("From Carl") && !sent.includes("From an agent"));
+	assert.match(sent, /left-out="7"/);
+});
+
+it("is tried again when the session couldn't be reached, and given up after the last try", async () => {
+	let tries = 0;
+	const failing = (times: number) => () => Effect.suspend(() => (++tries <= times ? down : Effect.void));
+	assert.deepEqual((await delivered({ send: failing(AGAIN_MS.length) })).came, ["delivered"]);
+	tries = 0;
+	assert.deepEqual((await delivered({ send: failing(99) })).came, ["unreachable"]);
+	assert.equal(tries, AGAIN_MS.length + 1);
+	assert.deepEqual((await delivered({ send: () => Effect.never })).came, ["unreachable"], "each try has its limit");
+});
+
+it("is not tried again once Pi Roam refused it", async () => {
+	let tries = 0;
+	const send = () =>
+		Effect.suspend(() => {
+			tries++;
+			return Effect.fail(new RoamError({ cause: forbidden("no") }));
+		});
+	assert.deepEqual([(await delivered({ send })).came, tries], [["unreachable"], 1]);
+});
+
+it("is not placed for someone who may not send there, or no longer may, nor in an archived session", async () => {
+	const never = () => Effect.die("sent");
+	const maySend = () => Effect.succeed(false);
+	assert.deepEqual((await delivered({ maySend, send: never })).came, ["no-send"]);
+	assert.deepEqual((await delivered({ maySend, send: never, isArchived: () => Effect.succeed(true) })).came, [
+		"archived",
+	]);
+	assert.deepEqual((await delivered({ lost: () => Effect.void, send: () => Effect.never })).came, ["no-send"]);
+});

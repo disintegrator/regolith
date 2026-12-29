@@ -157,7 +157,8 @@ const sessionSeen = Effect.fnUntraced(function* (
 		);
 		const known = Stream.zipLatest(summary, valuesOf(facts)).pipe(
 			Stream.flatMap(([now, told]) =>
-				now === null
+				// Its worker may still tell something as it ends.
+				now === null || place.state.value.kind === "failed"
 					? Stream.empty
 					: Stream.succeed<Sight>({ kind: "known", known: { summary: now, facts: told } }),
 			),
