@@ -1,17 +1,17 @@
-// Two posts at once: the channel's row ends at the newer one, whichever publication is slower. In memory, where the test
-// says which that is.
+// Publishing the channels' rows. In memory, where the test says which publication is slower and which one fails.
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { ChannelRows, inTurn } from "../channel-row.ts";
+import { ChannelRows, inTurn, publishAll } from "../channel-row.ts";
+import { refusal } from "../../../shared/roam.ts";
 import type { ChannelId, ChannelSummary } from "../contract.ts";
 
 const CHANNEL = "c1" as ChannelId;
 
-it("a slower publication never takes the row back", async () => {
+it("of two at once, the slower publication never takes the row back", async () => {
 	let stored = 1;
 	let said: ChannelSummary | null = null;
 	const publish = inTurn();
@@ -39,4 +39,28 @@ it("a slower publication never takes the row back", async () => {
 		}),
 	);
 	assert.deepEqual(said, { newest: 2, needsYou: 0 });
+});
+
+it("a channel that fails at the start is reported, and those after it are published", async (t) => {
+	const reported = t.mock.method(console, "error", () => {});
+	const said: string[] = [];
+	const rows = ChannelRows.of({
+		spoken: Effect.succeed(["bad", "good"] as ChannelId[]),
+		newest: () => Effect.succeed({ n: 1, at: ids.epochMs(1) }),
+		said: (channel) => (channel === "bad" ? Effect.fail(refusal("unreadable")) : Effect.succeed(null)),
+		say: (channel) => Effect.sync(() => void said.push(channel)),
+	});
+	await Effect.runPromise(publishAll(inTurn()).pipe(Effect.provideService(ChannelRows, rows)));
+	assert.deepEqual(said, ["good"]);
+	assert.equal(reported.mock.callCount(), 1);
+});
+
+it("nothing is said of a channel that has no row: it is archived, or gone", async () => {
+	const rows = ChannelRows.of({
+		spoken: Effect.succeed([CHANNEL]),
+		newest: () => Effect.succeed({ n: 1, at: ids.epochMs(1) }),
+		said: () => Effect.undefined,
+		say: () => Effect.die(new Error("said")),
+	});
+	await Effect.runPromise(inTurn()(CHANNEL).pipe(Effect.provideService(ChannelRows, rows)));
 });

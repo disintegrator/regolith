@@ -2,12 +2,14 @@
 // store at its turn: so the last one says what is newest, whichever post was first to ask. At the host's start each
 // channel's row is compared with the store, for a post whose publication a crash took.
 import {
+	BACKGROUND_CONTEXT,
 	type EpochMs,
 	type FacetHost,
 	method,
 	obj,
 	type PiRoamPrincipal,
 	type Reference,
+	reportError,
 } from "@earendil-works/pi-roam/v1";
 import { setRowFacts, Things } from "@earendil-works/pi-roam/v1/server";
 import * as Context from "effect/Context";
@@ -49,6 +51,17 @@ export function inTurn() {
 	return (channel: ChannelId) => turn.withPermit(publishRow(channel));
 }
 
+/** Publishes every channel anything was said in. One that fails is reported, and keeps no other from its turn. */
+export const publishAll = Effect.fnUntraced(function* (publish: ReturnType<typeof inTurn>) {
+	const { spoken } = yield* ChannelRows;
+	for (const channel of yield* spoken)
+		yield* publish(channel).pipe(
+			Effect.catch(({ cause }) =>
+				Effect.sync(() => reportError(`channels: the row of ${channel}`, cause, BACKGROUND_CONTEXT)),
+			),
+		);
+});
+
 export const ChannelRow = channelsPlugin.local("row", {
 	version: 1,
 	params: {},
@@ -60,11 +73,7 @@ export function serveChannelRow(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(ChannelRow, (_params, self) => {
 		const rows = channelRows(self.get(ChannelStore, {}), self.get(Things, {}));
 		const publish = inTurn();
-		const publishAll = Effect.gen(function* () {
-			const { spoken } = yield* ChannelRows;
-			for (const channel of yield* spoken) yield* publish(channel);
-		});
-		self.onLive((ctx) => runRoam(Effect.provideService(publishAll, ChannelRows, rows), ctx));
+		self.onLive((ctx) => runRoam(publishAll(publish).pipe(Effect.provideService(ChannelRows, rows)), ctx));
 		return {
 			publish: ({ channel }, ctx) =>
 				runRoam(publish(channel).pipe(Effect.as(null), Effect.provideService(ChannelRows, rows)), ctx),
