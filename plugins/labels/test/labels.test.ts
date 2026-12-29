@@ -2,7 +2,6 @@
 // and deleted. In a real browser, on a real Pi with this plugin.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, MyMarks, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { MyPreferences } from "@earendil-works/pi-roam/v1/preferences";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
@@ -16,9 +15,10 @@ import {
 	thingsStore,
 	type Viewport,
 } from "@earendil-works/pi-roam/v1/testing";
+import { pluginRepository } from "../../../shared/testing.ts";
 import { type Label, Labelled, Labels, SessionLabels } from "../contract.ts";
 
-const PLUGIN = fileURLToPath(new URL("../", import.meta.url));
+const REPOSITORY = await pluginRepository("labels");
 
 let page: OpenedPage | undefined;
 afterEach(async () => {
@@ -28,7 +28,7 @@ afterEach(async () => {
 
 /** The coding app with two sessions, Alpha and Beta. */
 async function opened(viewport: Viewport, colorScheme: "light" | "dark" = "light") {
-	page = await openPage({ plugins: [PLUGIN], as: owner, viewport, colorScheme }, context);
+	page = await openPage({ plugins: [REPOSITORY], as: owner, viewport, colorScheme }, context);
 	const { server, as, browser } = page;
 	const things = await thingsStore(server.host, context);
 	const make = (name: string): Promise<WorkspaceId> =>
@@ -45,6 +45,8 @@ async function opened(viewport: Viewport, colorScheme: "light" | "dark" = "light
 	const alpha = await make("Alpha");
 	const beta = await make("Beta");
 	await page.open("/?app=pi.coding.app");
+	// A plugin that didn't build is left out, and each wait for it would run to the test's timeout.
+	assert.deepEqual(server.errors, []);
 	return { page, browser, make, alpha, beta };
 }
 

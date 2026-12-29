@@ -11,8 +11,9 @@ import {
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useId, useState } from "react";
-import { COLORS, ICONS, type Label, NAME_MAX, newLabelId } from "./contract.ts";
+import { COLORS, ICONS, type Label, NAME_MAX } from "./contract.ts";
 import { LABEL_ICONS } from "./icons.tsx";
+import type { LabelDraft } from "./labelling.ts";
 import styles from "./labels.module.css";
 import { COLOR_NAMES, ICON_NAMES, messages } from "./messages.ts";
 
@@ -26,7 +27,7 @@ export function LabelForm({
 	/** The label to change; left out, a new one. */
 	readonly label: Label | undefined;
 	readonly labels: readonly Label[];
-	readonly onSave: (label: Label, ctx: Context) => Promise<void>;
+	readonly onSave: (draft: LabelDraft, ctx: Context) => Promise<void>;
 	readonly onRemove: (label: Label, ctx: Context) => Promise<void>;
 	readonly onCancel: () => void;
 }) {
@@ -43,7 +44,7 @@ export function LabelForm({
 	const taken = labels.some((other) => other.id !== label?.id && other.name.toLowerCase() === trimmed.toLowerCase());
 	const canSave = trimmed !== "" && !taken;
 	const save = () => {
-		if (canSave) void action.run((ctx) => onSave({ id: label?.id ?? newLabelId(), name: trimmed, color, icon }, ctx));
+		if (canSave) void action.run((ctx) => onSave({ name: trimmed, color, icon }, ctx));
 	};
 	return (
 		<div className={styles.form}>

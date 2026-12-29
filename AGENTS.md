@@ -18,3 +18,35 @@ the docs tool, and in `node_modules/@earendil-works/pi-roam/docs/`. The built-in
 - Once a plugin has run in Pi, change its stored data only with a version bump and a migration (`pi:data`).
 - `pi-roam plugin check` warns that a `contract.ts` is not in `exports`. Ignore it: these plugins are not published.
 - Applying loads every pending edit into the Pi people are using. Run the checks first.
+
+# Learning more about Effect
+
+This repository uses the Effect Typescript library.
+
+Before writing any Effect code, first read `node_modules/effect/AGENTS.md`
+**completely**, and follow the links in the file when required.
+
+If you need to learn more about particular Effect apis and concepts that the
+guide doesn't cover, search through the source code in `node_modules/effect/src`.
+
+## Effect in these plugins
+
+Write plugins in Effect. Where this differs from Effect's guide, this wins:
+
+- Import modules, `import * as Effect from "effect/Effect"`, never the root `"effect"` as the guide's examples do: the
+  root loads a module that reads `import.meta`, and Pi refuses to build the plugin.
+- What a plugin does goes in Effects over a `Context.Service`; Pi's hooks and facets only supply the service and run
+  the Effect. `plugins/labels` is the model: `labelling.ts` the Effects, `label-store.ts` the service made of hooks.
+- Cross between the two with `shared/roam.ts`, never a bare `Effect.runPromise`: `runRoam(effect, ctx)` where Pi wants a
+  promise, `fromRoam((ctx) => …)` for a call of Pi's, `refusal(…)` for an error whose words the person reads. They
+  carry cancellation, and Pi's own errors, across.
+- Contracts, preferences, marks and stored values keep Pi's schemas (`obj`, `str`, …): Pi takes no other. `Schema` is
+  for everything else that comes from outside.
+- Views stay React, and pure functions stay plain functions. Don't use `effect/ui`.
+- A page downloads what its plugin imports. Check the size before adding a large module to a `web.tsx`.
+- Tests use `node:test`, not `@effect/vitest`: run the Effect in the test, its services in memory.
+- A test that opens the whole app loads the plugin with `pluginRepository("<name>")` (`shared/testing.ts`). From the
+  plugin's own folder, `shared/` and `effect` aren't found.
+- `effect` is in `dependencies`, since plugins bundle it. Add other `@effect/*` packages at the same version.
+- oxlint runs through `effect-tsgo`, which has the Effect rules; plain `oxlint` can't read `.oxlintrc.json`. Before
+  raising `oxlint`, `oxlint-tsgolint` or `typescript`, check that `@effect/tsgo` supports the version (its README).

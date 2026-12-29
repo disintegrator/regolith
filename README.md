@@ -5,6 +5,8 @@
 Each folder in `plugins/` is one plugin, named `regolith.<folder>`. Pi loads the repository as one source, and each
 plugin can be turned on and off by itself.
 
+The plugins are written in [Effect](https://effect.website). `shared/roam.ts` is the bridge between it and Pi Roam.
+
 ## Set up
 
 ```sh
@@ -25,7 +27,7 @@ real thing.
 ## Check
 
 ```sh
-npm run lint:fix    # oxlint
+npm run lint:fix    # oxlint, with Effect's rules
 npm run format      # oxfmt
 npm run check       # TypeScript, oxlint, oxfmt and Pi Roam's own plugin rules; fails while there are no plugins
 npm test            # server tests
