@@ -12,9 +12,11 @@ import { IconButton } from "@earendil-works/elanor-react";
 import { ArrowDownwardIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { TranscriptColumn } from "@earendil-works/pi-roam/v1/web/transcript";
 import {
+	createContext,
 	type ReactNode,
 	type Ref,
 	useCallback,
+	useContext,
 	useEffect,
 	useImperativeHandle,
 	useLayoutEffect,
@@ -61,6 +63,16 @@ const AT_END = 4;
 const AHEAD = 1.5;
 /** How many rows on screen are kept in mind: the first can go. */
 const KEPT_ROWS = 3;
+
+const KeepPlace = createContext<() => void>(() => {});
+
+/**
+ * Keeps the reader's row where it is, also at the list's end: a row calls it right before it unfolds. The end would
+ * otherwise stay in place, and what is being read go up.
+ */
+export function useKeepPlace(): () => void {
+	return useContext(KeepPlace);
+}
 
 type KeptRow = { readonly element: HTMLElement; readonly top: number };
 
@@ -159,6 +171,8 @@ export function MessageList<Row>(props: MessageListProps<Row>) {
 			const kept = own.kept.find(({ element }) => element.isConnected);
 			const moved = kept === undefined ? 0 : topIn(list, kept.element) - kept.top;
 			if (Math.abs(moved) >= 0.5) list.scrollTop += moved;
+			// Still at the end after a row unfolded: it follows again.
+			state.current.following = isAtEnd(list);
 			note();
 		}
 		tell();
@@ -221,6 +235,10 @@ export function MessageList<Row>(props: MessageListProps<Row>) {
 		follow(true);
 		note();
 	}, [follow, note]);
+	const keepPlace = useCallback(() => {
+		state.current.following = false;
+		note();
+	}, [note]);
 	useImperativeHandle(ref, () => ({ toEnd }), [toEnd]);
 
 	return (
@@ -242,17 +260,19 @@ export function MessageList<Row>(props: MessageListProps<Row>) {
 				tabIndex={0}
 			>
 				<div className={styles.content} data-selectable="" ref={content}>
-					<TranscriptColumn>
-						{top}
-						{rows.map((row) => {
-							const key = keyOf(row);
-							return (
-								<div data-scroll-anchor={key} key={key}>
-									{renderRow(row)}
-								</div>
-							);
-						})}
-					</TranscriptColumn>
+					<KeepPlace value={keepPlace}>
+						<TranscriptColumn>
+							{top}
+							{rows.map((row) => {
+								const key = keyOf(row);
+								return (
+									<div data-scroll-anchor={key} key={key}>
+										{renderRow(row)}
+									</div>
+								);
+							})}
+						</TranscriptColumn>
+					</KeepPlace>
 				</div>
 			</section>
 			<span className={styles.toEnd} data-shown={atEnd === false ? "" : undefined}>

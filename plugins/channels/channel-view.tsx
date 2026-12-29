@@ -12,12 +12,7 @@ import {
 	useScreenId,
 	useThing,
 } from "@earendil-works/pi-roam/v1/web";
-import {
-	Composer,
-	type ComposerPart,
-	TranscriptColumn,
-	TranscriptDock,
-} from "@earendil-works/pi-roam/v1/web/transcript";
+import { TranscriptColumn, TranscriptDock } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import styles from "./channel.module.css";
 import { ChannelKind, type Message, type RunCard, Thread, type TopMessage } from "./contract.ts";
@@ -25,7 +20,7 @@ import { useMarkSeen } from "./mark-seen.ts";
 import { MessageList, type MessageListHandle } from "./message-list.tsx";
 import { keyOf, MessageRow, numberOf } from "./message-row.tsx";
 import { messages } from "./messages.ts";
-import { asPeople, ComposingContext } from "./people-mention.tsx";
+import { ReplyComposer } from "./reply-composer.tsx";
 import type { Retry } from "./run-card.tsx";
 import type { Spot } from "./spot-route.ts";
 import { readByThread, useReading } from "./unread.ts";
@@ -34,9 +29,6 @@ import { readByThread, useReading } from "./unread.ts";
 export const CHANNEL_READ = [] as const;
 const TOP_READ = ["messages", "runs"] as const;
 const THREAD_READ = ["first", "run", "replies"] as const;
-
-/** Files are left out: outside a session the composer keeps them for one the message would start. */
-const SLOTS: readonly ComposerPart["slot"][] = ["suggestions"];
 
 type ViewProps = ThingViewProps<typeof ChannelKind, typeof CHANNEL_READ, Spot>;
 
@@ -255,6 +247,7 @@ function ThreadMessages({
 			renderRow={renderRow}
 			reveal={reveal}
 			root={spot.root}
+			run={run}
 			rows={rows}
 			start={null}
 			thing={thing}
@@ -291,6 +284,7 @@ function Conversation<Row extends Message>({
 	canWrite,
 	placeholder,
 	markError,
+	run: work,
 }: Pick<ViewProps, "held" | "workspace" | "thing"> & {
 	/** Whose thread this is; 0: the top level. */
 	readonly root: number;
@@ -309,6 +303,8 @@ function Conversation<Row extends Message>({
 	readonly canWrite: boolean;
 	readonly placeholder: string;
 	readonly markError: string | undefined;
+	/** The work of the thread, which a reply can go to. */
+	readonly run?: RunCard | undefined;
 }) {
 	const { t } = useMessages(messages);
 	const list = useRef<MessageListHandle>(null);
@@ -340,8 +336,6 @@ function Conversation<Row extends Message>({
 	};
 	const oldest = rows[0]?.n;
 	const reaches = useCallback((key: string) => oldest !== undefined && oldest <= numberOf(key), [oldest]);
-	const composing = useMemo(() => ({ workspace, channel: thing }), [workspace, thing]);
-	const where = useMemo(() => ({ workspace }), [workspace]);
 	const write = held.can.write;
 	const edge =
 		older.error !== undefined ? (
@@ -381,18 +375,15 @@ function Conversation<Row extends Message>({
 			<ErrorLine text={markError} />
 			<TranscriptDock>
 				{canWrite && write !== undefined ? (
-					<ComposingContext value={composing}>
-						<Composer
-							draft={`${thing}/${root}`}
-							placeholder={placeholder}
-							send={async (parts, _how, ctx) => {
-								await write.post({ root, parts: asPeople(parts), audience: "everyone" }, ctx);
-								list.current?.toEnd();
-							}}
-							slots={SLOTS}
-							where={where}
-						/>
-					</ComposingContext>
+					<ReplyComposer
+						channel={thing}
+						onSent={() => list.current?.toEnd()}
+						placeholder={placeholder}
+						post={(parts, ctx) => write.post({ root, parts, audience: "everyone" }, ctx)}
+						root={root}
+						run={work}
+						workspace={workspace}
+					/>
 				) : (
 					<p className={styles.readOnly}>{t("readOnly")}</p>
 				)}

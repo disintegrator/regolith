@@ -350,11 +350,28 @@ No component can be reused for this list. `message-list.tsx` is it: the scroller
 
 An open thread always shows its first message. Between it and the replies loaded so far stands what is loading.
 
+**An answer** (`answer.tsx`) is Markdown under the agent's name, with the robot where a person has their initial.
+
+- Whole or folded is the message's own `audience`, so a changed setting redraws no old answer. Folded, it shows its blocks up to the first paragraph, else the first block; "Show more" unfolds it for as long as the reader stays, and the focus goes to where the rest starts. Blocks are Elanor's own (`MarkdownBlocks`), so no code, list or table is split.
+- A row that unfolds keeps its place, also at the thread's end (`useKeepPlace`): the end would otherwise stay, and what is being read go up.
+- "Open in its session" is `TranscriptEntryLink` where that is found, else the session. It shows for whoever may open the session. For the others nothing stands there, except on a link alone and on an answer that was cut, where the row says the session isn't available to them.
+- Pictures show as links, so that reading a channel asks no other server for anything.
+
+**A notice** (`notice.tsx`) is one quiet line without a bubble or an initial. It is an `article` as every message is, so a screen reader's keys find it. Its words are the page's, for the codes stored.
+
+At the top level answers and notices show in a thread's number of replies alone.
+
 ### The composer
 
 Use `Composer` with `slots: ["suggestions"]` and a draft key per channel and thread. A React context around it switches on our mention sources; without the context they report nothing.
 
 Our people source adds only those the built-in list misses: people there through a group, and people with a role on the channel alone. What it inserts is sent as Pi Roam's own mention of a person, so no mention type of ours is stored for it.
+
+**In a thread with work** (`reply-composer.tsx`) the field starts with the run's handle, by the id and the name the run has, so also for one that was renamed or deleted since. It is filled in again after each reply that was taken.
+
+- Only an empty field is touched. A draft stays as it is, and a handle taken out stays out until the next send.
+- Nothing is filled in where no reply reaches the session: the run could not start, its session is archived or gone (`takesReplies`), or the reader has no Send there (`useSessionAgent`, which starts no worker). What was filled in earlier, and nothing added to, is taken out.
+- A line over the field says whom the reply reaches: "Goes to @builder's session, and people here read it.", "Only people here read it. Name @builder to send it to the session.", or "Only people here read it." It says nothing where the message would be refused.
 
 ### Unread
 

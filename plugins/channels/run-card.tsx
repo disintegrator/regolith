@@ -101,15 +101,22 @@ const REASON_WORDS: Readonly<Partial<Record<Standing, Readonly<Partial<Record<Re
 };
 type OurWords = "whyInterrupted" | "whyRefused" | "whyNoSend" | "whyUnreachable" | "whyArchived" | "whyWorker";
 
+/** Why a run stands where it does, in words; undefined: there is no reason, or none a person would understand. */
+export function useWhy(standing: Standing, reason: string): string | undefined {
+	const { t } = useMessages(messages);
+	const known = REASONS.find((each) => each === reason);
+	const ours = known === undefined ? undefined : REASON_WORDS[standing]?.[known];
+	const failure = useFailureWords(ours === undefined && standing === "failed" ? { reason } : undefined);
+	return ours === undefined ? failure : t(ours);
+}
+
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 
 /** What the card says under its standing, a line for each thing. */
 function useDetails({ standing, reason, questions, wakesAt, waiting }: Run): readonly string[] {
 	const { t } = useMessages(messages);
-	const known = REASONS.find((each) => each === reason);
-	const ours = known === undefined ? undefined : REASON_WORDS[standing]?.[known];
-	const failure = useFailureWords(ours === undefined && standing === "failed" ? { reason } : undefined);
+	const why = useWhy(standing, reason);
 	const lines: string[] = [];
 	if (questions > 0) lines.push(t("runQuestions", questions));
 	if (wakesAt !== null && standing === "working") {
@@ -124,8 +131,8 @@ function useDetails({ standing, reason, questions, wakesAt, waiting }: Run): rea
 					),
 		);
 	}
-	if (ours !== undefined) lines.push(t(ours));
-	else if (standing === "failed") lines.push(failure ?? t("runFailedWhy"));
+	if (why !== undefined) lines.push(why);
+	else if (standing === "failed") lines.push(t("runFailedWhy"));
 	if (waiting) lines.push(t("runWaiting"));
 	return lines;
 }

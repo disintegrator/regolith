@@ -1,14 +1,16 @@
 // One message: who wrote it, what they said and when; at the top level also the way into its thread.
 import { Button, IconButton, Message as Elanor } from "@earendil-works/elanor-react";
 import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { ReplyIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { ReplyIcon, SmartToyIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { PersonInitial } from "@earendil-works/pi-roam/v1/web/chrome";
 import { type MessageSender, SenderLine } from "@earendil-works/pi-roam/v1/web/transcript";
 import { memo, useMemo } from "react";
+import { Answer } from "./answer.tsx";
 import styles from "./channel.module.css";
 import type { Author, Message, RunCard as Run, TopMessage } from "./contract.ts";
 import { useMessageTime } from "./message-time.ts";
 import { messages } from "./messages.ts";
+import { NoticeRow } from "./notice.tsx";
 import { type Retry, RunCard } from "./run-card.tsx";
 import { Said } from "./said.tsx";
 
@@ -55,17 +57,25 @@ export const MessageRow = memo(function MessageRow({
 	readonly retry?: Retry | undefined;
 }) {
 	const { t } = useMessages(messages);
+	const { author, notice } = message;
 	const time = useMessageTime()(message.at);
 	const where = useMemo(() => ({ workspace }), [workspace]);
-	const name = nameOf(message.author, t("theAgent"), t("thePlugin"));
+	const name = nameOf(author, t("theAgent"), t("thePlugin"));
+	if (notice !== null) return <NoticeRow notice={notice} message={message} shown={shown} />;
 	return (
 		<div className={styles.message} data-message={message.n} data-shown={shown ? "" : undefined}>
 			<span aria-hidden="true" className={styles.initial}>
-				<PersonInitial name={name} size="medium" />
+				{author.kind === "agent" ? (
+					<span className={styles.agent}>
+						<SmartToyIcon />
+					</span>
+				) : (
+					<PersonInitial name={name} size="medium" />
+				)}
 			</span>
 			<Elanor.Root align="start" aria-roledescription={t("message")} className={styles.body} time={time.label}>
 				<div className={styles.line}>
-					<SenderLine sender={senderOf(message.author, name)} />
+					<SenderLine sender={senderOf(author, name)} />
 					<Elanor.Time className={styles.time} dateTime={time.dateTime} />
 					{replies === undefined || replies > 0 || onOpen === undefined ? null : (
 						<IconButton
@@ -80,7 +90,7 @@ export const MessageRow = memo(function MessageRow({
 						</IconButton>
 					)}
 				</div>
-				<Said parts={message.parts} where={where} />
+				{message.kind === "answer" ? <Answer message={message} /> : <Said parts={message.parts} where={where} />}
 				{run === undefined ? null : <RunCard retry={retry} run={run} />}
 				{replies === undefined || replies === 0 || onOpen === undefined ? null : (
 					<Button

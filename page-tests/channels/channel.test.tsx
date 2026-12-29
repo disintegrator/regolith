@@ -142,3 +142,16 @@ it("lets an Editor set how many sessions may work at once, and shows it to other
 	assert.match(cap(), /10$/);
 	assert.ok(document.querySelector("[data-channel-cap] button, button[data-channel-cap]") === null);
 });
+
+it("lets an Editor choose what a thread gets of an answer, and says what that means", async () => {
+	const page = await componentPage({ facets: FACETS });
+	const channel = await page.make(ChannelKind, { name: "general" });
+	page.render(<ThingPart part="Settings" thing={channel} workspace={page.team} />);
+	const answers = () => document.querySelector("[data-channel-answers]")?.textContent ?? "";
+	await waitFor(() => assert.match(answers(), /Default \(First paragraph\)$/));
+	await page.screen.findByText("Everyone in the channel reads the first paragraph, and can unfold the rest.");
+	await page.user.click(document.querySelector("[data-channel-answers] button, button[data-channel-answers]")!);
+	await page.user.click(await page.screen.findByRole("menuitemradio", { name: "Link only" }));
+	await waitFor(() => assert.match(answers(), /Link only$/));
+	await page.screen.findByText("The channel gets no words of the answer: only who may open the session reads it.");
+});
