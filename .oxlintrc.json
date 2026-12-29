@@ -1,11 +1,55 @@
 {
-	"$schema": "./node_modules/oxlint/configuration_schema.json",
-	"plugins": ["eslint", "typescript", "unicorn", "oxc", "react", "import"],
+	"$schema": "./node_modules/@effect/tsgo/oxlint-schema.json",
+	// Every Effect rule that is on by default. Only `effect-tsgo oxlint` knows them (package.json's scripts): plain
+	// oxlint refuses this file.
+	"extends": ["./node_modules/@effect/tsgo/oxlint-presets/recommended.json"],
+	"plugins": ["eslint", "typescript", "unicorn", "oxc", "react", "import", "effecttsgo"],
 	"categories": {
 		"correctness": "error"
 	},
 	"rules": {
 		"react/rules-of-hooks": "error",
-		"react/exhaustive-deps": "error"
+		"react/exhaustive-deps": "error",
+		// node:test's functions answer promises the runner awaits itself.
+		"typescript/no-floating-promises": [
+			"error",
+			{
+				"allowForKnownSafeCalls": [
+					{ "from": "package", "package": "node:test", "name": ["it", "test", "describe", "suite"] }
+				]
+			}
+		],
+		// The package's root loads all of Effect, and one of its modules reads `import.meta`, which Pi Roam refuses in a
+		// plugin: the plugin builds nowhere and is left out.
+		"eslint/no-restricted-imports": [
+			"error",
+			{
+				"paths": [{ "name": "effect", "message": "Import the module: import * as Effect from \"effect/Effect\"." }]
+			}
+		],
+		// Pi Roam declares its hooks' functions as methods (`useAction`'s `run`, `useSheet`'s `open`); none uses `this`.
+		"typescript/unbound-method": "off",
+
+		// Effect rules that are off by default. The `*-in-effect` ones hold inside Effect code only: React components and
+		// Pi Roam's hooks stay free to use promises and the platform, so their twins without the suffix stay off.
+		"effecttsgo/any-unknown-in-error-context": "error",
+		"effecttsgo/unsafe-effect-type-assertion": "error",
+		"effecttsgo/effect-try-without-catch": "error",
+		"effecttsgo/crypto-random-uuid-in-effect": "error",
+		"effecttsgo/global-console-in-effect": "error",
+		"effecttsgo/global-date-in-effect": "error",
+		"effecttsgo/global-fetch-in-effect": "error",
+		"effecttsgo/global-json-in-effect": "error",
+		"effecttsgo/global-random-in-effect": "error",
+		"effecttsgo/global-timers-in-effect": "error",
+		"effecttsgo/process-env-in-effect": "error",
+		"effecttsgo/promise-all-in-effect": "error",
+		"effecttsgo/promise-race-in-effect": "error",
+		"effecttsgo/extends-native-error": "error",
+		"effecttsgo/instance-of-schema": "error",
+		"effecttsgo/prefer-schema-tagged-error": "error",
+		"effecttsgo/service-not-as-class": "error",
+		"effecttsgo/nested-effect-gen-yield": "error",
+		"effecttsgo/effect-do-notation": "error"
 	}
 }
