@@ -338,6 +338,12 @@ describe("an offer", () => {
 			const button = { label: "Go", text: "Go on." };
 			await assert.rejects(facts.offer({ buttons: [{ ...button, handle: "anyone" }] }, ctx), /Leave the handle out/);
 			await facts.offer({ buttons: [button] }, ctx);
+			// Disabled in the project, the channel is out of the session's reach.
+			await r.asServer(async (server) => {
+				const place = withTicks(await server.get(Workspace, { workspace: r.project }), "hide")!;
+				await place.hideThing({ thing: channel, shown: false }, server);
+			});
+			await assert.rejects(facts.offer({ buttons: [{ ...button, handle: "anyone" }] }, ctx), /isn't in reach/);
 		});
 	});
 

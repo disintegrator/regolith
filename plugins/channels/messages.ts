@@ -27,7 +27,7 @@ export const messages = channelsPlugin.messages({
 			cap === 1
 				? "This channel already has a run going. Wait for it to settle, or raise the limit in Settings."
 				: `This channel already has ${cap} runs going. Wait for one to settle, or raise the limit in Settings.`,
-		notFromGlobal: "Work can't be started from a Global channel yet.",
+		nameProject: "Name one project to start work in.",
 		otherHandle: (own: string, named: string) => `This thread belongs to @${own}. Start a new thread for @${named}.`,
 		mayNotSend: "You may not send to this session's agent.",
 		sessionArchived: "This session is archived. Restore it to go on.",
@@ -152,6 +152,13 @@ export const messages = channelsPlugin.messages({
 		answersWholeNote: "Everyone in the channel reads the whole answer.",
 		answersFoldedNote: "Everyone in the channel reads the first paragraph, and can unfold the rest.",
 		answersLinkNote: "The channel gets no words of the answer: only who may open the session reads it.",
+		threadBeside: "Thread beside",
+		openNamedChannel: (name: string) => `Open in ${name}`,
+		openNewThread: "Open the new thread",
+		globalNeedsProject: "Name the project to work in as well, with @. Everyone in this Pi can read its name here.",
+		globalOneProject: "Name one project alone: the work starts in it.",
+		globalStarts: (project: string) => `Starts work in ${project}. Everyone in this Pi can read that name here.`,
+		openThread: "Open channel thread",
 		fromChannel: "A message in a channel",
 		save: "Save",
 		cancel: "Cancel",

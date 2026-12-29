@@ -11,7 +11,9 @@ import {
 	type PersonId,
 	reportError,
 	type SessionId,
+	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { WorkspaceMention } from "@earendil-works/pi-roam/v1/mentions";
 import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -38,7 +40,16 @@ import { background, reported } from "./reported.ts";
 type Person = Extract<Author, { kind: "person" }>;
 
 /** A handle the caller may start work with where the channel lives, as the server knows it now. */
-export type Ready = { readonly handle: HandleId; readonly name: string; readonly brief: Brief; readonly cap: number };
+export type Ready = {
+	readonly handle: HandleId;
+	readonly name: string;
+	readonly brief: Brief;
+	readonly cap: number;
+	/** Where its session is made. */
+	readonly place: WorkspaceId;
+	/** The place's name, if the message had to name it. */
+	readonly placeName: string | null;
+};
 
 export class Kickoff extends Context.Service<
 	Kickoff,
@@ -46,8 +57,11 @@ export class Kickoff extends Context.Service<
 		run(root: number): Effect.Effect<RunCard | null, RoamError>;
 		/** The handle's name, where the caller has it at the channel's place. */
 		named(handle: HandleId): Effect.Effect<string, RoamError>;
-		/** The handle, once the caller may start work with it: a role, the handle and a model are there. */
-		ready(handle: HandleId): Effect.Effect<Ready, RoamError>;
+		/**
+		 * The handle, once the caller may start work with it where `parts` say: a role, the handle and a model are there.
+		 * That is the channel's own place, and for a Global one the project they name.
+		 */
+		ready(handle: HandleId, parts: readonly SendPart[]): Effect.Effect<Ready, RoamError>;
 		/** Stores the message and its run at once; answers its number, or why there is no run. */
 		begin(message: NewMessage, by: Person, ready: Ready): Effect.Effect<number | NotBegun, RoamError>;
 		/** Has a run that could not start begin again, once however many ask at a time. */
@@ -59,7 +73,7 @@ export class Kickoff extends Context.Service<
 		/** What message `n` says. */
 		words(n: number): Effect.Effect<readonly SendPart[], RoamError>;
 		/** Makes the session as the caller, by their own rights. */
-		makeSession(name: string, model: Brief["model"]): Effect.Effect<SessionId, RoamError>;
+		makeSession(name: string, ready: Ready): Effect.Effect<SessionId, RoamError>;
 		link(root: number, session: SessionId): Effect.Effect<void, RoamError>;
 		/** Gives the session its instructions, as the caller, unless it has them. */
 		instruct(session: SessionId, ready: Ready): Effect.Effect<void, RoamError>;
@@ -82,6 +96,18 @@ export function handlesIn(parts: readonly SendPart[]): HandleId[] {
 		// Of the type's schema or not: an id of no handle is none the caller has.
 		const { thing } = (part.subject ?? {}) as { readonly thing?: unknown };
 		if (Predicate.isString(thing)) found.add(thing as HandleId);
+	}
+	return [...found];
+}
+
+/** The places `parts` mention, each once, by the id alone. */
+export function placesIn(parts: readonly SendPart[]): WorkspaceId[] {
+	const found = new Set<WorkspaceId>();
+	for (const part of parts) {
+		if (Predicate.isString(part) || part.type !== WorkspaceMention.name) continue;
+		// Of the type's schema or not: an id of no place is none the caller has.
+		const { workspace } = (part.subject ?? {}) as { readonly workspace?: unknown };
+		if (Predicate.isString(workspace)) found.add(workspace as WorkspaceId);
 	}
 	return [...found];
 }
@@ -175,7 +201,7 @@ export const start = Effect.fnUntraced(function* (
 	const kickoff = yield* Kickoff;
 	const run = message.root === 0 ? null : yield* kickoff.run(message.root);
 	if (run !== null) return yield* goOn(run, message, by, handle, stored);
-	const ready = yield* kickoff.ready(handle);
+	const ready = yield* kickoff.ready(handle, message.parts);
 	// What they were shown is what they start.
 	if (message.pressed !== null && message.pressed.handle !== ready.name)
 		return yield* refusal("channels: the button's handle was renamed", {
@@ -198,9 +224,19 @@ export const start = Effect.fnUntraced(function* (
 	}).pipe(background);
 });
 
-/** `parts` with the handle called by its name now: the page wrote its label, which the thread and the agent read. */
-const labelled = (parts: readonly SendPart[], { handle, name }: Pick<Ready, "handle" | "name">): readonly SendPart[] =>
-	parts.map((part) => (Predicate.isString(part) || handlesIn([part])[0] !== handle ? part : { ...part, label: name }));
+/**
+ * `parts` with the handle, and the project if the message had to name one, called by their names now: the page wrote the
+ * labels, which the thread and the agent read.
+ */
+const labelled = (
+	parts: readonly SendPart[],
+	{ handle, name, place, placeName }: Pick<Ready, "handle" | "name"> & Partial<Pick<Ready, "place" | "placeName">>,
+): readonly SendPart[] =>
+	parts.map((part) => {
+		if (Predicate.isString(part)) return part;
+		if (handlesIn([part])[0] === handle) return { ...part, label: name };
+		return placeName == null || placesIn([part])[0] !== place ? part : { ...part, label: placeName };
+	});
 
 /** Tries the run of thread `root` again, for `by`. */
 export const tryAgain = Effect.fnUntraced(function* (root: number, by: Author) {
@@ -212,8 +248,8 @@ export const tryAgain = Effect.fnUntraced(function* (root: number, by: Author) {
 			message: messages.message("notYoursToRetry", run.startedBy.name),
 		});
 	// Checked anew: their role, the handle and the models may have changed.
-	const ready = yield* kickoff.ready(run.handle.handle as HandleId);
 	const parts = yield* kickoff.words(run.startedWith);
+	const ready = yield* kickoff.ready(run.handle.handle as HandleId, parts);
 	yield* Effect.gen(function* () {
 		const begun = yield* kickoff.beginAgain(root, ready.cap);
 		if (begun === "full") return yield* full(ready.cap);
@@ -229,7 +265,7 @@ export const tryAgain = Effect.fnUntraced(function* (root: number, by: Author) {
 const setOut = Effect.fnUntraced(
 	function* (root: number, n: number, session: SessionId | null, ready: Ready, parts: readonly SendPart[]) {
 		const kickoff = yield* Kickoff;
-		const its = session ?? (yield* kickoff.makeSession(sessionName(parts, ready.name), ready.brief.model));
+		const its = session ?? (yield* kickoff.makeSession(sessionName(parts, ready.name), ready));
 		// Before anything else can fail: a session no run knows would be nobody's.
 		if (session === null) yield* kickoff.link(root, its);
 		yield* kickoff.instruct(its, ready);

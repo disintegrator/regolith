@@ -9,11 +9,13 @@ import {
 	until,
 	withTicks,
 	Workspace,
+	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { person, refused, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
+import { mentionPart, WorkspaceMention } from "@earendil-works/pi-roam/v1/mentions";
+import { type SendPart, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { ids, person, refused, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import { runRoam } from "../../../shared/roam.ts";
 import type { RunCard } from "../contract.ts";
 import { ChannelRow } from "../channel-row.ts";
@@ -142,25 +144,6 @@ describe("refused, with nothing stored", () => {
 		await stored(channel, () => post([r.at(builder), " go"], { who: pat }), "forbidden", "mayNotStart");
 	});
 
-	it("in a Global channel, also one seen from a project where its author is Editor", async () => {
-		const builder = await r.handle("builder", ["Fixed."]);
-		const other = await r.makeProject("Below");
-		const ann = await person(r.server(), { name: "Ann", in: [other] }, context);
-		const everywhere = await r.makeChannel("everyone", r.pi);
-		await stored(
-			everywhere,
-			() =>
-				r.as(ann, async (ctx) =>
-					withTicks(await r.held(ctx, everywhere, other), "write")!.post(
-						{ root: 0, parts: [r.at(builder), " go"], audience: "everyone" },
-						ctx,
-					),
-				),
-			"invalid",
-			"notFromGlobal",
-		);
-	});
-
 	it("a handle that is disabled in the project, or gone", async () => {
 		const { channel, post } = await r.room();
 		const builder = await r.makeHandle("builder", r.pi);
@@ -201,6 +184,127 @@ describe("refused, with nothing stored", () => {
 		await stored(channel, () => post([r.at(builder), " three"]), "invalid", "capReached");
 		await stands(won!, "settled");
 	});
+});
+
+describe("in a Global channel", () => {
+	/** The project `workspace` as a page mentions it. */
+	const place = (workspace: WorkspaceId, label = "Webshop"): SendPart =>
+		mentionPart(WorkspaceMention, { workspace }, label);
+	/** A handle in Global whose model answers with `answers`. */
+	const everywhere = async (answers: readonly string[]) => {
+		const provider = await r.makeModels(r.pi, answers);
+		return r.makeHandle("builder", r.pi, { model: { provider, model: ids.model("faux-1"), thinking: "off" } });
+	};
+	/** An Editor of the project alone: what is Global they see through it. */
+	const editor = () => person(r.server(), { name: "Ann", in: [r.project] }, context);
+
+	it("the work is done in the project the message names, by its author's rights there, and the channel gets a link", async () => {
+		const { post, standing: stands, replies } = await r.room("everyone", r.pi);
+		const builder = await everywhere(["Secret of the shop.", "More of it."]);
+		const ann = await editor();
+		const root = await post(["The filter is broken"], { who: ann });
+		const go = { root, who: ann };
+		// A thread without work names the project itself.
+		await refused(post([r.at(builder), " fix it"], go), "invalid", "nameProject");
+		const had = await sessions();
+		await post([r.at(builder), " fix it in ", place(r.project, "Bank"), ", yes ", place(r.project)], go);
+		const { session } = await stands(root, "settled");
+		assert.deepEqual(
+			(await sessions()).filter((each) => !had.includes(each)),
+			[session],
+		);
+		const roles = await (await thingsStore(r.server().host, context)).rolesAt(session!, context);
+		assert.ok(
+			roles.some(({ party, role }) => party.kind === "person" && party.person === ann.person && role === "admin"),
+		);
+		const [input] = await r.entries(session!);
+		assert.match(readBy(input), /Everyone in this Pi can read that channel[^]*fix it in @Webshop, yes @Webshop$/);
+		assert.match(readBy(input), /that thread gets a link/);
+		// Its follow-up goes to the same session, and names no project.
+		await post([r.at(builder), " go on"], go);
+		const all = await replies(
+			root,
+			(rows) => rows.filter(({ kind }) => kind === "answer").length === 2,
+			"both answers",
+		);
+		assert.ok(!JSON.stringify(all).includes("of the shop") && !JSON.stringify(all).includes("Bank"));
+		assert.deepEqual(
+			all.flatMap(({ kind, parts }) => (kind === "answer" ? [parts] : [])),
+			[[], []],
+		);
+	});
+
+	it("a message names one project its author may start work in, and is refused else, with nothing told or stored", async () => {
+		const { channel, post } = await r.room("everyone", r.pi);
+		const builder = await everywhere(["Never."]);
+		const [ann, other, gone] = [await editor(), await r.makeProject("Bank"), await r.makeProject("Gone")];
+		const things = await thingsStore(r.server().host, context);
+		await things.setArchived({ parent: r.pi, workspace: gone, archived: true }, context);
+		const vic = await person(r.server(), { name: "Vic", in: [r.project], role: "participant" }, context);
+		const says =
+			(parts: readonly SendPart[], who = ann) =>
+			() =>
+				post([r.at(builder), " go ", ...parts], { who });
+		const never = ids.workspace("01900000-0000-7000-8000-00000000000a");
+		await stored(channel, says([]), "invalid", "nameProject");
+		await stored(channel, says([place(r.pi)]), "invalid", "nameProject");
+		await stored(channel, says([place(r.project), place(other)], r.by), "invalid", "nameProject");
+		await stored(channel, says([place(r.project)], vic), "forbidden", "mayNotStart");
+		const texts = [];
+		for (const hidden of [other, gone, never]) {
+			await stored(channel, says([place(hidden)]), "forbidden", "mayNotStart");
+			texts.push(await says([place(hidden)])().catch((error: Error) => error.message));
+		}
+		assert.equal(new Set(texts).size, 1, "one they don't see, an archived one and none are the same");
+	});
+
+	it("the handle lives in Global and applies in the project", async () => {
+		const { channel, post } = await r.room("everyone", r.pi);
+		const ann = await editor();
+		const [builder, own] = [await everywhere(["Never."]), await r.handle("own", ["Never."])];
+		await stored(channel, () => post([r.at(own), " go ", place(r.project)], { who: ann }), "invalid", "handleGone");
+		await r.asServer(async (ctx) => {
+			const held = withTicks(await ctx.get(Workspace, { workspace: r.project }), "hide")!;
+			await held.hideThing({ thing: builder, shown: false }, ctx);
+		});
+		await stored(
+			channel,
+			() => post([r.at(builder), " go ", place(r.project)], { who: ann }),
+			"invalid",
+			"handleGone",
+		);
+	});
+
+	it("work that could not start is tried again in the project its message names", async () => {
+		const { channel, standing: stands } = await r.room("everyone", r.pi);
+		const builder = await everywhere(["Fixed."]);
+		const by = { person: r.by.person, name: r.by.name };
+		await r.asServer(async (ctx) => {
+			const store = await ctx.get(ChannelStore, {});
+			const author = { kind: "person", ...by } as const;
+			const parts = [r.at(builder), " go ", place(r.project)];
+			const message = { channel, root: 0, author, kind: "said", parts, audience: "everyone", answer: null } as const;
+			const beginning = { handle: builder, handleName: "builder", startedBy: by, cap: 5 };
+			await store.begin({ message: { ...message, parts }, beginning }, ctx);
+			await store.couldNotStart({ channel, root: 1, reason: "interrupted" }, ctx);
+		});
+		await r.as(r.by, async (ctx) => withTicks(await r.held(ctx, channel), "write")!.tryAgain({ root: 1 }, ctx));
+		const { session } = await stands(1, "settled");
+		assert.ok((await sessions()).includes(session! as never));
+	});
+});
+
+it("a project named in a project's channel is talk: the work is done where the channel lives", async () => {
+	const { post, standing: stands } = await r.room();
+	const other = await r.makeProject("Bank");
+	const root = await post([
+		r.at(await r.handle("builder", ["Fixed."])),
+		" as in ",
+		mentionPart(WorkspaceMention, { workspace: other }, "The bank"),
+	]);
+	const { session } = await stands(root, "settled");
+	assert.ok((await sessions()).includes(session! as never));
+	assert.match(readBy((await r.entries(session!))[0]), /as in @The bank$/);
 });
 
 it("in a thread that has a run, another handle is refused, and words without one are talk", async () => {
@@ -281,6 +385,7 @@ it("a message is found in its session's transcript, for a delivery that got no a
 			before: [],
 			earlier: 0,
 			form: "folded",
+			isGlobal: false,
 		} as const;
 		const letter = { ...said, channel, root, n: root, session: session!, author, whenBusy: "steer" } as const;
 		assert.equal(await runRoam(mail(reach).isPlaced(letter), ctx), true);

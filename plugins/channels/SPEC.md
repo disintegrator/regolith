@@ -161,31 +161,30 @@ A configuration kind. Its name is the handle, its value `brief`. People need Vie
 
 The composer keeps a refused message, with the reason above it. Use "you may not" (`forbidden`) for missing roles and `refusal()` for the rest.
 
-| When                             | What the person reads                                                                          |
-| -------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Nothing written                  | A message needs words.                                                                         |
-| More than 30,000 bytes           | This message is too long. Put the long part in a document and mention it.                      |
-| The thread is gone               | This thread isn't here any more.                                                               |
-| Two handles                      | Name one handle in a message.                                                                  |
-| The handle is gone or disabled   | That handle isn't available here.                                                              |
-| No Editor                        | You need Editor in this project to start work.                                                 |
-| No model anywhere                | There is no model to work with here. Add one, or give @builder a model.                        |
-| The handle's model isn't offered | The model of @builder isn't available in this project.                                         |
-| The cap is reached               | This channel already has 5 runs going. Wait for one to settle, or raise the limit in Settings. |
-| Global, no project named         | Name one project to start work in.                                                             |
-| Global, before slice 6           | Work can't be started from a Global channel yet.                                               |
-| Another handle in a run's thread | This thread belongs to @builder. Start a new thread for @reviewer.                             |
-| Its own handle, no session yet   | This work is still starting. Send it again in a moment.                                        |
-| Its own handle, never started    | This work hasn't started. Try it again on its card.                                            |
-| Somebody else's try again        | Only Anna can try this again: it goes out in their name.                                       |
-| Try again, started meanwhile     | This work has started already.                                                                 |
-| No Send on the session           | You may not send to this session's agent.                                                      |
-| The session is archived          | This session is archived. Restore it to go on.                                                 |
-| The session is gone              | This session is gone. Start a new thread.                                                      |
-| A button was pressed already     | @Anna already pressed this.                                                                    |
-| Its handle was renamed           | This button's handle has changed.                                                              |
-| An agent presses                 | Only a person can press this.                                                                  |
-| A button expired                 | This button has expired, because the work went on.                                             |
+| When                                               | What the person reads                                                                          |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Nothing written                                    | A message needs words.                                                                         |
+| More than 30,000 bytes                             | This message is too long. Put the long part in a document and mention it.                      |
+| The thread is gone                                 | This thread isn't here any more.                                                               |
+| Two handles                                        | Name one handle in a message.                                                                  |
+| The handle is gone or disabled                     | That handle isn't available here.                                                              |
+| No Editor; in Global, also a project one can't see | You need Editor in this project to start work.                                                 |
+| No model anywhere                                  | There is no model to work with here. Add one, or give @builder a model.                        |
+| The handle's model isn't offered                   | The model of @builder isn't available in this project.                                         |
+| The cap is reached                                 | This channel already has 5 runs going. Wait for one to settle, or raise the limit in Settings. |
+| Global: no project named, or two                   | Name one project to start work in.                                                             |
+| Another handle in a run's thread                   | This thread belongs to @builder. Start a new thread for @reviewer.                             |
+| Its own handle, no session yet                     | This work is still starting. Send it again in a moment.                                        |
+| Its own handle, never started                      | This work hasn't started. Try it again on its card.                                            |
+| Somebody else's try again                          | Only Anna can try this again: it goes out in their name.                                       |
+| Try again, started meanwhile                       | This work has started already.                                                                 |
+| No Send on the session                             | You may not send to this session's agent.                                                      |
+| The session is archived                            | This session is archived. Restore it to go on.                                                 |
+| The session is gone                                | This session is gone. Start a new thread.                                                      |
+| A button was pressed already                       | @Anna already pressed this.                                                                    |
+| Its handle was renamed                             | This button's handle has changed.                                                              |
+| An agent presses                                   | Only a person can press this.                                                                  |
+| A button expired                                   | This button has expired, because the work went on.                                             |
 
 ## 5. A run, step by step
 
@@ -196,6 +195,11 @@ A thread has one run. In a thread that has one, a reply without a handle is talk
 ### In the person's own call
 
 1. **Refuse** what section 4 lists. Everything is looked up **where the channel lives**, not where it is seen from: a Global channel opened from a project is still Global. A handle is known by its id alone; its name comes from the server, also in the stored message, since the page wrote the mention's label.
+   - **In a Global channel the message names the project** with Pi Roam's `WorkspaceMention`, known by its id: exactly one, the same one twice being one, and another kind of place none. The session is made there, and everything of the start is judged there: role, handle, model. The cap stays the channel's.
+   - **The caller's own hold of the project is asked first, and alone.** One they don't see, an archived one, one that never was and one they may not make a session in are refused alike, so no refusal tells that a project exists. The mention's label is put right by the name that hold has.
+   - **The handle has to live in Global**, asked as the server, and to apply in the project, asked as the caller: someone with a role in a project alone sees what is Global only through it. So a project's own handle is refused, and so is one disabled there.
+   - A reply that begins work in a Global thread names the project itself. A follow-up names none. **Try again** takes it from the message that began the run, whose words stay as they are, and uses the session the run has, if any.
+   - In a project's channel such a mention is talk, and changes nothing.
 2. **Record** the message and its run, standing `starting`, in one transaction. In it the cap is counted (runs that are `starting`, `working` or `needs-you`) and it is decided whether the thread has a run already: of two people at once the second is refused, and their message isn't stored.
 3. **Make the session** through the caller's own `Workspace` (`withTicks(place, "make")`, then `makeWorkspace`), named after the message, with the handle's model. With no folder given, it starts in the project's. A Participant has no `makeWorkspace` at all. **Never make it as the server: Pi Roam then refuses nobody.**
 4. **Store the session** in the run, with its row in `facts`, which has its worker followed. Before anything else, so that no session is made that no card knows.
@@ -319,7 +323,7 @@ Raise `heardUpTo` only after the delivery succeeded.
 
 A reply that can't be delivered after all, because the session was archived meanwhile or Send was taken away, gets one line in the thread that says so, as a notice. Before it is called unreachable the transcript is searched for it: a try that got no answer in time may have placed it. In the same transaction as the line its row goes and `asked` is cleared, and then the run stands as its session does.
 
-**Two texts.** The transcript draws the person's words and the message's chip from the entry's data. The agent reads the `text` of the send (`agent-text.ts`): a block, then the digest, then the person's words. The block says only what is true: where the message comes from, and that the agent's last message, once everything is done, goes to that thread and should open with a paragraph that stands by itself. Where the channel gives a link, it says that instead. It names the two tools with which the agent offers buttons and declares what goes on; what they take they say themselves. Of a button's words it says that an agent wrote them and the person sent them, and they are escaped.
+**Two texts.** The transcript draws the person's words and the message's chip from the entry's data. The agent reads the `text` of the send (`agent-text.ts`): a block, then the digest, then the person's words. The block says only what is true: where the message comes from, and that the agent's last message, once everything is done, goes to that thread and should open with a paragraph that stands by itself. Where the channel gives a link, it says that instead. In a Global channel it adds that everyone in this Pi reads the agent's posts, buttons and declaration, and that nothing of the project belongs there that isn't for them. It names the two tools with which the agent offers buttons and declares what goes on; what they take they say themselves. Of a button's words it says that an agent wrote them and the person sent them, and they are escaped.
 
 An input with an entry kind of our own takes no mentions. A document mentioned in a channel message therefore reaches the agent as its `@name` only.
 
@@ -347,7 +351,7 @@ A subagent has both, with its session's rights.
 
 - The two tools are an extension on the worker, contributed only while the server says that a channel started the session, with `scope: "main"`. Pi Roam keeps such tools from subagents; the server can't tell one, since it calls over the same link. A fork is refused by us.
 - **Neither asks whose run it is.** The server finds it by the session the link names, so none can claim another's.
-- **Offer** up to four buttons for its next answer: `label` (one line, 40 characters), `text` (2,000), and a handle's name if the press should start a new thread. The name is resolved at the offer, to the nearest handle that applies where the channel lives and that the agents may read, or refused with the names there are. A new thread gets nothing of this one, and the tool says that its text has to stand by itself. In a Global channel an offer with a handle is refused until slice 6.
+- **Offer** up to four buttons for its next answer: `label` (one line, 40 characters), `text` (2,000), and a handle's name if the press should start a new thread. The name is resolved at the offer, to the nearest handle that applies where the channel lives and that the agents may read, or refused with the names there are. A new thread gets nothing of this one, and the tool says that its text has to stand by itself. In a Global channel an offer with a handle is refused: its button would have to name a project.
 - **Declare** what still runs or what it waits for, a line of 200 characters each. It shows on the settled card.
 - **What a person can't see is refused** in all of these (`unreadable`), since they read it before they press, and an agent reads it after: characters that turn the words around, that are drawn as nothing or as an empty space, or that pile up over the lines around them. Joiners and the selector of emoji may stand where a script or an emoji needs them, never two in a row but inside an emoji. At most 3 wide or no-break spaces in a row, and one empty line. Ordinary spaces hide nothing, since the page lets them hang over a line's end, so a list or code may be indented by them; tabs are refused.
 
@@ -533,7 +537,7 @@ Carries over from `plugins/trialroom/test/`: `jumps.test.ts` (b) to (e), except 
 
 ### Slice 6: work from a Global channel
 
-Untried. The message names one project with Pi Roam's workspace mention, and the session is made there with the person's rights there. If it fails, keep the refusal. It proves:
+The message names one project with Pi Roam's workspace mention, and the session is made there with the person's rights there. Tried with real sessions, and it holds. It proves:
 
 - the session is made in the named project;
 - no project, two, or one where the person isn't Editor is refused;
@@ -562,6 +566,7 @@ Untried. The message names one project with Pi Roam's workspace mention, and the
 **A Global channel**
 
 - A message there that names a project tells everyone in this Pi its name.
+- An agent's button can't start new work there. One for the work of its own thread can be offered.
 
 **The page**
 

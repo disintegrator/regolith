@@ -54,7 +54,14 @@ async function posted(
 		run: () => (at["look"] === undefined ? Effect.succeed(run) : call(at["look"]).pipe(Effect.as(run))),
 		named: () => Effect.succeed("builder"),
 		ready: () =>
-			Effect.succeed({ handle: HANDLE, name: "builder", brief: { instructions: "Hi", model: null }, cap: 5 }),
+			Effect.succeed({
+				handle: HANDLE,
+				name: "builder",
+				brief: { instructions: "Hi", model: null },
+				cap: 5,
+				place: ids.workspace("w"),
+				placeName: null,
+			}),
 		begin: () => step("begin").pipe(Effect.as(7)),
 		beginAgain: () => Effect.succeed("begun"),
 		button: () => Effect.succeed(null),

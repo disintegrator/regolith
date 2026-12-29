@@ -71,9 +71,15 @@ const offer = Effect.fnUntraced(function* (
 	const run = yield* fromRoam((call) => store.runOf({ session }, call));
 	if (run === null) return yield* noRun;
 	const names = buttons.some(({ handle }) => handle !== undefined);
-	const home = names ? yield* homeOf(things, session, run.channel) : undefined;
+	const home = names
+		? yield* homeOf(things, session, run.channel).pipe(
+				Effect.mapError(() =>
+					refusal("channels: the channel isn't in reach of your session any more. Leave the handle out."),
+				),
+			)
+		: undefined;
 	if (home !== undefined && home === (yield* fromRoam((call) => things.pi({}, call))))
-		return yield* refusal("channels: a Global channel's buttons can't start new work yet. Leave the handle out.");
+		return yield* refusal("channels: a Global channel's buttons can't start new work. Leave the handle out.");
 	const offered = resolved(
 		buttons,
 		home === undefined ? [] : yield* fromRoam(() => handlesAt(ctx, things, session, home)),

@@ -27,7 +27,7 @@ import { deliver, type Letter, Mail } from "./delivering.ts";
 import { Keeper } from "./keeper.ts";
 import { channelsPlugin } from "./plugin.ts";
 import { reported } from "./reported.ts";
-import { formIn } from "./settings.ts";
+import { formIn, livesInGlobal } from "./settings.ts";
 import { ChannelStore } from "./store.ts";
 import { heard } from "./transcript.ts";
 
@@ -97,6 +97,7 @@ const handled = (reach: Reach, session: SessionId) =>
 			...rest,
 			channelName: (yield* fromRoam((ctx) => things.nameOf({ thing: channel }, ctx))) ?? "",
 			form: yield* fromRoam((ctx) => reach.host.root((root) => runRoam(formIn(root, things, channel), root), ctx)),
+			isGlobal: yield* livesInGlobal(things, channel),
 			words: wordsOf(parts),
 			before: before.map((said) => ({
 				n: said.n,

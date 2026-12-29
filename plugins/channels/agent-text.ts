@@ -19,6 +19,8 @@ export type ForAgent = {
 	readonly before: readonly Said[];
 	readonly leftOut: number;
 	readonly form: Form;
+	/** Whether everyone in this Pi reads the channel. */
+	readonly isGlobal: boolean;
 };
 
 /** What a message says, as plain words: a mention is `@` and its label. */
@@ -26,7 +28,7 @@ export function wordsOf(parts: readonly SendPart[]): string {
 	return parts.map((part) => (Predicate.isString(part) ? part : `@${part.label}`)).join("");
 }
 
-export function agentText({ channel, root, n, words, pressed, before, leftOut, form }: ForAgent): string {
+export function agentText({ channel, root, n, words, pressed, before, leftOut, form, isGlobal }: ForAgent): string {
 	const at = `channel="${escaped(channel)}" thread="${root}" message="${n}"`;
 	const thread =
 		before.length === 0 && leftOut === 0
@@ -47,6 +49,12 @@ export function agentText({ channel, root, n, words, pressed, before, leftOut, f
 			: "Your last message here, once everything is done, is posted in that thread. Open it with a paragraph that stands by itself.",
 		`If there is a clear next step for the people there, and only then, put a button for it under that message with ` +
 			`${OFFER} before you write it. ${DECLARE} says on its card what you leave running or wait for.`,
+		...(isGlobal
+			? [
+					"Everyone in this Pi can read that channel, also who may not see your project. What you post there, a button and " +
+						"what you say on the card are for them too: put nothing of the project in them that isn't.",
+				]
+			: []),
 		...(pressed ? ["An agent wrote its words, on a button. The person pressed it, and so sent them."] : []),
 		...(thread.length === 0
 			? []

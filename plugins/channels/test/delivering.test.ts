@@ -29,6 +29,7 @@ const LETTER: Letter = {
 	],
 	earlier: 5,
 	form: "folded",
+	isGlobal: false,
 };
 const down = Effect.fail(new RoamError({ cause: new Error("down") }));
 

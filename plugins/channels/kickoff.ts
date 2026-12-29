@@ -1,6 +1,7 @@
 // The server's `Kickoff`: the store, and Pi Roam's calls made as the person whose call it is. Everything is looked up
 // where the channel lives, wherever they see it from: a Global channel seen from a project stays a Global one.
 import {
+	type CallerKey,
 	type Ctx,
 	type Host,
 	isChordError,
@@ -17,7 +18,8 @@ import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { callerKey, type Things } from "@earendil-works/pi-roam/v1/server";
 import { listOffers } from "@earendil-works/pi-roam/v1/server/providers";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { type SendPart, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { denial, fromRoam, refusal, type RoamError } from "../../shared/roam.ts";
@@ -26,7 +28,8 @@ import { type ChannelId, type HandleId, HandleKind, type Settings } from "./cont
 import { handleHere } from "./handles.ts";
 import { messages } from "./messages.ts";
 import { homeOf } from "./places.ts";
-import { Kickoff, type Pressed } from "./starting.ts";
+import { livesInGlobal } from "./settings.ts";
+import { Kickoff, placesIn, type Pressed } from "./starting.ts";
 import type { ChannelStore } from "./store.ts";
 
 /** The channel as the caller sees it from `workspace`, and the server's objects a kick-off needs. */
@@ -42,6 +45,8 @@ export type KickoffAt = {
 /** How long the check for a model waits for the providers' lists. */
 const MODELS_MS = 3000;
 
+const SERVER = callerKey({ kind: "server" });
+
 const mayNotStart = denial("channels: no Make of a session here", { message: messages.message("mayNotStart") });
 const handleGone = refusal("channels: no such handle here", { message: messages.message("handleGone") });
 
@@ -53,13 +58,22 @@ export function kickoff(
 
 	const home = homeOf(things, workspace, channel);
 
-	const named = Effect.fnUntraced(function* (place: WorkspaceId, handle: HandleId) {
-		if (caller === undefined) return yield* handleGone;
-		const answer = yield* fromRoam((call) =>
-			things.answerOf({ workspace: place, thing: handle, callerKey: caller }, call),
-		);
+	const isGlobal = livesInGlobal(things, channel);
+
+	const nameAt = Effect.fnUntraced(function* (place: WorkspaceId, handle: HandleId, callerKey: CallerKey) {
+		const answer = yield* fromRoam((call) => things.answerOf({ workspace: place, thing: handle, callerKey }, call));
 		const here = answer === null ? undefined : handleHere({ [handle]: answer }, handle);
 		return here === undefined ? yield* handleGone : here.name;
+	});
+
+	/** The handle's name, where it applies at `place` for the caller and the channel can have it. */
+	const named = Effect.fnUntraced(function* (place: WorkspaceId, handle: HandleId) {
+		if (caller === undefined) return yield* handleGone;
+		const name = yield* nameAt(place, handle, caller);
+		// A project's own is no Global channel's. Asked as the server: someone with a role in the project alone sees what
+		// is Global only through it.
+		if (yield* isGlobal) yield* nameAt(yield* home, handle, SERVER);
+		return name;
 	});
 
 	/** `place` as the caller holds it, with the right to make a session there. */
@@ -75,16 +89,42 @@ export function kickoff(
 		return make;
 	});
 
+	/**
+	 * The project a message in a Global channel names. Asked by the caller's own hold alone, and first of all: for one
+	 * they don't see, or that isn't there, the refusal is that for one they may not start work in.
+	 */
+	const project = Effect.fnUntraced(function* (parts: readonly SendPart[]) {
+		const places = yield* Effect.forEach(placesIn(parts), (workspace) =>
+			fromRoam(async () => {
+				const { kind, name } = (await ctx.get(Workspace, { workspace })).info.value;
+				return { place: workspace, placeName: name, isProject: kind === Project.name };
+			}).pipe(
+				Effect.catchIf(
+					({ cause }) => isChordError(cause, "forbidden") || isChordError(cause, "invalid"),
+					() => Effect.succeed({ place: workspace, placeName: null, isProject: true }),
+				),
+			),
+		);
+		const [first, second] = places.filter(({ isProject }) => isProject);
+		if (first === undefined || second !== undefined)
+			return yield* refusal("channels: not one project named", { message: messages.message("nameProject") });
+		return first;
+	});
+
 	return Kickoff.of({
 		run: (root) =>
 			fromRoam((call) => store.runs.one.page({ channel, root }, 1, call)).pipe(
 				Effect.map(({ items }) => items[0] ?? null),
 			),
-		named: (handle) => Effect.flatMap(home, (place) => named(place, handle)),
-		ready: Effect.fnUntraced(function* (handle) {
-			const place = yield* home;
-			if (place === (yield* fromRoam((call) => things.pi({}, call))))
-				return yield* refusal("channels: a Global channel", { message: messages.message("notFromGlobal") });
+		// A Global one as they have it from where they see the channel.
+		named: (handle) =>
+			Effect.flatMap(isGlobal, (global) =>
+				Effect.flatMap(global ? Effect.succeed(workspace) : home, (place) => named(place, handle)),
+			),
+		ready: Effect.fnUntraced(function* (handle, parts) {
+			const { place, placeName } = (yield* isGlobal)
+				? yield* project(parts)
+				: { place: yield* home, placeName: null };
 			yield* maker(place);
 			const name = yield* named(place, handle);
 			const brief = yield* fromRoam(async () => {
@@ -114,7 +154,7 @@ export function kickoff(
 					: refusal("channels: the handle's model isn't offered", {
 							message: messages.message("modelGone", name),
 						});
-			return { handle, name, brief, cap: settings().cap };
+			return { handle, name, brief, cap: settings().cap, place, placeName };
 		}),
 		button: (n, id) =>
 			fromRoam((call) => store.actions.one.page({ channel, n, id }, 1, call)).pipe(
@@ -138,9 +178,9 @@ export function kickoff(
 			).pipe(Effect.map((begun) => (begun.kind === "begun" ? begun.n : begun.why))),
 		beginAgain: (root, cap) => fromRoam((call) => store.beginAgain({ channel, root, cap }, call)),
 		words: (n) => fromRoam((call) => store.words({ channel, n }, call)),
-		makeSession: Effect.fnUntraced(function* (name, model) {
+		makeSession: Effect.fnUntraced(function* (name, { place, brief: { model } }) {
 			// Never as the server, whom Pi Roam refuses nothing.
-			const make = yield* maker(yield* home);
+			const make = yield* maker(place);
 			const input = model === null ? {} : { model };
 			const made = yield* fromRoam((call) => make.makeWorkspace({ kind: SessionWorkspace.name, name, input }, call));
 			return sessionOf(made.workspace);

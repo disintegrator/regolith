@@ -29,6 +29,8 @@ export type Letter = {
 	readonly before: readonly InThread[];
 	/** How many more there are. */
 	readonly earlier: number;
+	/** Whether the channel is a Global one, which everyone in this Pi reads. */
+	readonly isGlobal: boolean;
 	/** How the channel gives the answer. */
 	readonly form: Form;
 };
@@ -96,6 +98,7 @@ const once = Effect.fnUntraced(function* (letter: Letter) {
 		before: said,
 		leftOut,
 		form: letter.form,
+		isGlobal: letter.isGlobal,
 	});
 	// Send taken away while it is on its way stops it.
 	yield* Effect.raceFirst(

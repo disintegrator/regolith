@@ -57,10 +57,13 @@ export const formIn = Effect.fnUntraced(function* (
 	channel: ChannelId,
 ) {
 	const { settings } = yield* fromRoam(() => ctx.get(ChannelSettings, { channel }));
-	// Global sees no channel of a project's.
-	const inGlobal = yield* fromRoam(async (call) => {
+	return formOf(settings.value, yield* livesInGlobal(things, channel));
+});
+
+/** Whether channel `channel` lives in Global, where everyone in this Pi can read it. */
+export const livesInGlobal = (things: Reference<typeof Things>, channel: ChannelId) =>
+	fromRoam(async (call) => {
+		// Global sees no channel of a project's.
 		const workspace = await things.pi({}, call);
 		return (await things.answerOf({ workspace, thing: channel, callerKey: SERVER }, call)) !== null;
 	});
-	return formOf(settings.value, inGlobal);
-});
