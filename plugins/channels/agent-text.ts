@@ -12,6 +12,8 @@ export type ForAgent = {
 	readonly root: number;
 	readonly n: number;
 	readonly words: string;
+	/** Whether its author sent them by pressing a button, which an agent wrote. */
+	readonly pressed: boolean;
 	/** What was said in the thread before, oldest first, and how many messages of it are left out. */
 	readonly before: readonly Said[];
 	readonly leftOut: number;
@@ -23,7 +25,7 @@ export function wordsOf(parts: readonly SendPart[]): string {
 	return parts.map((part) => (Predicate.isString(part) ? part : `@${part.label}`)).join("");
 }
 
-export function agentText({ channel, root, n, words, before, leftOut, form }: ForAgent): string {
+export function agentText({ channel, root, n, words, pressed, before, leftOut, form }: ForAgent): string {
 	const at = `channel="${escaped(channel)}" thread="${root}" message="${n}"`;
 	const thread =
 		before.length === 0 && leftOut === 0
@@ -41,6 +43,7 @@ export function agentText({ channel, root, n, words, before, leftOut, form }: Fo
 		form === "link"
 			? "Once everything is done, that thread gets a link to your last message here, without its words."
 			: "Your last message here, once everything is done, is posted in that thread. Open it with a paragraph that stands by itself.",
+		...(pressed ? ["An agent wrote its words, on a button. The person pressed it, and so sent them."] : []),
 		...(thread.length === 0
 			? []
 			: [
@@ -54,7 +57,8 @@ export function agentText({ channel, root, n, words, before, leftOut, form }: Fo
 		"</from-channel>",
 		...thread,
 		"",
-		words,
+		// An agent's words under a person's name: nothing in them may pass for a block of ours.
+		pressed ? escaped(words) : words,
 	].join("\n");
 }
 

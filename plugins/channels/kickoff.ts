@@ -26,7 +26,7 @@ import { type ChannelId, type HandleId, HandleKind, type Settings } from "./cont
 import { handleHere } from "./handles.ts";
 import { messages } from "./messages.ts";
 import { ACCESS_MS } from "./pace.ts";
-import { Kickoff } from "./starting.ts";
+import { Kickoff, type Pressed } from "./starting.ts";
 import type { ChannelStore } from "./store.ts";
 
 /** The channel as the caller sees it from `workspace`, and the server's objects a kick-off needs. */
@@ -129,11 +129,16 @@ export function kickoff(
 						});
 			return { handle, name, brief, cap: settings().cap };
 		}),
-		begin: ({ parts, ...message }, by, { handle, name, cap }) =>
+		button: (n, id) =>
+			fromRoam((call) => store.actions.one.page({ channel, n, id }, 1, call)).pipe(
+				Effect.map(({ items }) => items[0] ?? null),
+			),
+		threadOf: (n, id) => fromRoam((call) => store.threadOf({ channel, n, id }, call)),
+		begin: ({ parts, pressed, ...message }, by, { handle, name, cap }) =>
 			fromRoam((call) =>
 				store.begin(
 					{
-						message: { ...message, channel, parts: [...parts] },
+						message: { ...message, ...buttonOf(channel, pressed), channel, parts: [...parts] },
 						beginning: {
 							handle,
 							handleName: name,
@@ -174,8 +179,10 @@ export function kickoff(
 			);
 		}),
 		queue: (root, n) => done((call) => store.queue({ channel, root, n, whenBusy: "followUp" }, call)),
-		followUp: ({ parts, ...message }) =>
-			fromRoam((call) => store.followUp({ ...message, channel, parts: [...parts] }, call)),
+		followUp: ({ parts, pressed, ...message }) =>
+			fromRoam((call) =>
+				store.followUp({ ...message, ...buttonOf(channel, pressed), channel, parts: [...parts] }, call),
+			),
 		maySend: (session, person) =>
 			maySend(host, session, person).pipe(
 				Effect.timeoutOption(ACCESS_MS),
@@ -190,3 +197,6 @@ export function kickoff(
 }
 
 const done = (call: Parameters<typeof fromRoam>[0]): Effect.Effect<void, RoamError> => Effect.asVoid(fromRoam(call));
+
+const buttonOf = (channel: ChannelId, pressed: Pressed | null) =>
+	pressed === null ? {} : { pressed: { channel, n: pressed.n, id: pressed.id } };

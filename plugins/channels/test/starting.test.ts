@@ -57,6 +57,8 @@ async function posted(
 			Effect.succeed({ handle: HANDLE, name: "builder", brief: { instructions: "Hi", model: null }, cap: 5 }),
 		begin: () => step("begin").pipe(Effect.as(7)),
 		beginAgain: () => Effect.succeed("begun"),
+		button: () => Effect.succeed(null),
+		threadOf: () => Effect.succeed(0),
 		words: () => Effect.succeed([]),
 		makeSession: () => step("make").pipe(Effect.as("s1" as SessionId)),
 		link: () => step("link"),
@@ -122,6 +124,7 @@ const run = (standing: Standing, session = "s1" as SessionId | null): RunCard =>
 	questions: 0,
 	wakesAt: null,
 	waiting: false,
+	declared: { running: "", waitingFor: "" },
 });
 
 it("a reply that names the run's handle goes to its session, whether that works, rests or starts", async () => {

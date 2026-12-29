@@ -3,6 +3,7 @@
 import {
 	and,
 	arr,
+	bool,
 	eq,
 	EpochMs,
 	epochNow,
@@ -12,6 +13,7 @@ import {
 	lt,
 	obj,
 	oneOf,
+	or,
 	query,
 	type RowOf,
 	type ColumnsOf,
@@ -25,10 +27,11 @@ import {
 import { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import { Author, type ChannelId, type RunCard, type Standing } from "./contract.ts";
 import type { WorkerFacts } from "./own.ts";
-import { Messages, Outbox, Runs } from "./tables.ts";
+import { expire, NOTHING } from "./action-rows.ts";
+import { type MessageRow, Messages, Outbox, Runs } from "./tables.ts";
 import type { openTables } from "./store.ts";
 
-type Tables = ReturnType<typeof openTables>;
+export type Tables = ReturnType<typeof openTables>;
 export type RunRow = RowOf<ColumnsOf<typeof Runs>>;
 
 /** The standings that take a place under the channel's cap. */
@@ -45,8 +48,11 @@ export const Beginning = obj({
 });
 export type Beginning = Static<typeof Beginning>;
 
-/** Why a run wasn't begun: the thread isn't there, has a run already, or too many are going in the channel. */
-export const NotBegun = oneOf("no-thread", "has-run", "full");
+/**
+ * Why a run wasn't begun: the thread isn't there, has a run already, too many are going in the channel, or the button that
+ * asks for it isn't open any more.
+ */
+export const NotBegun = oneOf("no-thread", "has-run", "full", "pressed");
 export type NotBegun = Static<typeof NotBegun>;
 export const Begun = union([obj({ kind: lit("begun"), n: int() }), obj({ kind: lit("not"), why: NotBegun })]);
 
@@ -160,30 +166,40 @@ async function lettersOf(tx: Tx, { outbox }: Tables, session: SessionId, state: 
 	return found;
 }
 
-/** Why a follow-up isn't stored: its session is gone, or the work never started. */
-export const NotTaken = oneOf("gone", "not-started");
+/** Why a follow-up isn't stored: its session is gone, the work never started, or its button isn't open any more. */
+export const NotTaken = oneOf("gone", "not-started", "pressed");
 export type NotTaken = Static<typeof NotTaken>;
 
 /**
  * Has message `n`, just stored by `author` in the run's thread, go to its session. The run is at work from here on: its
  * card would else say that a message waits that is on its way.
  */
-export function followUp(
+export async function followUp(
 	tx: Tx,
-	{ runs, outbox }: Tables,
+	tables: Tables,
 	run: RunRow,
 	{ n, author }: { n: number; author: { person: string; name: string } },
-): void {
+): Promise<void> {
+	const { runs, outbox } = tables;
 	const { channel, root, session, standing } = run;
 	const starting = standing === "starting";
 	// Of a run that ended before answers were posted: what its session said before this message is old.
 	const from = isUntold(run) ? { settledUpTo: -n } : {};
 	putLetter(tx, outbox, { channel, n, session, author, whenBusy: "steer", state: starting ? "held" : "waiting" });
-	const over = standing === "settled" || standing === "failed" || standing === "stopped";
-	const again = over
-		? { standing: "working", reason: reasonOf({ questions: 0, wakesAt: null }), since: epochNow() }
-		: {};
+	const again = isOver(standing) ? await worksAgain(tx, tables, run) : {};
 	tx.update(runs, { channel, root }, { asked: n, ...again, ...from });
+}
+
+/** Whether a run came to its end, for now. */
+export function isOver(standing: string): boolean {
+	return standing === "settled" || standing === "failed" || standing === "stopped";
+}
+
+/** What the row says as a run that was over works again. The buttons on its answers expire. */
+export async function worksAgain(tx: Tx, tables: Tables, run: RunRow) {
+	await expire(tx, tables, run);
+	const reason = reasonOf({ questions: 0, wakesAt: null });
+	return { standing: "working", reason, since: epochNow(), declared: NOTHING, offered: [] };
 }
 
 /** Message `n` is in front of the agent, with the thread before it. */
@@ -310,7 +326,9 @@ export async function runToStand(
 export async function stand(tx: Tx, tables: Tables, stood: Stood): Promise<boolean> {
 	const run = await runToStand(tx, tables, stood);
 	if (run === "newer") return false;
-	if (run !== "other") tx.update(tables.runs, { channel: run.channel, root: run.root }, standsNow(run, stood));
+	if (run === "other") return true;
+	const again = isOver(run.standing) && !isOver(stood.standing) ? await worksAgain(tx, tables, run) : {};
+	tx.update(tables.runs, { channel: run.channel, root: run.root }, { ...again, ...standsNow(run, stood) });
 	return true;
 }
 
@@ -323,8 +341,8 @@ export function standsNow(run: RunRow, { standing, reason }: Pick<Stood, "standi
 export function isUntold(run: Pick<RunRow, "standing" | "reason" | "posted" | "settledUpTo">): boolean {
 	const { standing, reason, posted, settledUpTo } = run;
 	// An archive stops a run in its midst.
-	const over = standing === "settled" || standing === "failed" || (standing === "stopped" && reason !== "archived");
-	return over && posted === 0 && settledUpTo === 0;
+	const archived = standing === "stopped" && reason === "archived";
+	return isOver(standing) && !archived && posted === 0 && settledUpTo === 0;
 }
 
 /**
@@ -377,13 +395,16 @@ export async function tell(
 }
 
 /** The session was removed: its run says so, and nothing else of it stays. Answers the channels told. */
-export async function forget(tx: Tx, { runs, outbox, facts }: Tables, session: SessionId): Promise<ChannelId[]> {
+export async function forget(tx: Tx, tables: Tables, session: SessionId): Promise<ChannelId[]> {
+	const { runs, outbox, facts } = tables;
 	const channels: ChannelId[] = [];
 	// by_session, both
-	for await (const { channel, root } of tx.rows(
+	for await (const run of tx.rows(
 		runs,
 		query(Runs).where((row) => eq(row.session, session)),
 	)) {
+		const { channel, root } = run;
+		await expire(tx, tables, run);
 		channels.push(channel);
 		tx.update(runs, { channel, root }, { standing: "gone", reason: "", since: epochNow() });
 	}
@@ -420,13 +441,13 @@ export const CARD = [
 	"reason",
 	"since",
 	"asked",
+	"declared",
 ] as const satisfies (keyof RunRow)[];
 
 /** A run as its card has it. Only this plugin writes one, with the contract's own standings. */
 export function cardOf(run: Pick<RunRow, (typeof CARD)[number]>): RunCard {
 	const standing = run.standing as Standing;
 	const going = standing === "working" || standing === "needs-you";
-	const over = standing === "settled" || standing === "failed" || standing === "stopped";
 	return {
 		root: run.root,
 		session: run.session === "" ? null : run.session,
@@ -437,7 +458,8 @@ export function cardOf(run: Pick<RunRow, (typeof CARD)[number]>): RunCard {
 		since: run.since,
 		reason: going ? "" : run.reason,
 		...addedIn(going ? run.reason : ""),
-		waiting: over && run.asked !== 0,
+		waiting: isOver(standing) && run.asked !== 0,
+		declared: run.declared,
 	};
 }
 
@@ -455,6 +477,8 @@ export const Waiting = obj({
 	author: obj({ person: str<PersonId>(), name: str() }),
 	whenBusy: oneOf("steer", "followUp"),
 	parts: arr(SendPart),
+	/** Whether its author pressed a button: an agent wrote the words. */
+	pressed: bool(),
 	/** The newest of them, oldest first, and how many more there are. */
 	before: arr(InThread),
 	earlier: int(),
@@ -472,15 +496,16 @@ export async function firstWaiting(tx: Tx, tables: Tables, session: SessionId): 
 	const root = message.root === 0 ? n : message.root;
 	const run = await tx.get(runs, { channel, root });
 	if (run === undefined) return null;
+	const isOwn = ({ author }: Pick<MessageRow, "author">) => author.kind === "agent" && author.session === row.session;
 	// by_root, from its end; the thread's first message is not under itself.
 	const unheard = query(Messages).where((each) =>
-		// The session's own answers and the plugin's lines are no news to it.
+		// What the session's own agents said and the plugin's lines are no news to it.
 		and(
 			eq(each.channel, channel),
 			eq(each.root, root),
 			gt(each.n, run.heardUpTo),
 			lt(each.n, n),
-			eq(each.kind, "said"),
+			or(eq(each.kind, "said"), eq(each.kind, "pressed")),
 		),
 	);
 	const newest = (
@@ -489,12 +514,13 @@ export async function firstWaiting(tx: Tx, tables: Tables, session: SessionId): 
 			unheard.orderBy((each) => each.n, "desc"),
 			DIGEST_MAX,
 		)
-	).items;
+	).items.filter((each) => !isOwn(each));
 	const first = root === n || root <= run.heardUpTo ? undefined : await tx.get(messages, { channel, n: root });
-	const all = first === undefined ? newest : [...newest, first];
+	const top = first === undefined || isOwn(first) ? undefined : first;
+	const all = top === undefined ? newest : [...newest, top];
 	const before = all.slice(0, DIGEST_MAX).toReversed();
-	let count = first === undefined ? 0 : 1;
-	for await (const _each of tx.rows(messages, unheard)) count++;
+	let count = top === undefined ? 0 : 1;
+	for await (const each of tx.rows(messages, unheard)) if (!isOwn(each)) count++;
 	return {
 		channel,
 		n,
@@ -504,6 +530,7 @@ export async function firstWaiting(tx: Tx, tables: Tables, session: SessionId): 
 		author: row.author as Waiting["author"],
 		whenBusy: row.whenBusy as Waiting["whenBusy"],
 		parts: message.parts as Waiting["parts"],
+		pressed: message.kind === "pressed",
 		before: before.map(
 			(each) => ({ n: each.n, author: each.author, parts: each.parts }) as Waiting["before"][number],
 		),

@@ -24,6 +24,7 @@ export type Letter = {
 	readonly author: { readonly person: PersonId; readonly name: string };
 	readonly whenBusy: "steer" | "followUp";
 	readonly words: string;
+	readonly pressed: boolean;
 	/** What was said in the thread that the session hasn't heard: the newest at most, oldest first. */
 	readonly before: readonly InThread[];
 	/** How many more there are. */
@@ -86,7 +87,16 @@ const once = Effect.fnUntraced(function* (letter: Letter) {
 	if (!(yield* mail.maySend(session, author.person))) return yield* mayNot;
 	const said = yield* heard(letter);
 	const leftOut = letter.earlier + letter.before.length - said.length;
-	const text = agentText({ channel: letter.channelName, root, n, words, before: said, leftOut, form: letter.form });
+	const text = agentText({
+		channel: letter.channelName,
+		root,
+		n,
+		words,
+		pressed: letter.pressed,
+		before: said,
+		leftOut,
+		form: letter.form,
+	});
 	// Send taken away while it is on its way stops it.
 	yield* Effect.raceFirst(
 		mail.send(letter, text, { channel, root, n }),

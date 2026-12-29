@@ -80,6 +80,8 @@ const MESSAGE = {
 	cut: bool(),
 	/** What a notice says; null for every other message. */
 	notice: nullable(Notice),
+	/** Whether a person sent it by pressing a button: an agent wrote the words. */
+	pressed: bool(),
 };
 
 export const Message = obj(MESSAGE);
@@ -128,8 +130,30 @@ export const RunCard = obj({
 	wakesAt: nullable(EpochMs),
 	/** On one that settled, failed or stopped: a message of the channel waits, and goes with the next one. */
 	waiting: bool(),
+	/** What its agent says still runs, and what it waits for: "" for nothing. Forgotten when the session next works. */
+	declared: obj({ running: str(), waitingFor: str() }),
 });
 export type RunCard = Static<typeof RunCard>;
+
+/**
+ * A button on message `n`, which an agent offered with its answer. Pressed, `text` is sent as the presser's own message:
+ * to the thread's run (`handle` null), or as a new thread that starts work with `handle`, by the name it had.
+ */
+export const Action = obj({
+	n: int({ min: 1 }),
+	/** "1" to "4", in the order the agent gave them. */
+	id: str(),
+	label: str(),
+	text: str(),
+	handle: nullable(obj({ handle: str(), name: str() })),
+	/** `expired`: the session worked again. */
+	state: oneOf("open", "used", "expired"),
+	usedBy: nullable(obj({ person: PersonId, name: str() })),
+});
+export type Action = Static<typeof Action>;
+
+/** How many buttons an answer may have. */
+export const ACTIONS_MAX = 4;
 
 /** Whether a reply that names the run's own handle reaches its session, for those who may send there. */
 export function takesReplies({ standing, reason }: Pick<RunCard, "standing" | "reason">): boolean {
@@ -195,6 +219,11 @@ export const ChannelKind = channelsPlugin.thing("channel", {
 		 * name `retry` for itself.)
 		 */
 		tryAgain: method(obj({ root: int({ min: 1 }) })),
+		/**
+		 * Presses button `action` of message `n`: sends its text as the caller's own message, and answers where that is.
+		 * People only, and only the first press counts.
+		 */
+		press: method(obj({ n: int({ min: 1 }), action: str({ max: 10 }) }), obj({ root: int(), n: int() })),
 		/** Changes the settings given; the others stay. */
 		configure: method(obj({ answers: opt(Answers), cap: opt(int({ min: 1, max: 100 })) })),
 	},
@@ -205,7 +234,11 @@ export const ChannelKind = channelsPlugin.thing("channel", {
 			atLeast: { people: viewer, agents: participant },
 		},
 		// Not `post`: a tick and a method share one name space.
-		write: { label: messages.message("tickWrite"), gives: ["read", "post", "tryAgain"], atLeast: participant },
+		write: {
+			label: messages.message("tickWrite"),
+			gives: ["read", "post", "tryAgain", "press"],
+			atLeast: participant,
+		},
 		manage: { label: messages.message("tickManage"), for: "people", gives: ["write", "configure"], atLeast: editor },
 	},
 });
@@ -281,6 +314,8 @@ export const Thread = channelsPlugin.remote("thread", {
 		run: nullable(RunCard),
 		/** The replies, newest first. */
 		replies: listOf(Message),
+		/** The buttons on `replies`: always those of every reply loaded, and maybe some older ones. */
+		actions: listOf(Action),
 	},
 	methods: { more: More },
 });

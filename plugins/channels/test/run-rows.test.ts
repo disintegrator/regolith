@@ -108,7 +108,15 @@ it("a message the agent hasn't read waits on the card once the run is over, and 
 		await held.delivered({ channel, root: 1, n: 1 }, ctx);
 	});
 	assert.deepEqual([await waits("working"), await waits("settled"), await waits("stopped")], [false, true, true]);
-	const end = { session: SESSION, standing: "stopped", reason: "", told: 0, answeredUpTo: 0, posts: [] } as const;
+	const end = {
+		session: SESSION,
+		standing: "stopped",
+		reason: "",
+		told: 0,
+		answeredUpTo: 0,
+		newest: 0,
+		posts: [],
+	} as const;
 	await store((held, ctx) => held.conclude({ ...end, posts: [], takenUp: 1 }, ctx));
 	assert.equal((await cards())[0]?.waiting, false);
 });
@@ -176,6 +184,7 @@ const end = {
 	reason: "model_error",
 	told: 0,
 	answeredUpTo: 0,
+	newest: 0,
 	takenUp: 0,
 } as const;
 const conclude = (over: Partial<Parameters<Store["conclude"]>[0]>) =>

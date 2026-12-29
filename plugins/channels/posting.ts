@@ -8,7 +8,7 @@ import { denial, refusal, type RoamError } from "../../shared/roam.ts";
 import { type AnswerSpot, type Audience, type Author, MESSAGE_BYTES_MAX, type MessageKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { background, reported } from "./reported.ts";
-import { handlesIn, start } from "./starting.ts";
+import { handlesIn, type Pressed, start } from "./starting.ts";
 import { bytesOf } from "./telling.ts";
 
 export type NewMessage = {
@@ -19,6 +19,8 @@ export type NewMessage = {
 	readonly parts: readonly SendPart[];
 	readonly audience: Audience;
 	readonly answer: AnswerSpot | null;
+	/** The button its author pressed to send it. */
+	readonly pressed: Pressed | null;
 };
 
 /** What a caller posts. */
@@ -37,7 +39,11 @@ export class ChannelLog extends Context.Service<
 >()("regolith.channels/ChannelLog") {}
 
 /** Posts what `author` said and answers its number. */
-export const say = Effect.fnUntraced(function* (author: Author, { root, parts, audience }: Post) {
+export const say = Effect.fnUntraced(function* (
+	author: Author,
+	{ root, parts, audience }: Post,
+	pressed: Pressed | null = null,
+) {
 	if (author.kind === "plugin")
 		return yield* denial("channels: only people and agents post", { message: messages.message("notYours") });
 	if (parts.every((part) => Predicate.isString(part) && part.trim() === ""))
@@ -48,7 +54,7 @@ export const say = Effect.fnUntraced(function* (author: Author, { root, parts, a
 		});
 	// People write to everyone; an agent says whom it writes to.
 	const audienceOf = author.kind === "person" ? "everyone" : audience;
-	const message: NewMessage = { root, author, kind: "said", parts, audience: audienceOf, answer: null };
+	const message: NewMessage = { root, author, kind: "said", parts, audience: audienceOf, answer: null, pressed };
 	// Only a person starts work: a handle an agent names is a word.
 	const [handle, second] = author.kind === "person" ? handlesIn(parts) : [];
 	if (second !== undefined)

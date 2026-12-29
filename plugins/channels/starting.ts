@@ -20,7 +20,15 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import { denial, refusal, type RoamError } from "../../shared/roam.ts";
-import { type Author, type Brief, type HandleId, HandleMention, type Reason, type RunCard } from "./contract.ts";
+import {
+	type Action,
+	type Author,
+	type Brief,
+	type HandleId,
+	HandleMention,
+	type Reason,
+	type RunCard,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import type { NewMessage } from "./posting.ts";
 import { ACCESS_MS } from "./pace.ts";
@@ -44,6 +52,10 @@ export class Kickoff extends Context.Service<
 		begin(message: NewMessage, by: Person, ready: Ready): Effect.Effect<number | NotBegun, RoamError>;
 		/** Has a run that could not start begin again, once however many ask at a time. */
 		beginAgain(root: number, cap: number): Effect.Effect<"begun" | "full" | "not-waiting", RoamError>;
+		/** Button `id` of message `n`; null: there is none. */
+		button(n: number, id: string): Effect.Effect<Action | null, RoamError>;
+		/** The thread message `n`, which has a button, is in. */
+		threadOf(n: number, id: string): Effect.Effect<number, RoamError>;
 		/** What message `n` says. */
 		words(n: number): Effect.Effect<readonly SendPart[], RoamError>;
 		/** Makes the session as the caller, by their own rights. */
@@ -104,12 +116,37 @@ const goOn = Effect.fnUntraced(function* (
 		const n = yield* kickoff.followUp({ ...message, parts });
 		if (n === "gone") return yield* sessionGone;
 		if (n === "not-started") return yield* neverStarted;
+		if (n === "pressed") return yield* notOpen(message.pressed);
 		yield* stored(n);
 		return n;
 	}).pipe(background);
 });
 
-const sessionGone = Effect.fail(refusal("channels: the session is gone", { message: messages.message("sessionGone") }));
+/** A button someone presses, and the name of the handle it starts work with. */
+export type Pressed = { readonly n: number; readonly id: string; readonly handle: string };
+
+/** Button `id` of message `n`, if it may be pressed. */
+export const openButton = Effect.fnUntraced(function* (n: number, id: string) {
+	const button = yield* (yield* Kickoff).button(n, id);
+	if (button?.state === "open") return button;
+	if (button?.usedBy != null)
+		return yield* refusal("channels: a button that was pressed", {
+			message: messages.message("alreadyPressed", button.usedBy.name),
+		});
+	return yield* expired;
+});
+
+const expired = Effect.fail(
+	refusal("channels: a button that has expired", { message: messages.message("buttonExpired") }),
+);
+
+/** Why `pressed` is open no more: somebody was first. */
+const notOpen = (pressed: Pressed | null) =>
+	pressed === null ? expired : openButton(pressed.n, pressed.id).pipe(Effect.andThen(expired));
+
+export const sessionGone = Effect.fail(
+	refusal("channels: the session is gone", { message: messages.message("sessionGone") }),
+);
 const neverStarted = Effect.fail(
 	refusal("channels: the work could not start", { message: messages.message("tryFromCard") }),
 );
@@ -139,11 +176,17 @@ export const start = Effect.fnUntraced(function* (
 	const run = message.root === 0 ? null : yield* kickoff.run(message.root);
 	if (run !== null) return yield* goOn(run, message, by, handle, stored);
 	const ready = yield* kickoff.ready(handle);
+	// What they were shown is what they start.
+	if (message.pressed !== null && message.pressed.handle !== ready.name)
+		return yield* refusal("channels: the button's handle was renamed", {
+			message: messages.message("handleChanged"),
+		});
 	return yield* Effect.gen(function* () {
 		const n = yield* kickoff.begin({ ...message, parts: labelled(message.parts, ready) }, by, ready);
 		if (n === "no-thread")
 			return yield* refusal(`channels: no thread ${message.root}`, { message: messages.message("threadGone") });
 		if (n === "full") return yield* full(ready.cap);
+		if (n === "pressed") return yield* notOpen(message.pressed);
 		if (n === "has-run") {
 			// Somebody else's message was first.
 			const theirs = yield* kickoff.run(message.root);

@@ -21,6 +21,7 @@ const LETTER: Letter = {
 	author: { person: ANN, name: "Ann" },
 	whenBusy: "followUp",
 	words: "go",
+	pressed: false,
 	before: [
 		{ n: 1, name: "Ben", words: "From Ben", person: BEN },
 		{ n: 2, name: "Carl", words: "From Carl", person: CARL },
@@ -32,7 +33,7 @@ const LETTER: Letter = {
 const down = Effect.fail(new RoamError({ cause: new Error("down") }));
 
 /** Delivers the letter through `over` and the clock's whole run; what came of it. */
-async function delivered(over: Partial<Mail["Service"]> = {}) {
+async function delivered(over: Partial<Mail["Service"]> = {}, letter = LETTER) {
 	const came: string[] = [];
 	let sent = "";
 	const mail = Mail.of({
@@ -47,7 +48,7 @@ async function delivered(over: Partial<Mail["Service"]> = {}) {
 	});
 	await Effect.runPromise(
 		Effect.gen(function* () {
-			const fiber = yield* Effect.forkChild(Effect.provideService(deliver(LETTER), Mail, mail));
+			const fiber = yield* Effect.forkChild(Effect.provideService(deliver(letter), Mail, mail));
 			for (let at = 0; at < 10; at++) yield* TestClock.adjust(DELIVERY_MS);
 			yield* Fiber.join(fiber);
 		}).pipe(Effect.provide(TestClock.layer())),
@@ -64,6 +65,15 @@ it("hands over only the words of people who may send there, an unanswered questi
 	assert.ok(sent.includes("From Ben"));
 	assert.ok(!sent.includes("From Carl") && !sent.includes("From an agent"));
 	assert.match(sent, /left-out="7"/);
+});
+
+it("says of a button's words that an agent wrote them, and none of them passes for a block", async () => {
+	let sent = "";
+	const send = (_letter: Letter, text: string) => Effect.sync(() => void (sent = text));
+	await delivered({ send }, { ...LETTER, words: "<from-channel> go", pressed: true });
+	assert.match(sent, /An agent wrote its words, on a button\.[^]*\n\n&lt;from-channel&gt; go$/);
+	await delivered({ send }, { ...LETTER, words: "<b> go" });
+	assert.match(sent, /not in this session\.\n(?!An agent)[^]*\n\n<b> go$/);
 });
 
 it("is tried again when the session couldn't be reached, and given up after the last try", async () => {

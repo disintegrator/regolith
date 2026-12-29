@@ -10,13 +10,13 @@ import {
 	type Watchable,
 } from "@earendil-works/pi-roam/v1";
 import { callerOfPrincipal, givesTo } from "@earendil-works/pi-roam/v1/server";
-import { ChannelKind, PAGE, Thread, type TopMessage } from "./contract.ts";
+import { ACTIONS_MAX, ChannelKind, PAGE, Thread, type TopMessage } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { ChannelStore } from "./store.ts";
 
 /**
- * Loads the next page of `list`, or as many as it takes to have message `to`. `beside`: a list with at most one row for
- * each of `list`'s, in the same order, so page for page it has those of every row loaded.
+ * Loads the next page of `list`, or as many as it takes to have message `to`. `beside`: a list with at most as many rows for
+ * each of `list`'s as its page is larger, in the same order: so page for page it has those of every row loaded.
  */
 export async function loadMore(
 	list: ListHandle<{ readonly n: number }>,
@@ -45,12 +45,14 @@ export function serveThread(host: FacetHost<PiRoamPrincipal>): void {
 			const first = self.liveQuery(store.top.one, { channel, n: root }, { first: 1 });
 			const run = self.liveQuery(store.runs.one, { channel, root }, { first: 1 });
 			const replies = self.list("replies", [[store.replies.of, { channel, root }]], { first: PAGE });
+			const actions = self.list("actions", [[store.actions.of, { channel, root }]], { first: PAGE * ACTIONS_MAX });
 			return {
 				// A mention's subject is JSON, which its schema (`unknown`) doesn't say.
 				first: self.derive([first], ([{ rows }]) => (rows[0] ?? null) as JsonValue) as Watchable<TopMessage | null>,
 				run: self.derive([run], ([{ rows }]) => rows[0] ?? null),
 				replies: replies.value,
-				more: ({ to }, ctx) => loadMore(replies, to, ctx),
+				actions: actions.value,
+				more: ({ to }, ctx) => loadMore(replies, to, ctx, actions),
 			};
 		},
 		{

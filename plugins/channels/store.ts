@@ -16,6 +16,7 @@ import {
 	nullable,
 	obj,
 	oneOf,
+	opt,
 	type PiRoamPrincipal,
 	queries,
 	query,
@@ -29,6 +30,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	Action,
 	AnswerSpot,
 	Audience,
 	Author,
@@ -42,6 +44,7 @@ import {
 } from "./contract.ts";
 import { channelsPlugin } from "./plugin.ts";
 import { ToldFacts, WorkerFacts } from "./own.ts";
+import { ACTION, actionOf, attach, Button, expire, isOpen, NOTHING, Offer, offer, use } from "./action-rows.ts";
 import {
 	Beginning,
 	beginAgain,
@@ -56,6 +59,7 @@ import {
 	forget,
 	interrupted,
 	isFull,
+	isOver,
 	linkSession,
 	notDelivered,
 	NotTaken,
@@ -76,8 +80,8 @@ import { Actions, Facts, type MessageRow, Messages, Outbox, Runs } from "./table
 /** The audiences whose messages count as unread. */
 const COUNTED = ["everyone", "details"] satisfies Audience[];
 
-/** A message's kind as it is kept: an answer that goes on in its session is one of its own. */
-export const StoredKind = union([MessageKind, lit("cut-answer")]);
+/** A message's kind as it is kept: an answer that goes on in its session is one of its own, and so is a pressed text. */
+export const StoredKind = union([MessageKind, lit("cut-answer"), lit("pressed")]);
 
 export const NewMessage = obj({
 	channel: ChannelId,
@@ -88,6 +92,8 @@ export const NewMessage = obj({
 	parts: arr(SendPart),
 	audience: Audience,
 	answer: nullable(AnswerSpot),
+	/** The button its author pressed to send it, which this uses up. */
+	pressed: opt(Button),
 });
 
 /** What a thread is told of its session: an answer, or a line of the plugin's own. */
@@ -146,6 +152,14 @@ export const ChannelStore = channelsPlugin.local("store", {
 		notDelivered: method(obj({ ...RUN, n: int(), reason: str() })),
 		/** Adds a person's follow-up and has it go to the run's session; or says why the run takes none. */
 		followUp: method(NewMessage, union([int(), NotTaken])),
+		/** The buttons of a thread, the newest message's first. */
+		actions: queries(Action, { of: obj(RUN), one: obj({ channel: ChannelId, n: int(), id: str() }) }),
+		/** The thread button `id` of message `n` is in; 0: there is no such button. */
+		threadOf: method(Button, int()),
+		/** Keeps what the agents of a session offer for its next answer, in place of what they did; false: it has no run. */
+		offer: method(obj({ session: SessionId, offered: arr(Offer) }), bool()),
+		/** Keeps what they say goes on; false: the session has no run. */
+		declare: method(obj({ session: SessionId, running: str(), waitingFor: str() }), bool()),
 		/** The run of a session, for following it; null: no channel started the session. */
 		runOf: method(obj({ session: SessionId }), nullable(FollowedRun)),
 		/** The sessions whose runs are at work, or wait for a person. */
@@ -157,7 +171,7 @@ export const ChannelStore = channelsPlugin.local("store", {
 		/**
 		 * Writes how a run came to its end and tells its thread, all at once: each of `posts` whose entry is newer than the
 		 * newest one told, in order. `answeredUpTo` 0: it did not settle. `takenUp`: the message the agent was found to
-		 * have read; 0: none. False: there are newer facts, and nothing was written.
+		 * have read; 0: none. The buttons offered go to the answer posted last, if it settled, and are dropped else. False: there are newer facts, and nothing was written.
 		 */
 		conclude: method(
 			obj({
@@ -166,6 +180,8 @@ export const ChannelStore = channelsPlugin.local("store", {
 				reason: str(),
 				told: int(),
 				answeredUpTo: int(),
+				/** The newest input or step heard since the last end; 0: none. */
+				newest: int(),
 				takenUp: int(),
 				posts: arr(obj({ entry: int(), post: Told })),
 			}),
@@ -217,14 +233,16 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			add: (message, ctx) => self.tx((tx) => addMessage(tx, tables, message), ctx),
 			begin: ({ message, beginning }, ctx) =>
 				self.tx(async (tx) => {
-					const { channel, root } = message;
+					const { channel, root, pressed } = message;
 					const thread = root === 0 ? undefined : { channel, root };
 					// Decided here, with the write: of two at once the second finds the first one's run.
 					if (thread !== undefined && (await tx.get(tables.runs, thread)) !== undefined)
 						return { kind: "not", why: "has-run" };
 					if (await isFull(tx, tables, channel, beginning.cap)) return { kind: "not", why: "full" };
+					if (!(await isOpen(tx, tables, pressed))) return { kind: "not", why: "pressed" };
 					const n = await addMessage(tx, tables, message);
 					if (n === 0) return { kind: "not", why: "no-thread" };
+					use(tx, tables, pressed, message.author);
 					putRun(tx, tables, { channel, root: root === 0 ? n : root, startedWith: n }, beginning);
 					return { kind: "begun", n };
 				}, ctx),
@@ -250,15 +268,36 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			followUp: (message, ctx) =>
 				self.tx(async (tx) => {
-					const { channel, root, author } = message;
+					const { channel, root, author, pressed } = message;
 					const run = await tx.get(tables.runs, { channel, root });
 					if (run === undefined || run.standing === "gone" || author.kind !== "person") return "gone";
 					if (run.standing === "could-not-start") return "not-started";
+					if (!(await isOpen(tx, tables, pressed))) return "pressed";
 					const n = await addMessage(tx, tables, message);
 					if (n === 0) return "gone";
-					followUp(tx, tables, run, { n, author: { person: author.person, name: author.name } });
+					await followUp(tx, tables, run, { n, author: { person: author.person, name: author.name } });
+					// After it: with the work going on, the buttons left expire.
+					use(tx, tables, pressed, author);
 					return n;
 				}, ctx),
+			actions: self.queries(
+				tables.actions,
+				{ map: actionOf, reads: ACTION },
+				{
+					// by_root
+					of: ({ channel, root }: { channel: ChannelId; root: number }) =>
+						query(Actions)
+							.where((row) => and(eq(row.channel, channel), eq(row.root, root)))
+							.orderBy((row) => row.n, "desc"),
+					// The key.
+					one: ({ channel, n, id }: Button) =>
+						query(Actions).where((row) => and(eq(row.channel, channel), eq(row.n, n), eq(row.id, id))),
+				},
+			),
+			threadOf: async (button, ctx) => (await tables.actions.get(button, ctx))?.root ?? 0,
+			offer: ({ session, offered }, ctx) => self.tx((tx) => offer(tx, tables, session, { offered }), ctx),
+			declare: ({ session, running, waitingFor }, ctx) =>
+				self.tx((tx) => offer(tx, tables, session, { declared: { running, waitingFor } }), ctx),
 			runOf: ({ session }, ctx) =>
 				self.tx(async (tx) => {
 					const run = await runOf(tx, tables, session);
@@ -290,18 +329,25 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			},
 			stand: (stood, ctx) => self.tx((tx) => stand(tx, tables, stood), ctx),
 			shut: ({ session }, ctx) => self.tx((tx) => shut(tx, tables, session), ctx).then(none),
-			conclude: ({ answeredUpTo, takenUp, posts, ...stood }, ctx) =>
+			conclude: ({ answeredUpTo, newest, takenUp, posts, ...stood }, ctx) =>
 				self.tx(async (tx) => {
 					const run = await runToStand(tx, tables, stood);
 					if (run === "newer") return false;
 					if (run === "other") return true;
 					const { channel, root } = run;
 					let { posted } = run;
+					// It went on, whether or not anybody saw it work: what its agent offered and declared before is past.
+					const wasOver = isOver(run.standing);
+					if (newest !== 0) await expire(tx, tables, run);
+					let answer = 0;
 					for (const { entry, post } of posts) {
 						if (entry <= posted) continue;
-						await addMessage(tx, tables, { channel, root, ...post });
+						const n = await addMessage(tx, tables, { channel, root, ...post });
+						if (post.answer !== null) answer = n;
 						posted = entry;
 					}
+					if (stood.standing === "settled" && answer !== 0) attach(tx, tables, run, answer);
+					const past = stood.standing !== "settled" || (wasOver && newest !== 0);
 					tx.update(
 						tables.runs,
 						{ channel, root },
@@ -310,6 +356,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							posted: posted === 0 ? -1 : posted,
 							settledUpTo: answeredUpTo === 0 ? run.settledUpTo : answeredUpTo,
 							asked: run.asked === takenUp ? 0 : run.asked,
+							offered: [],
+							...(past ? { declared: NOTHING } : {}),
 						},
 					);
 					return true;
@@ -394,7 +442,7 @@ function toldFacts({ wakeAt, ...told }: Omit<RowOf<ColumnsOf<typeof Facts>>, "se
 async function addMessage(
 	tx: Tx,
 	{ messages }: ReturnType<typeof openTables>,
-	{ channel, root, author, kind, parts, audience, answer }: Static<typeof NewMessage>,
+	{ channel, root, author, kind, parts, audience, answer, pressed }: Static<typeof NewMessage>,
 ): Promise<number> {
 	const first = root === 0 ? undefined : await tx.get(messages, { channel, n: root });
 	if (root !== 0 && first?.root !== 0) return 0;
@@ -415,7 +463,8 @@ async function addMessage(
 		n,
 		root,
 		author,
-		kind,
+		// An agent wrote the words of a button.
+		kind: pressed === undefined ? kind : "pressed",
 		parts,
 		audience,
 		at: epochNow(),
@@ -480,8 +529,10 @@ function shown(row: Pick<MessageRow, (typeof SHOWN)[number]>) {
 	const { n, root, author, audience, at, answer } = row;
 	const cut = row.kind === "cut-answer";
 	const notice = row.kind === "notice" ? noticeIn(row.parts) : null;
-	const [kind, parts] = [cut ? "answer" : row.kind, notice === null ? row.parts : []];
-	return { n, root, author, kind, parts, audience, at, answer, cut, notice } as Message;
+	const pressed = row.kind === "pressed";
+	const kind = cut ? "answer" : pressed ? "said" : row.kind;
+	const parts = notice === null ? row.parts : [];
+	return { n, root, author, kind, parts, audience, at, answer, cut, notice, pressed } as Message;
 }
 
 function shownAtTop(row: Pick<MessageRow, (typeof SHOWN)[number] | "replies">): TopMessage {

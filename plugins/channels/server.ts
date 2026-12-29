@@ -1,7 +1,13 @@
-import { type Ctx, defineFacet, type PiRoamPrincipal, type Watchable } from "@earendil-works/pi-roam/v1";
+import {
+	type Ctx,
+	defineFacet,
+	type PiRoamPrincipal,
+	type Reference,
+	type Watchable,
+} from "@earendil-works/pi-roam/v1";
 import { serveMarks, serveSelections, ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import * as Effect from "effect/Effect";
-import { runRoam } from "../../shared/roam.ts";
+import { fromRoam, runRoam } from "../../shared/roam.ts";
 import { channelLog } from "./channel-log.ts";
 import { ChannelRow, serveChannelRow } from "./channel-row.ts";
 import { type Author, ChannelKind, ChannelsBelow, PAGE, ReadUpTo, type Settings } from "./contract.ts";
@@ -12,6 +18,7 @@ import { kickoff } from "./kickoff.ts";
 import { loadMore, serveThread } from "./lists.ts";
 import { serveMailroom } from "./mailroom.ts";
 import { ChannelLog, say } from "./posting.ts";
+import { press } from "./pressing.ts";
 import { serveSettings, SettingsOf } from "./settings.ts";
 import { Kickoff, tryAgain } from "./starting.ts";
 import { ChannelStore, serveStore } from "./store.ts";
@@ -41,6 +48,13 @@ export default defineFacet((host) => {
 			const runtime = self.registry(ServerRuntime);
 			const kickoffFor = (ctx: Ctx<PiRoamPrincipal>) =>
 				kickoff({ workspace, channel, host: runtime.value.host, things, store, settings: () => shown.value }, ctx);
+			const postingFor =
+				(ctx: Ctx<PiRoamPrincipal>) =>
+				<A, E>(effect: Effect.Effect<A, E, Kickoff | ChannelLog>) =>
+					effect.pipe(
+						Effect.provideService(Kickoff, kickoffFor(ctx)),
+						Effect.provideServiceEffect(ChannelLog, channelLog({ workspace, channel, store, row }, ctx)),
+					);
 			return {
 				messages: () => top.value,
 				runs: () => runs.value,
@@ -58,12 +72,11 @@ export default defineFacet((host) => {
 					),
 				post: (post, ctx) =>
 					runRoam(
-						say(authorOf(ctx.principal), post).pipe(
-							Effect.provideService(Kickoff, kickoffFor(ctx)),
-							Effect.provideServiceEffect(ChannelLog, channelLog({ workspace, channel, store, row }, ctx)),
-						),
+						Effect.flatMap(authorIn(store, ctx.principal), (author) => say(author, post)).pipe(postingFor(ctx)),
 						ctx,
 					),
+				press: (button, ctx) =>
+					runRoam(press(authorOf(ctx.principal), button, workspace).pipe(postingFor(ctx)), ctx),
 			};
 		},
 		deleted: async (channel, ctx) => {
@@ -78,9 +91,20 @@ function authorOf(principal: PiRoamPrincipal | undefined): Author {
 		case "person":
 			return { kind: "person", person: principal.person, name: principal.name };
 		case "worker":
-			// Its handle's name is known once a session is a run's.
+			// `authorIn` knows its handle's name.
 			return { kind: "agent", session: principal.session, handle: "" };
 		default:
 			return { kind: "plugin" };
 	}
 }
+
+/** `authorOf`, an agent's with the name of the handle its session was started with, if a channel started it. */
+const authorIn = Effect.fnUntraced(function* (
+	store: Reference<typeof ChannelStore>,
+	principal: PiRoamPrincipal | undefined,
+) {
+	const author = authorOf(principal);
+	if (author.kind !== "agent") return author;
+	const run = yield* fromRoam((ctx) => store.runOf({ session: author.session }, ctx));
+	return { ...author, handle: run?.handleName ?? "" };
+});

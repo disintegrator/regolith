@@ -26,6 +26,7 @@ const runOf = (person: PersonId, run: Partial<Run> = {}): Run => ({
 	questions: 0,
 	wakesAt: null,
 	waiting: false,
+	declared: { running: "", waitingFor: "" },
 	...run,
 });
 
@@ -70,6 +71,19 @@ it("says where the work stands, and why", async () => {
 		"Pi stopped before it could start.",
 	]);
 	assert.deepEqual(await words(page, { standing: "gone" }), ["The session is gone"]);
+});
+
+it("says what still runs and what is waited for, as plain words, and when that was said", async () => {
+	const page = await componentPage({ facets: FACETS });
+	const declared = { running: "the *import*", waitingFor: "an answer from @reviewer" };
+	const since = Date.now() as EpochMs;
+	const lines = await words(page, { standing: "settled", since, declared });
+	assert.deepEqual(lines.slice(0, 3), [
+		"Settled",
+		"Still running: the *import*",
+		"Waiting for: an answer from @reviewer",
+	]);
+	assert.match(lines[3] ?? "", /^The agent said so: \d\d:\d\d$/);
 });
 
 it("reads a reason by its standing: a run cut off at work is not one that never started", async () => {

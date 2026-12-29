@@ -32,6 +32,7 @@ const rowOf = (session: SessionId, message: Partial<Message>): Message => ({
 	answer: { session, conversation: "1" as NonNullable<Message["answer"]>["conversation"], entry: 9 },
 	cut: false,
 	notice: null,
+	pressed: false,
 	...message,
 });
 
@@ -106,6 +107,20 @@ it("says in one line that work failed or was stopped, or what didn't reach it", 
 		"A message from Anna didn't reach the session. The session is archived.",
 	);
 	assert.equal(await said({ ...missed, reason: "unreachable" }), "A message from Anna didn't reach the session.");
+});
+
+it("draws what an agent posts under its name, folded or marked for agents, with the way to its session", async () => {
+	const page = await componentPage({ facets: FACETS });
+	const session = await sessionIn(page);
+	show(page, session, { kind: "said", answer: null, author: { kind: "agent", session, handle: "" } });
+	await fold(page, "Show more");
+	assert.match(words(), /An agent.*works again/s);
+	assert.doesNotMatch(words(), /const one/);
+	const link = await page.screen.findByRole("link", { name: "Open its session" });
+	assert.match(link.getAttribute("href") ?? "", new RegExp(session));
+	show(page, session, { kind: "said", answer: null, audience: "agents" });
+	await page.screen.findByText("For agents");
+	assert.match(words(), /builder.*The last word/s);
 });
 
 it("moves nothing that is being read as an answer unfolds, also at the thread's end", async () => {

@@ -26,6 +26,8 @@ export type End = {
 	readonly tell: readonly Telling[];
 	/** The newest answer read; 0: it did not settle, or gave none. */
 	readonly answeredUpTo: number;
+	/** The newest input or step heard; 0: none, so it did nothing since it came to its end last. */
+	readonly newest: number;
 	/** The message that was asked last, if the agent has read it, else 0. */
 	readonly takenUp: number;
 };
@@ -137,6 +139,7 @@ const over = Effect.fnUntraced(function* (standing: End["standing"], reason: str
 		],
 		// One that failed or stopped may be told to go on in the session: the answer is still the thread's then.
 		answeredUpTo: settled ? answeredUpTo : 0,
+		newest,
 		takenUp: run.asked !== 0 && placed(entries, { channel: run.channel, n: run.asked }) ? run.asked : 0,
 	});
 });
@@ -155,6 +158,7 @@ const workerless = Effect.fnUntraced(function* (told: number) {
 		told,
 		tell,
 		answeredUpTo: 0,
+		newest: 0,
 		takenUp: 0,
 	});
 });

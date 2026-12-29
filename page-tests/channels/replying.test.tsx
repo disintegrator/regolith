@@ -32,6 +32,7 @@ function show(page: ComponentPage, run: Partial<RunCard>, answer: () => Promise<
 		questions: 0,
 		wakesAt: null,
 		waiting: false,
+		declared: { running: "", waitingFor: "" },
 		...run,
 	};
 	const post = async (parts: SendPart[]) => {
