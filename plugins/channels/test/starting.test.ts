@@ -48,7 +48,7 @@ async function posted(
 			steps.push(name);
 		});
 	const kickoff = Kickoff.of({
-		run: () => Effect.succeed(run),
+		run: () => (at["look"] === undefined ? Effect.succeed(run) : call(at["look"]).pipe(Effect.as(run))),
 		named: () => Effect.succeed("builder"),
 		ready: () =>
 			Effect.succeed({ handle: HANDLE, name: "builder", brief: { instructions: "Hi", model: null }, cap: 5 }),
@@ -96,6 +96,13 @@ it("answers the message's number when the work can't start, and the run says why
 	});
 	assert.deepEqual([broken.answer, broken.steps], [7, [...TOLD, "make", "link", "could not start 7: interrupted"]]);
 	assert.equal(reported.mock.callCount(), 1);
+	const unseen = await posted({
+		make: refuse,
+		look: () => {
+			throw new Error("down");
+		},
+	});
+	assert.deepEqual(unseen.steps, [...TOLD, "could not start 7: refused"], "a look that fails keeps it from nothing");
 });
 
 it("sends the author of a reply where the work goes on: the card, or a new thread once the session is gone", async () => {

@@ -82,6 +82,9 @@ it("is not tried again once Pi Roam refused it", async () => {
 			return Effect.fail(new RoamError({ cause: forbidden("no") }));
 		});
 	assert.deepEqual([(await delivered({ send })).came, tries], [["unreachable"], 1]);
+	const archived = await delivered({ send, isArchived: () => Effect.succeed(true) });
+	assert.deepEqual(archived.came, ["archived"], "the refusal may come before the lost Send does");
+	assert.deepEqual((await delivered({ send, isArchived: () => down })).came, ["unreachable"]);
 });
 
 it("is not placed for someone who may not send there, or no longer may, nor in an archived session", async () => {

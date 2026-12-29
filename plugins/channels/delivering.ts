@@ -105,11 +105,19 @@ export const deliver = Effect.fnUntraced(function* (letter: Letter) {
 	);
 	const failed = yield* tries.pipe(
 		Effect.as(null),
-		Effect.catch((error) => Effect.succeed<Reason>(error._tag === "Undeliverable" ? error.reason : "unreachable")),
+		Effect.catch((error) =>
+			error._tag === "Undeliverable" ? Effect.succeed<Reason>(error.reason) : unreached(letter.session),
+		),
 	);
 	const stored = failed === null ? mail.delivered(letter) : mail.notDelivered(letter, failed);
 	// Unsaid, the run would hold its place under the cap until the server starts again.
 	yield* Effect.retry(stored, { schedule: Schedule.exponential("1 second"), times: STORE_TRIES });
+});
+
+/** Why nothing got through to `session`: an archive may refuse the message before its lost Send is seen. */
+const unreached = Effect.fnUntraced(function* (session: SessionId) {
+	const archived = yield* (yield* Mail).isArchived(session).pipe(Effect.orElseSucceed(() => false));
+	return archived ? ("archived" satisfies Reason) : ("unreachable" satisfies Reason);
 });
 
 /** Whether Pi Roam refused the message itself: the same again would be refused again. */

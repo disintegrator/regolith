@@ -161,9 +161,11 @@ const setOut = Effect.fnUntraced(
 /** Says of the run of thread `root` that it could not start, and why. */
 const notStarted = Effect.fnUntraced(function* (root: number, refused: boolean) {
 	const kickoff = yield* Kickoff;
-	const session = (yield* kickoff.run(root))?.session ?? null;
-	// Pi Roam refuses everything in an archived session, whoever asks.
-	const archived = refused && session !== null && (yield* kickoff.isArchived(session));
+	// Pi Roam refuses everything in an archived session, whoever asks. Failing to find out costs the reason alone.
+	const archived = yield* Effect.gen(function* () {
+		const session = refused ? (yield* kickoff.run(root))?.session : undefined;
+		return session != null && (yield* kickoff.isArchived(session));
+	}).pipe(Effect.orElseSucceed(() => false));
 	yield* kickoff.couldNotStart(root, archived ? "archived" : refused ? "refused" : "interrupted");
 });
 
