@@ -28,7 +28,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { defineMentionType, thingMentionType } from "@earendil-works/pi-roam/v1/mentions";
+import { thingMentionType } from "@earendil-works/pi-roam/v1/mentions";
 import { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { channelsPlugin } from "./plugin.ts";
@@ -322,13 +322,10 @@ const SPOT = { channel: ChannelId, root: int({ min: 1 }), n: int({ min: 1 }) };
 
 /**
  * One message of a channel. Kept in transcripts, which are never migrated: it may only gain optional fields. It names no
- * place: a channel is opened from where the mention is shown.
+ * place: a channel is opened from where the message is shown.
  */
 export const MessageSpot = obj(SPOT);
 export type MessageSpot = Static<typeof MessageSpot>;
-
-/** The mention of a channel's message. Only code makes one. */
-export const MessageMention = defineMentionType(channelsPlugin.id("message"), MessageSpot);
 
 /**
  * A channel's message as an input of its session: where it was written and the words its author wrote, which are what the

@@ -114,7 +114,7 @@ It is written in `tables.ts`, `settings.ts` and `handles.ts`; this says what it 
 - `settings`: `answers`, what the channel gets when work settles (`whole`, `folded`, `link`, or `""` for its place's default), and `cap`, how many runs may go at once, 5 at first.
 - `brief`: the handle's instructions and model (`{ provider, model, thinking }`, or none for the session defaults).
 
-**In transcripts**, declared by the slices that write them: the subject of the `message` mention is `{ channel, root, n }`, and the data of the `message` entry is that and the words. A transcript is never migrated, so both may only gain optional fields. Neither names a workspace: the page takes it from where it is shown.
+**In transcripts:** the data of the `message` entry is `{ channel, root, n }` and the words. A transcript is never migrated, so it may only gain optional fields. It names no workspace: the page takes it from where it is shown.
 
 **The channel's summary**: `newest`, the `n` of the newest message that counts as unread (all but those for `agents`), and `needsYou`, how many of its runs wait for a person. It is published from the store after each post, one publication at a time, and compared with the store as the plugin starts. **The mark** `read-up-to` is a number that only rises, per person and channel.
 
