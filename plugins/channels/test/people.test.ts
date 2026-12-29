@@ -155,13 +155,15 @@ describe("the Channels group", () => {
 		const texts = `[...document.querySelectorAll('${GROUP} li')].map((each) => each.innerText.split("\\n").join(" ").trim())`;
 		await browser.wait(`${texts}.length === 2`);
 		assert.deepEqual((await browser.evaluate<string[]>(texts)).toSorted(), ["general Payroll", "general Webshop"]);
-		// The sidebar is there before the page has settled its address, and a sheet is an entry of the history: one opened
-		// before that would be left behind.
 		await browser.wait(`location.pathname.startsWith("/w/")`);
 		await browser.click(`${GROUP} [aria-label="New channel"]`);
-		await browser.wait(is("[data-sheet-frame]"));
+		// It waits for its name: nothing is made before the person says so.
 		await browser.settled("[data-sheet-frame]");
 		await browser.screenshot(`${SHOTS}/new-channel.png`);
+		await browser.type("[data-channel-name]", "releases");
+		assert.equal((await browser.evaluate<string[]>(texts)).length, 2);
+		await browser.click("[data-things-make-go]");
+		await browser.wait(`${texts}.includes("releases") && ${is(FIELD)} && ${isNot("[data-sheet-frame]")}`);
 		assert.deepEqual(browser.errors, []);
 	});
 });

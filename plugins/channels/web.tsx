@@ -2,6 +2,7 @@ import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { ForumIcon, Recommended, SmartToyIcon, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailRows, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
+import { ChannelMake } from "./channel-make.tsx";
 import { ChannelSettings, SETTINGS_READ } from "./channel-settings.tsx";
 import { CHANNEL_READ, ChannelScreen } from "./channel-view.tsx";
 import { ChannelRowEnd, ChannelsGroup } from "./channels-group.tsx";
@@ -28,6 +29,7 @@ export default defineFacet((_host, self) => {
 				read: CHANNEL_READ,
 			},
 		],
+		make: { component: ChannelMake },
 		settings: { component: ChannelSettings, read: SETTINGS_READ },
 	});
 	thingPage(self, HandleKind, {

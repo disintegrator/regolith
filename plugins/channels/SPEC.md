@@ -122,7 +122,7 @@ It is written in `tables.ts`, `settings.ts` and `handles.ts`; this says what it 
 
 ### `channel`
 
-Editors make one. Start from `plugins/trialroom/contract.ts`. A tick and a method can't share a name, so the posting tick is `write`.
+Editors make one, and the add sheet asks for its name (`channel-make.tsx`). Without a make form Pi Roam would make it at once, called "Channel", and close the sheet a person has just opened. Start from `plugins/trialroom/contract.ts`. A tick and a method can't share a name, so the posting tick is `write`.
 
 | Tick     | Who                                         | Gives                                                   |
 | -------- | ------------------------------------------- | ------------------------------------------------------- |
