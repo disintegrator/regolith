@@ -358,6 +358,26 @@ export const Thread = channelsPlugin.remote("thread", {
 	methods: { more: More },
 });
 
+/** The thread a channel started a session for. */
+export const Origin = obj({ session: SessionId, channel: ChannelId, root: int({ min: 1 }) });
+export type Origin = Static<typeof Origin>;
+
+/** How many sessions `Origins` has at most: the newest. */
+export const ORIGINS_MAX = 500;
+
+/**
+ * Which sessions channels started, for whoever is signed in: only those whose channel they may read, live. For a page's
+ * list of sessions, which has one hold of it. Each may be opened from its session: the channel is in reach there.
+ */
+export const Origins = channelsPlugin.remote("origins", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { list: arr(Origin) },
+	methods: {},
+});
+
 /** The number of the newest message a person has seen in a channel. */
 export const ReadUpTo = channelsPlugin.mark("read-up-to", int({ min: 0 }), 0, { rises: true });
 

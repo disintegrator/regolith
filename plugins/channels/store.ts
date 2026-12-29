@@ -14,6 +14,7 @@ import {
 	lit,
 	lt,
 	method,
+	ne,
 	nullable,
 	obj,
 	oneOf,
@@ -39,6 +40,7 @@ import {
 	Message,
 	MessageKind,
 	type Notice,
+	Origin,
 	RunCard,
 	Standing,
 	TopMessage,
@@ -167,6 +169,8 @@ export const ChannelStore = channelsPlugin.local("store", {
 		declare: method(obj({ session: SessionId, running: str(), waitingFor: str() }), bool()),
 		/** The run of a session, for following it; null: no channel started the session. */
 		runOf: method(obj({ session: SessionId }), nullable(FollowedRun)),
+		/** The sessions channels started, the newest first. */
+		origins: queries(Origin, { newest: obj({}) }),
 		/** The sessions whose runs are at work, or wait for a person. */
 		atWork: method(obj({}), arr(SessionId)),
 		/** Writes where a run stands; false: its worker told something newer meanwhile, and nothing was written. */
@@ -331,6 +335,20 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						handleName,
 					};
 				}, ctx),
+			origins: self.queries(
+				tables.runs,
+				{
+					map: ({ session, channel, root }) => ({ session, channel, root }),
+					reads: ["session", "channel", "root"],
+				},
+				{
+					// by_session, from its end: a session's id rises with the time it was made. "" is a run without one yet.
+					newest: (_args: Record<string, never>) =>
+						query(Runs)
+							.where((row) => and(gt(row.session, "" as SessionId), ne(row.standing, "gone")))
+							.orderBy((row) => row.session, "desc"),
+				},
+			),
 			atWork: async (_args, ctx) => {
 				const found: SessionId[] = [];
 				// by_standing

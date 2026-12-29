@@ -21,6 +21,7 @@ import { loadMore, serveThread } from "./lists.ts";
 import { serveMailroom } from "./mailroom.ts";
 import { messages } from "./messages.ts";
 import { ChannelLog, say, sayAsAgent } from "./posting.ts";
+import { serveOrigins } from "./origins.ts";
 import { press } from "./pressing.ts";
 import { Library, read } from "./reading.ts";
 import { serveSettings, SettingsOf } from "./settings.ts";
@@ -42,6 +43,7 @@ export default defineFacet((host) => {
 	serveKeeper(host);
 	serveMailroom(host);
 	serveSessionFacts(host);
+	serveOrigins(host);
 	serveMarks(host, [ReadUpTo]);
 	serveSelections(host, [ChannelsBelow]);
 	thingServer(host, ChannelKind, {

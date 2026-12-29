@@ -431,7 +431,11 @@ Our people source adds only those the built-in list misses: people there through
 - **To an answer's entry:** `TranscriptEntryLink`, only if `useComponent(TranscriptEntryLink)` finds it.
 - **From the transcript:** our entry draws `<MessageMention>` of our mention type. Inside a session its `open` must use `workspace: session` (`where.session`); otherwise a guest of that session gets "Not available".
 - **The thread pane:** `sidePart` with the piece `<channel>/<root>/<n>` and `opens: "open"`. It holds the channel through the session. Open it with `useSessionSide()?.open(...)` from a button beside the chip.
-- **The session row's menu:** "Open channel thread" through `CodingRailActions`, over one list held for the page (`pageHold`). The trial's list (`plugins/trialroom/origins.tsx`) shows every pair of ids to everyone signed in. Filter it by what the reader may open.
+- **The session row's menu:** "Open channel thread" through `CodingRailActions`, over one hold for the page (`pageHold`) of **`Origins`** (`origins.ts`): the newest 500 sessions that channels started, each with its channel and thread, for this reader alone and live. Decided on the server:
+   - Only sessions whose channel the reader may read **from that session**, which holds for a member, a guest of the session and a Global channel alike. That there is none and that they may not is the same to them: it isn't in the list.
+   - The place a session lies in is asked first, for all of its sessions, and followed. Only where that gives nothing is each session asked, once at every change, and followed where the reader is a guest of one. So a right taken away shows at once; a guest's new one with the next change of the list.
+   - Archived and removed sessions are left out as the list is next worked out.
+   - 500 sessions are 55 KB, sent once, and were there after about 30 ms.
 - **The session's header:** nothing. The Coding app doesn't draw it.
 
 ## 10. Housekeeping
@@ -555,6 +559,10 @@ Untried. The message names one project with Pi Roam's workspace mention, and the
 
 - A follow-up that can't be delivered after all has already taken the buttons and the declaration that stood before it.
 
+**A Global channel**
+
+- A message there that names a project tells everyone in this Pi its name.
+
 **The page**
 
 - Pi Roam's own groups after `@` can't be turned off. On a bare `@`, people, workspaces and thinking levels come above our handles.
@@ -565,6 +573,7 @@ Untried. The message names one project with Pi Roam's workspace mention, and the
 
 - An answer can be read by everyone who can read the channel, also someone its session shuts out. `link` is the setting for that.
 - What is said in a thread that starts work goes into its session, which everyone in the project can open by default, also someone the channel's roles shut out. The session's name comes from the message.
+- The channel's name stands in the text the agent reads, so whoever reads the session can learn it, also without a role on the channel.
 
 **Never tried**
 

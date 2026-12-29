@@ -1,0 +1,105 @@
+// Which sessions a person is told a channel started: only where they may read the channel, and no longer than that. A
+// real server: whose rights reach where is Pi Roam's to say.
+import assert from "node:assert/strict";
+import { after, it } from "node:test";
+import { BACKGROUND_CONTEXT as context, type SessionId, until, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { type PagePerson, person, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
+import { type ChannelId, type Origin, Origins } from "../contract.ts";
+import { ChannelStore } from "../store.ts";
+import { runs } from "./runs.ts";
+
+const r = await runs();
+after(() => r.close());
+const things = await thingsStore(r.server().host, context);
+const HAND = { kind: "manual" } as const;
+
+/** A session in `project` that `channel` started. */
+const started = async (channel: ChannelId, project: WorkspaceId): Promise<SessionId> => {
+	const by = { kind: "person", person: r.by.person } as const;
+	const make = { kind: SessionWorkspace.name, workspace: project, name: "go", input: {}, by };
+	const session = (await things.makeWorkspace(make, context)) as SessionId;
+	await r.asServer(async (ctx) => {
+		const store = await ctx.get(ChannelStore, {});
+		const startedBy = { person: r.by.person, name: r.by.name };
+		const author = { kind: "person", ...startedBy } as const;
+		const message = {
+			channel,
+			root: 0,
+			author,
+			kind: "said",
+			parts: ["go"],
+			audience: "everyone",
+			answer: null,
+		} as const;
+		const beginning = { handle: "h", handleName: "builder", startedBy, cap: 1000 };
+		const begun = await store.begin({ message: { ...message, parts: ["go"] }, beginning }, ctx);
+		assert.equal(begun.kind, "begun");
+		await store.link({ channel, root: begun.kind === "begun" ? begun.n : 0, session }, ctx);
+	});
+	return session;
+};
+const roleOf = (who: PagePerson, workspace: WorkspaceId, role: "viewer" | "participant") => ({
+	workspace,
+	party: { kind: "person", person: who.person } as const,
+	role,
+	source: HAND,
+	by: HAND,
+});
+/** What `who` is told, while `steps` run. */
+const told = (who: PagePerson, steps: (once: (wanted: readonly SessionId[]) => Promise<Origin[]>) => Promise<void>) =>
+	r.as(who, async (ctx) => {
+		const { list } = await ctx.get(Origins, {});
+		await steps(async (wanted) => {
+			const same = (now: readonly Origin[]) =>
+				now.length === wanted.length && wanted.every((each) => now.some(({ session }) => session === each));
+			return [...(await until(list, same, within(`${wanted.length} sessions`, ctx)))];
+		});
+	});
+
+it("a person is told of the sessions whose channel they may read, and of no other, as their rights come and go", async () => {
+	const other = await r.makeProject("Other");
+	const [here, there, everywhere] = [
+		await r.makeChannel("here", r.project),
+		await r.makeChannel("there", other),
+		await r.makeChannel("everywhere", r.pi),
+	];
+	const [ours, theirs, global] = [
+		await started(here, r.project),
+		await started(there, other),
+		await started(everywhere, r.project),
+	];
+	await until(things.madePending, (pending) => pending.length === 0, within("the sessions made", context));
+	const member = await person(r.server(), { name: "Mia", in: [r.project], role: "viewer" }, context);
+	const guest = await person(r.server(), { name: "Gus" }, context);
+	const nobody = await person(r.server(), { name: "Nora" }, context);
+	await things.setRole(roleOf(guest, theirs, "participant"), context);
+	await told(r.by, async (once) => {
+		const [origin] = (await once([ours, theirs, global])).filter(({ session }) => session === ours);
+		assert.deepEqual(origin, { session: ours, channel: here, root: 1 });
+	});
+	await told(guest, async (once) => {
+		await once([theirs]);
+		// One more thread of a channel they can't read says nothing to them.
+		const later = await started(here, r.project);
+		await things.setRole(roleOf(guest, later, "participant"), context);
+		await started(here, other);
+		await once([theirs, later]);
+		await things.unsetRole({ workspace: theirs, party: roleOf(guest, theirs, "viewer").party }, context);
+		await once([later]);
+	});
+	await told(nobody, async (once) => assert.deepEqual(await once([]), []));
+	await told(member, async (once) => {
+		const now = await r.as(member, async (ctx) =>
+			until(
+				(await ctx.get(Origins, {})).list,
+				(list) => list.some(({ session }) => session === global),
+				within("them", ctx),
+			),
+		);
+		assert.ok(now.some(({ session }) => session === ours) && now.every(({ channel }) => channel !== there));
+		await things.setArchived({ parent: r.project, workspace: ours, archived: true }, context);
+		await things.unsetRole({ workspace: r.project, party: roleOf(member, r.project, "viewer").party }, context);
+		await once([]);
+	});
+});
