@@ -16,7 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { type ChannelId, MESSAGE_BYTES_MAX } from "../contract.ts";
 import { ChannelStore } from "../store.ts";
-import { FIELD, GROUP, inView, is, isNot, message } from "./page.ts";
+import { dotted, FIELD, GROUP, inView, is, isNot, message, rowOf } from "./page.ts";
 import { PLUGINS, world } from "./world.ts";
 
 let page: OpenedPage | undefined;
@@ -59,10 +59,6 @@ async function asMia(viewport: Viewport = DESKTOP) {
 	return { page, browser: page.browser, at, home, mia, things, give, ...made };
 }
 
-const row = (channel: ChannelId) => `${GROUP} [data-coding-thing="${channel}"]`;
-/** Whether a channel's row in the group has its dot: read off the row's own line. */
-const dotted = (channel: ChannelId) =>
-	`document.querySelector('${row(channel)}').closest("li").querySelector('[data-session-mark="unread"]') !== null`;
 const names = `[...document.querySelectorAll('${GROUP} [data-coding-thing]')].map((each) => each.querySelector('[data-coding-row-name]').innerText)`;
 
 describe("the Channels group", () => {
@@ -84,14 +80,14 @@ describe("the Channels group", () => {
 		const empty = await makeChannel("empty", project);
 		await say("Said before");
 		await page.open(home);
-		await browser.wait(`${is(row(empty))} && ${is(row(channel))}`);
+		await browser.wait(`${is(rowOf(empty))} && ${is(rowOf(channel))}`);
 		await browser.wait(dotted(channel));
 		assert.equal(await browser.evaluate(dotted(empty)), false);
-		await browser.click(row(channel));
+		await browser.click(rowOf(channel));
 		await browser.wait(inView(1));
 		await browser.wait(`!(${dotted(channel)})`);
 		// Something new while they are elsewhere.
-		await browser.click(row(empty));
+		await browser.click(rowOf(empty));
 		await browser.wait(isNot(message(1)));
 		await say("Said later");
 		await browser.wait(dotted(channel));
@@ -102,7 +98,7 @@ describe("the Channels group", () => {
 		const { page, browser, at, give, mia, project, channel, makeChannel } = await asMia();
 		await give(mia, project, "participant");
 		await page.open(at());
-		await browser.wait(`${is(row(channel))} && ${is(FIELD)}`);
+		await browser.wait(`${is(rowOf(channel))} && ${is(FIELD)}`);
 		await browser.evaluate(`(() => {
 			globalThis.dots = 0;
 			new MutationObserver(() => { if (${dotted(channel)}) globalThis.dots++; }).observe(document.body, { childList: true, subtree: true });
@@ -112,7 +108,7 @@ describe("the Channels group", () => {
 		await browser.wait(is(message(1)));
 		// A channel made after it is in the same list: once it is drawn, so is what the message changed.
 		const later = await makeChannel("later", project);
-		await browser.wait(is(row(later)));
+		await browser.wait(is(rowOf(later)));
 		assert.equal(await browser.evaluate("globalThis.dots"), 0);
 		assert.equal(await browser.evaluate(dotted(channel)), false);
 		assert.deepEqual(browser.errors, []);
@@ -255,7 +251,7 @@ describe("reading a thread", () => {
 		await give(mia, project, "participant");
 		const root = await say("One");
 		await page.open(at());
-		await browser.wait(`${is(row(channel))} && ${is(message(root))}`);
+		await browser.wait(`${is(rowOf(channel))} && ${is(message(root))}`);
 		await browser.wait(`!(${dotted(channel)})`);
 		await browser.click(`${message(root)} [data-open-thread]`);
 		await browser.wait(is('[data-message-list="thread"]'));

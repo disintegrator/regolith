@@ -2,9 +2,18 @@
 // browser, the page's chrome and the Coding app together, which no smaller test has.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { DESKTOP, type OpenedPage, openPage, owner, PHONE, type Viewport } from "@earendil-works/pi-roam/v1/testing";
-import { FIELD, inView, is, isNot, LIST, message, numbers, topOf } from "./page.ts";
+import { BACKGROUND_CONTEXT as context, PI_WORKSPACE, SelectionList, until } from "@earendil-works/pi-roam/v1";
+import {
+	DESKTOP,
+	type OpenedPage,
+	openPage,
+	owner,
+	PHONE,
+	type Viewport,
+	within,
+} from "@earendil-works/pi-roam/v1/testing";
+import { ChannelsBelow, ReadUpTo } from "../contract.ts";
+import { dotted, FIELD, GROUP, inView, is, isNot, LIST, message, numbers, topOf } from "./page.ts";
 import { PLUGINS, world } from "./world.ts";
 
 let page: OpenedPage | undefined;
@@ -22,6 +31,8 @@ async function opened(viewport: Viewport) {
 }
 
 const toTop = `document.querySelector("${LIST}").scrollBy(0, -1_000_000)`;
+const TO_END = '[aria-label="Go to the newest message"]';
+const BUTTON_SHOWS = `document.querySelector('${TO_END}').checkVisibility({ visibilityProperty: true })`;
 const LONG = "Some more words. ".repeat(30);
 const WIDTHS = [
 	["a desktop", DESKTOP],
@@ -73,14 +84,12 @@ it("goes to the newest message by its button, which shows only away from the end
 	for (let n = 1; n <= 40; n++) await say(`Message ${n}`);
 	await page.open(at());
 	await browser.wait(inView(40));
-	const button = '[aria-label="Go to the newest message"]';
-	const seen = `document.querySelector('${button}').checkVisibility({ visibilityProperty: true })`;
-	assert.equal(await browser.evaluate(seen), false);
+	assert.equal(await browser.evaluate(BUTTON_SHOWS), false);
 	await browser.evaluate(toTop);
-	await browser.wait(seen);
-	await browser.click(button);
+	await browser.wait(BUTTON_SHOWS);
+	await browser.click(TO_END);
 	await browser.wait(inView(40));
-	await browser.wait(`!${seen}`);
+	await browser.wait(`!${BUTTON_SHOWS}`);
 	assert.deepEqual(browser.errors, []);
 });
 
@@ -144,4 +153,65 @@ it("says that a thread isn't there, and leads back to the channel", async () => 
 	await browser.click("[data-leave-thread]");
 	await browser.wait(is(message(1)));
 	assert.deepEqual(browser.errors, []);
+});
+
+it("leaves a channel unread that the reader comes back to above what is new", async () => {
+	const { page, browser, say, at, channel } = await opened(DESKTOP);
+	for (let n = 1; n <= 40; n++) await say(`Message ${n}`);
+	await page.open(at());
+	await browser.wait(`${inView(40)} && ${is(GROUP)} && !(${dotted(channel)})`);
+	await browser.evaluate(toTop);
+	// The button says that the list took notice of the scroll.
+	await browser.wait(`${inView(1)} && ${BUTTON_SHOWS}`);
+	const newest = await say("While they read further up");
+	await browser.wait(dotted(channel));
+	await browser.click(`${message(2)} [data-open-thread]`);
+	await browser.wait(is('[data-message-list="thread"]'));
+	// Every mark the page writes from here on would take the dot away for a moment at least.
+	await browser.evaluate(`(() => {
+		globalThis.gone = 0;
+		new MutationObserver(() => { if (!(${dotted(channel)})) globalThis.gone++; }).observe(document.querySelector("${GROUP}"), { childList: true, subtree: true });
+	})()`);
+	await browser.back();
+	await browser.wait(`${is('[data-message-list="channel"]')} && ${inView(1)}`);
+	assert.equal(await browser.evaluate(inView(newest)), false);
+	// A later message comes after whatever coming back wrote.
+	const later = await say("And one more");
+	await browser.wait(is(message(later)));
+	assert.equal(await browser.evaluate("globalThis.gone"), 0);
+	assert.equal(await browser.evaluate(dotted(channel)), true);
+	await browser.click(TO_END);
+	await browser.wait(`!(${dotted(channel)})`);
+	assert.deepEqual(browser.errors, []);
+});
+
+it("leaves it unread over a reload too, while the page of messages the reader was at is still loading", async () => {
+	const { page, browser, say, at, channel } = await opened(DESKTOP);
+	for (let n = 1; n <= 130; n++) await say(`Message ${n}`);
+	await page.open(at());
+	await browser.wait(`${inView(130)} && ${is(GROUP)} && !(${dotted(channel)})`);
+	const [first] = await browser.evaluate<number[]>(numbers);
+	await browser.evaluate(toTop);
+	await browser.wait(`${is(message(first! - 1))} && ${BUTTON_SHOWS}`);
+	await browser.evaluate(toTop);
+	await browser.wait(inView(first! - 45));
+	await say("While they read further up");
+	await browser.wait(dotted(channel));
+	await browser.reload();
+	await browser.wait(inView(first! - 45));
+	const later = await say("And one more");
+	await browser.wait(is(message(later)));
+	await browser.wait(dotted(channel));
+	assert.deepEqual(browser.errors, []);
+	const marked = await (
+		await page.server.client(page.as, context)
+	).root(async (ctx) => {
+		const list = await ctx.get(SelectionList, {
+			screen: "test",
+			selection: ChannelsBelow.name,
+			workspace: PI_WORKSPACE,
+		});
+		return (await until(list.list, ({ rows }) => rows.length > 0, within("the channel's row", ctx))).rows[0]?.marks;
+	}, context);
+	assert.equal(marked?.[ReadUpTo.name], 130);
 });

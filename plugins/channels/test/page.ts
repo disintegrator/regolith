@@ -26,3 +26,8 @@ export const inView = (n: number) => `(() => {
 	const list = row.closest("${LIST}").getBoundingClientRect();
 	return top >= list.top - 1 && bottom <= list.bottom + 1;
 })()`;
+
+/** A channel's row in the sidebar's group, and whether it has its dot. */
+export const rowOf = (channel: string) => `${GROUP} [data-coding-thing="${channel}"]`;
+export const dotted = (channel: string) =>
+	`document.querySelector('${rowOf(channel)}')?.closest("li").querySelector('[data-session-mark="unread"]') != null`;

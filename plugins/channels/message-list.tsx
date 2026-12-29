@@ -40,13 +40,17 @@ export type MessageListProps<Row> = {
 	readonly label: string;
 	/** Which list this is, for the page's chrome: two lists shown one after the other in one place differ in it. */
 	readonly name: "channel" | "thread";
-	/** Whether earlier rows are left to load, and nothing is loading them now. */
+	/** Whether earlier rows are left to load. */
+	readonly hasEarlier: boolean;
+	/** Whether they can be asked for now: nothing is loading them, and it didn't just fail. */
 	readonly canLoadEarlier: boolean;
+	/** Whether the rows loaded reach back to where the row `key` would be. */
+	readonly reaches: (key: string) => boolean;
 	/** Loads the next earlier rows, or as many as it takes to have the row `key`. */
 	readonly loadEarlier: (key?: string) => void;
 	/** A row to bring into view, once for each `visit`; it is loaded first if it has to be. */
 	readonly reveal?: { readonly key: string; readonly visit: string } | undefined;
-	/** The reader came to the end, or left it. */
+	/** The reader came to the end, or left it. Not said before the list has its place, nor of a list that isn't shown. */
 	readonly onAtEnd?: (atEnd: boolean) => void;
 	readonly ref?: Ref<MessageListHandle>;
 };
@@ -65,47 +69,79 @@ export function MessageList<Row>(props: MessageListProps<Row>) {
 	const { t } = useMessages(messages);
 	const scroller = useRef<HTMLDivElement>(null);
 	const content = useRef<HTMLDivElement>(null);
-	const [atEnd, setAtEnd] = useState(true);
-	const state = useRef({ following: true, kept: [] as readonly KeptRow[], revealed: undefined as string | undefined });
+	const [atEnd, setAtEnd] = useState<boolean>();
+	const state = useRef({
+		following: true,
+		/** Where the list was scrolled to as its rows were last kept in mind. */
+		top: 0,
+		kept: [] as readonly KeptRow[],
+		revealed: undefined as string | undefined,
+		arrived: false,
+	});
 	const latest = useRef(props);
 
-	const follow = useCallback((following: boolean) => {
-		state.current.following = following;
-		setAtEnd(following);
+	/** The row to bring into view that is still to come; one that can't come any more is given up. */
+	const awaited = useCallback(() => {
+		const { reveal, hasEarlier, reaches } = latest.current;
+		const own = state.current;
+		if (reveal === undefined || own.revealed === reveal.visit) return undefined;
+		if (rowOf(scroller.current!, reveal.key) === null && (!hasEarlier || reaches(reveal.key))) {
+			own.revealed = reveal.visit;
+			return undefined;
+		}
+		return reveal;
 	}, []);
 
-	/** Keeps in mind where the rows on screen are. */
+	/** Says whether the reader is at the end, once the list has the place it is to have. */
+	const tell = useCallback(() => {
+		const list = scroller.current;
+		const own = state.current;
+		if (list === null || !own.arrived) return;
+		if (list.clientHeight === 0 || isPutBack(list)) setAtEnd(false);
+		else if (awaited() === undefined) setAtEnd(own.following);
+	}, [awaited]);
+
+	const follow = useCallback(
+		(following: boolean) => {
+			state.current.following = following;
+			tell();
+		},
+		[tell],
+	);
+
+	/** Keeps in mind where the reader is, and where the rows on screen are. */
 	const note = useCallback(() => {
 		const list = scroller.current;
 		if (list === null) return;
+		state.current.top = list.scrollTop;
 		state.current.kept = state.current.following ? [] : rowsOnScreen(list);
 	}, []);
 
 	/** Loads earlier rows when few are left above the reader, or one asked for isn't there. */
 	const load = useCallback(() => {
 		const list = scroller.current;
-		const { canLoadEarlier, loadEarlier, reveal } = latest.current;
+		const { canLoadEarlier, loadEarlier, reaches } = latest.current;
 		if (list === null || list.clientHeight === 0 || !canLoadEarlier) return;
 		const above = list.scrollHeight - list.clientHeight + list.scrollTop;
 		const wanted = list.dataset["scrollWanted"];
-		const missing = [wanted, state.current.revealed === reveal?.visit ? undefined : reveal?.key].find(
-			(key) => key !== undefined && rowOf(list, key) === null,
+		const missing = [wanted, awaited()?.key].find(
+			(key) => key !== undefined && rowOf(list, key) === null && !reaches(key),
 		);
 		if (missing !== undefined) loadEarlier(missing);
 		else if (above < AHEAD * list.clientHeight) loadEarlier();
-	}, []);
+	}, [awaited]);
 
 	/** Puts the list where it belongs after anything in it changed. */
 	const settle = useCallback(() => {
 		const list = scroller.current;
 		const own = state.current;
 		// Not shown (another tab of a pane): it is settled once it shows.
-		if (list === null || list.clientHeight === 0) return;
-		const { reveal } = latest.current;
+		if (list === null || list.clientHeight === 0) return tell();
+		const reveal = awaited();
 		if (isPutBack(list)) {
 			// The reader has been here: they go where they were, not to the message once more.
-			own.revealed = reveal?.visit;
-		} else if (reveal !== undefined && own.revealed !== reveal.visit) {
+			own.revealed = latest.current.reveal?.visit;
+		} else if (reveal !== undefined) {
 			const row = rowOf(list, reveal.key);
 			if (row !== null) {
 				own.revealed = reveal.visit;
@@ -114,6 +150,10 @@ export function MessageList<Row>(props: MessageListProps<Row>) {
 				follow(isAtEnd(list));
 				note();
 			}
+		} else if (Math.abs(list.scrollTop - own.top) >= 1) {
+			// Scrolled since, and its event is still to come: what was kept in mind is not where the reader is any more.
+			follow(isAtEnd(list));
+			note();
 		} else if (!own.following) {
 			// At its end the list stays there by itself.
 			const kept = own.kept.find(({ element }) => element.isConnected);
@@ -121,15 +161,33 @@ export function MessageList<Row>(props: MessageListProps<Row>) {
 			if (Math.abs(moved) >= 0.5) list.scrollTop += moved;
 			note();
 		}
+		tell();
 		load();
-	}, [follow, load, note]);
+	}, [awaited, follow, load, note, tell]);
 
 	useLayoutEffect(() => {
 		latest.current = props;
 	});
-	useLayoutEffect(settle, [settle, rows, props.canLoadEarlier, props.reveal?.visit]);
+	useLayoutEffect(settle, [settle, rows, props.canLoadEarlier, props.hasEarlier, props.reveal?.visit]);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
+		const own = state.current;
+		let gone = false;
+		// The chrome finds the list by watching the page for it, and marks it before this runs: watchers are told in the
+		// order of what they saw, right after the list was drawn, and this waits its turn behind them.
+		queueMicrotask(() => {
+			if (gone) return;
+			own.arrived = true;
+			tell();
+		});
+		return () => {
+			gone = true;
+			own.arrived = false;
+		};
+	}, [tell]);
+
+	// Before the chrome can touch the list, so that no change of its marks is missed.
+	useLayoutEffect(() => {
 		const list = scroller.current!;
 		// Its own height changes with the composer's and an on-screen keyboard, its content's with a message unfolding.
 		const sizes = new ResizeObserver(settle);
@@ -137,7 +195,10 @@ export function MessageList<Row>(props: MessageListProps<Row>) {
 		sizes.observe(content.current!);
 		// Put back: where the reader is now is theirs again.
 		const chrome = new MutationObserver(() => {
-			if (!isPutBack(list)) follow(isAtEnd(list));
+			if (!isPutBack(list)) {
+				follow(isAtEnd(list));
+				note();
+			}
 			settle();
 		});
 		chrome.observe(list, { attributeFilter: ["data-restoring", "data-scroll-wanted"] });
@@ -145,18 +206,21 @@ export function MessageList<Row>(props: MessageListProps<Row>) {
 			sizes.disconnect();
 			chrome.disconnect();
 		};
-	}, [follow, settle]);
+	}, [follow, note, settle]);
 
-	useEffect(() => onAtEnd?.(atEnd), [atEnd, onAtEnd]);
+	useEffect(() => {
+		if (atEnd !== undefined) onAtEnd?.(atEnd);
+	}, [atEnd, onAtEnd]);
 
 	const toEnd = useCallback(() => {
 		const list = scroller.current;
 		if (list === null) return;
 		// A message still looked for is given up: the reader asked for the end.
 		state.current.revealed = latest.current.reveal?.visit;
-		follow(true);
 		list.scrollTop = 0;
-	}, [follow]);
+		follow(true);
+		note();
+	}, [follow, note]);
 	useImperativeHandle(ref, () => ({ toEnd }), [toEnd]);
 
 	return (
@@ -191,7 +255,7 @@ export function MessageList<Row>(props: MessageListProps<Row>) {
 					</TranscriptColumn>
 				</div>
 			</section>
-			<span className={styles.toEnd} data-shown={atEnd ? undefined : ""}>
+			<span className={styles.toEnd} data-shown={atEnd === false ? "" : undefined}>
 				<IconButton
 					aria-label={t("toEnd")}
 					hierarchy="secondary"
@@ -200,7 +264,7 @@ export function MessageList<Row>(props: MessageListProps<Row>) {
 						// The button goes: the focus stays in the list.
 						scroller.current?.focus({ preventScroll: true });
 					}}
-					tabIndex={atEnd ? -1 : 0}
+					tabIndex={atEnd === false ? 0 : -1}
 				>
 					<ArrowDownwardIcon />
 				</IconButton>

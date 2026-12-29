@@ -289,14 +289,18 @@ function Conversation<Row extends Message>({
 	const older = useAction();
 	const { run } = older;
 	const loading = useRef(false);
+	const refused = useRef(false);
 	const loadEarlier = useCallback(
 		(key?: string) => {
-			// The list asks as it is scrolled and laid out, also before a load under way has been drawn as one.
-			if (more === undefined || loading.current) return;
+			// The list asks as it is scrolled and laid out, also before a load under way or one that failed is drawn.
+			if (more === undefined || loading.current || refused.current) return;
 			loading.current = true;
 			void run(async (ctx) => {
 				try {
 					await more(key === undefined ? {} : { to: numberOf(key) }, ctx);
+				} catch (error) {
+					refused.current = true;
+					throw error;
 				} finally {
 					loading.current = false;
 				}
@@ -304,6 +308,12 @@ function Conversation<Row extends Message>({
 		},
 		[more, run],
 	);
+	const retry = () => {
+		refused.current = false;
+		loadEarlier();
+	};
+	const oldest = rows[0]?.n;
+	const reaches = useCallback((key: string) => oldest !== undefined && oldest <= numberOf(key), [oldest]);
 	const composing = useMemo(() => ({ workspace, channel: thing }), [workspace, thing]);
 	const where = useMemo(() => ({ workspace }), [workspace]);
 	const write = held.can.write;
@@ -311,7 +321,7 @@ function Conversation<Row extends Message>({
 		older.error !== undefined ? (
 			<div className={styles.edge}>
 				<ErrorLine text={older.error} />
-				<Button density="compact" hierarchy="tertiary" onClick={() => loadEarlier()}>
+				<Button density="compact" hierarchy="tertiary" onClick={retry}>
 					{t("retry")}
 				</Button>
 			</div>
@@ -324,6 +334,7 @@ function Conversation<Row extends Message>({
 		<>
 			<MessageList
 				canLoadEarlier={moreAfter && !older.pending && older.error === undefined}
+				hasEarlier={moreAfter}
 				keyOf={keyOf}
 				label={label}
 				loadEarlier={loadEarlier}
@@ -331,6 +342,7 @@ function Conversation<Row extends Message>({
 				onAtEnd={onAtEnd}
 				ref={list}
 				renderRow={renderRow}
+				reaches={reaches}
 				reveal={reveal}
 				rows={rows}
 				top={
