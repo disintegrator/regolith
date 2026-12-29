@@ -1,4 +1,7 @@
 // What the page's tests look for: selectors, and expressions the browser answers.
+import type { OpenedPage } from "@earendil-works/pi-roam/v1/testing";
+import { HandleKind } from "../contract.ts";
+
 export const LIST = "[data-message-list]";
 /** The composer's text. */
 export const FIELD = '[data-channel-view] [data-composer-field] [contenteditable="true"]';
@@ -31,3 +34,15 @@ export const inView = (n: number) => `(() => {
 export const rowOf = (channel: string) => `${GROUP} [data-coding-thing="${channel}"]`;
 export const dotted = (channel: string) =>
 	`document.querySelector('${rowOf(channel)}')?.closest("li").querySelector('[data-session-mark="unread"]') != null`;
+
+/** Types a message that names the first handle `name` finds, and sends it. */
+export async function ask(browser: OpenedPage["browser"], name: string, words: string) {
+	await browser.wait(is(FIELD));
+	await browser.type(FIELD, `@${name}`);
+	await browser.wait(is(`[data-suggestion-group="${HandleKind.name}"] [role="option"]`));
+	await browser.wait(isNot('[data-suggestion-group="people"]'));
+	await browser.enter();
+	await browser.wait(isNot("[data-suggestions]"));
+	await browser.type(FIELD, words);
+	await browser.click("[data-composer-send]");
+}

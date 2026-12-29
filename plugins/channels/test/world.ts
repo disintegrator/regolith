@@ -7,6 +7,7 @@ import {
 	BACKGROUND_CONTEXT as context,
 	type Ctx,
 	type PiRoamPrincipal,
+	type ThingId,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
@@ -17,6 +18,7 @@ import {
 	type PagePerson,
 	TEST_MODEL_PROVIDER,
 	type TestServer,
+	type TestThings,
 	testModelProvider,
 } from "@earendil-works/pi-roam/v1/testing";
 import { pluginRepository } from "../../../shared/testing.ts";
@@ -32,28 +34,39 @@ export async function world(server: TestServer, by: PagePerson) {
 	const maker = { kind: "person", person: by.person } as const;
 	const asServer = <T>(run: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) => server.host.root(run, context);
 	const pi = await asServer(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx));
+	const projects: WorkspaceId[] = [];
+	const global: ThingId[] = [];
+	/** Notes what goes with no project. */
+	const noted = <T extends ThingId>(workspace: WorkspaceId, thing: T): T => {
+		if (workspace === pi) global.push(thing);
+		return thing;
+	};
 	const makeProject = (name: string): Promise<WorkspaceId> =>
 		asServer(async (ctx) => {
 			const input = { folder: ids.folder(folder) };
-			return (
-				await makeWorkspace(await ctx.get(Things, {}), Project, { workspace: pi, name, input, by: maker }, ctx)
-			).workspace;
+			const made = { workspace: pi, name, input, by: maker };
+			const { workspace } = await makeWorkspace(await ctx.get(Things, {}), Project, made, ctx);
+			projects.push(workspace);
+			return workspace;
 		});
 	const makeChannel = (name: string, workspace: WorkspaceId): Promise<ChannelId> =>
-		asServer(
-			async (ctx) =>
-				(await makeThing(await ctx.get(Things, {}), ChannelKind, { workspace, name, input: {}, by: maker }, ctx))
-					.thing,
-		);
+		asServer(async (ctx) => {
+			const made = { workspace, name, input: {}, by: maker };
+			return noted(workspace, (await makeThing(await ctx.get(Things, {}), ChannelKind, made, ctx)).thing);
+		});
 	const makeHandle = (name: string, workspace: WorkspaceId, brief: Partial<Brief> = {}): Promise<HandleId> =>
-		asServer(
-			async (ctx) =>
-				(await makeThing(await ctx.get(Things, {}), HandleKind, { workspace, name, input: brief, by: maker }, ctx))
-					.thing,
-		);
+		asServer(async (ctx) => {
+			const made = { workspace, name, input: brief, by: maker };
+			return noted(workspace, (await makeThing(await ctx.get(Things, {}), HandleKind, made, ctx)).thing);
+		});
 	/** A model provider in `workspace` whose models answer with `script`, one answer after the other. */
-	const makeModels = (workspace: WorkspaceId, script: readonly string[] = ["Done."]) =>
-		testModelProvider(server, { workspace, by, script }, context);
+	const makeModels = async (workspace: WorkspaceId, script: readonly string[] = ["Done."]) =>
+		noted(workspace, await testModelProvider(server, { workspace, by, script }, context));
+	/** Removes all that was made here. */
+	const remove = async (things: TestThings) => {
+		for (const workspace of projects) await things.removeWorkspace({ workspace }, context);
+		for (const thing of global) await things.remove({ workspace: pi, thing }, context);
+	};
 	const project = await makeProject("Webshop");
 	const channel = await makeChannel("general", project);
 	/** Posts as `as`, in the thread `root` or at the top level; answers the message's number. */
@@ -78,5 +91,5 @@ export async function world(server: TestServer, by: PagePerson) {
 			await (await ctx.get(ChannelRow, {})).publish({ channel: to }, ctx);
 			return n;
 		});
-	return { server, by, pi, project, channel, makeProject, makeChannel, makeHandle, makeModels, say, asServer };
+	return { server, by, pi, project, channel, makeProject, makeChannel, makeHandle, makeModels, say, asServer, remove };
 }

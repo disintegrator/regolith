@@ -20,8 +20,9 @@ export function useHome(
 export type WayIn = { readonly workspace: WorkspaceId; readonly name: string };
 
 /**
- * Out of a session, a channel is opened where it lives, or at the place the session is in; for who has no role at either,
- * a guest of the session alone, through the session. Null: the reader can't read it from here.
+ * A channel is opened where it lives, wherever it is come upon: the sidebar marks it by that address. For who has no role
+ * there, a member's Global channel, it stays with the place it is seen from; out of a session that is the place the
+ * session is in, or the session itself for a guest of it alone. Null: the reader can't read it from here.
  */
 export function useWayIn(workspace: WorkspaceId, thing: ThingId): WayIn | null | undefined {
 	const target = useMemo<Target>(() => ({ kind: "thing", workspace, thing }), [workspace, thing]);
@@ -29,8 +30,8 @@ export function useWayIn(workspace: WorkspaceId, thing: ThingId): WayIn | null |
 	if (at.kind === "loading") return undefined;
 	const row = at.kind === "ready" ? locatedThing(at) : undefined;
 	if (at.kind !== "ready" || row === undefined || !row.letIn || row.hidden) return null;
-	const out = at.path.at(-1)?.kind === SessionWorkspace.name;
 	const home = at.path.find((place) => place.workspace === row.from);
-	const place = out ? [home, at.path.at(-2)].find((each) => each?.present === true) : undefined;
+	const around = at.path.at(-1)?.kind === SessionWorkspace.name ? at.path.at(-2) : undefined;
+	const place = [home, around].find((each) => each?.present === true);
 	return { workspace: place?.workspace ?? workspace, name: row.name };
 }

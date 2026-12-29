@@ -1,47 +1,28 @@
 // A channel's messages in the whole app: paging, the reader's place, the end and the address are the work of the
 // browser, the page's chrome and the Coding app together, which no smaller test has.
 import assert from "node:assert/strict";
-import { afterEach, it } from "node:test";
+import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context, PI_WORKSPACE, SelectionList, until } from "@earendil-works/pi-roam/v1";
-import {
-	DESKTOP,
-	type OpenedPage,
-	openPage,
-	owner,
-	PHONE,
-	type Viewport,
-	within,
-} from "@earendil-works/pi-roam/v1/testing";
-import { ChannelsBelow, ReadUpTo } from "../contract.ts";
+import { DESKTOP, owner, PHONE, within } from "@earendil-works/pi-roam/v1/testing";
+import { ChannelKind, ChannelsBelow, ReadUpTo } from "../contract.ts";
 import { dotted, FIELD, GROUP, inView, is, isNot, LIST, message, numbers, topOf } from "./page.ts";
-import { PLUGINS, world } from "./world.ts";
+import { picture, sharedPage } from "./shared-page.ts";
 
-let page: OpenedPage | undefined;
-afterEach(async () => {
-	await page?.close(context);
-	page = undefined;
-});
-
-async function opened(viewport: Viewport) {
-	page = await openPage({ plugins: PLUGINS, as: owner, viewport }, context);
-	const made = await world(page.server, page.as);
-	assert.deepEqual(page.server.errors, []);
-	const at = (piece = "") => `/at/w/${made.project}/t/${made.channel}${piece}?app=pi.coding.app`;
-	return { page, browser: page.browser, at, ...made };
-}
+const onDesktop = sharedPage({ as: owner, viewport: DESKTOP });
+const onPhone = sharedPage({ as: owner, viewport: PHONE });
 
 const toTop = `document.querySelector("${LIST}").scrollBy(0, -1_000_000)`;
 const TO_END = '[aria-label="Go to the newest message"]';
 const BUTTON_SHOWS = `document.querySelector('${TO_END}').checkVisibility({ visibilityProperty: true })`;
 const LONG = "Some more words. ".repeat(30);
 const WIDTHS = [
-	["a desktop", DESKTOP],
-	["a phone", PHONE],
+	["a desktop", onDesktop],
+	["a phone", onPhone],
 ] as const;
 
-for (const [width, viewport] of WIDTHS)
+for (const [width, opened] of WIDTHS)
 	it(`opens a long channel at its end, loads earlier messages above the reader and keeps their place, on ${width}`, async () => {
-		const { page, browser, say, at } = await opened(viewport);
+		const { page, browser, say, at } = await opened();
 		for (let n = 1; n <= 130; n++) await say(n % 7 === 0 ? `Message ${n}\n${LONG}` : `Message ${n}`);
 		await page.open(at());
 		await browser.wait(inView(130));
@@ -69,7 +50,7 @@ for (const [width, viewport] of WIDTHS)
 	});
 
 it("follows new messages for a reader at the end", async () => {
-	const { page, browser, say, at } = await opened(DESKTOP);
+	const { page, browser, say, at } = await onDesktop();
 	for (let n = 1; n <= 30; n++) await say(`Message ${n}`);
 	await page.open(at());
 	await browser.wait(inView(30));
@@ -80,7 +61,7 @@ it("follows new messages for a reader at the end", async () => {
 });
 
 it("goes to the newest message by its button, which shows only away from the end", async () => {
-	const { page, browser, say, at } = await opened(DESKTOP);
+	const { page, browser, say, at } = await onDesktop();
 	for (let n = 1; n <= 40; n++) await say(`Message ${n}`);
 	await page.open(at());
 	await browser.wait(inView(40));
@@ -93,9 +74,9 @@ it("goes to the newest message by its button, which shows only away from the end
 	assert.deepEqual(browser.errors, []);
 });
 
-for (const [width, viewport] of WIDTHS)
+for (const [width, opened] of WIDTHS)
 	it(`opens at a linked message that is pages back in its thread, on ${width}`, async () => {
-		const { page, browser, say, at } = await opened(viewport);
+		const { page, browser, say, at } = await opened();
 		const root = await say("The question");
 		const replies: number[] = [];
 		for (let n = 1; n <= 180; n++) replies.push(await say(`Reply ${n}`, { root }));
@@ -108,7 +89,7 @@ for (const [width, viewport] of WIDTHS)
 	});
 
 it("brings the reader back from a thread to where they left the channel, also after a reload", async () => {
-	const { page, browser, say, at } = await opened(DESKTOP);
+	const { page, browser, say, at } = await onDesktop();
 	for (let n = 1; n <= 130; n++) await say(`Message ${n}`);
 	await page.open(at());
 	await browser.wait(inView(130));
@@ -130,7 +111,7 @@ it("brings the reader back from a thread to where they left the channel, also af
 });
 
 it("shows a thread's replies in order under its first message, and their number at the top level", async () => {
-	const { page, browser, say, at } = await opened(DESKTOP);
+	const { page, browser, say, at } = await onDesktop();
 	const one = await say("One");
 	const two = await say("Two");
 	const replies = [await say("First", { root: one }), await say("Elsewhere", { root: two })];
@@ -145,7 +126,7 @@ it("shows a thread's replies in order under its first message, and their number 
 });
 
 it("says that a thread isn't there, and leads back to the channel", async () => {
-	const { page, browser, say, at } = await opened(DESKTOP);
+	const { page, browser, say, at } = await onDesktop();
 	await say("One");
 	await page.open(at("/-/77/77"));
 	await browser.wait(`document.body.innerText.includes("This thread isn't here any more.")`);
@@ -156,7 +137,7 @@ it("says that a thread isn't there, and leads back to the channel", async () => 
 });
 
 it("leaves a channel unread that the reader comes back to above what is new", async () => {
-	const { page, browser, say, at, channel } = await opened(DESKTOP);
+	const { page, browser, say, at, channel } = await onDesktop();
 	for (let n = 1; n <= 40; n++) await say(`Message ${n}`);
 	await page.open(at());
 	await browser.wait(`${inView(40)} && ${is(GROUP)} && !(${dotted(channel)})`);
@@ -186,7 +167,7 @@ it("leaves a channel unread that the reader comes back to above what is new", as
 });
 
 it("leaves it unread over a reload too, while the page of messages the reader was at is still loading", async () => {
-	const { page, browser, say, at, channel } = await opened(DESKTOP);
+	const { page, browser, say, at, channel } = await onDesktop();
 	for (let n = 1; n <= 130; n++) await say(`Message ${n}`);
 	await page.open(at());
 	await browser.wait(`${inView(130)} && ${is(GROUP)} && !(${dotted(channel)})`);
@@ -214,4 +195,23 @@ it("leaves it unread over a reload too, while the page of messages the reader wa
 		return (await until(list.list, ({ rows }) => rows.length > 0, within("the channel's row", ctx))).rows[0]?.marks;
 	}, context);
 	assert.equal(marked?.[ReadUpTo.name], 130);
+});
+
+// In a project's own menu, as the + of the Channels group does (people.test.ts).
+it("asks for a channel's name when it is made from its project's menu", async () => {
+	const { page, browser, project } = await onPhone();
+	await page.open(`/at/w/${project}?app=pi.coding.app`);
+	await browser.wait(`location.pathname.startsWith("/w/")`);
+	await browser.click("[data-coding-rail-open]");
+	await browser.wait(`document.querySelector("${GROUP}")?.getBoundingClientRect().left >= 0`);
+	await browser.click('[aria-label="Actions for Webshop"]');
+	await browser.click('[data-coding-action="pi.coding.new"]');
+	await browser.click(`[data-things-make="${ChannelKind.name}"]`);
+	await browser.wait(is("[data-channel-name]"));
+	await browser.settled("[data-sheet-frame]");
+	await picture(browser, "new-channel-phone");
+	await browser.type("[data-channel-name]", "releases");
+	await browser.click("[data-things-make-go]");
+	await browser.wait(`${is(FIELD)} && document.querySelector("[data-title-bar]").innerText.includes("releases")`);
+	assert.deepEqual(browser.errors, []);
 });

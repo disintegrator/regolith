@@ -1,41 +1,22 @@
 // What several people see of one channel, in the whole app: the sidebar's group and its dots hang on roles, marks and
 // the Coding app's sidebar together, and the composer's list of people on every other plugin's.
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, setRowFacts, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import {
-	DESKTOP,
-	type OpenedPage,
-	openPage,
-	owner,
-	type PagePerson,
-	person,
-	SHOTS,
-	thingsStore,
-	type Viewport,
-} from "@earendil-works/pi-roam/v1/testing";
+import { DESKTOP, type PagePerson, person, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { type ChannelId, ChannelKind, HandleKind, MESSAGE_BYTES_MAX } from "../contract.ts";
 import { ChannelStore } from "../store.ts";
-import { dotted, FIELD, GROUP, inView, is, isNot, message, rowOf } from "./page.ts";
-import { PLUGINS, world } from "./world.ts";
-
-let page: OpenedPage | undefined;
-afterEach(async () => {
-	await page?.close(context);
-	page = undefined;
-});
+import { ask, dotted, FIELD, GROUP, inView, is, isNot, message, rowOf } from "./page.ts";
+import { MIA, picture, sharedPage } from "./shared-page.ts";
 
 const HAND = { kind: "manual" } as const;
+const opened = sharedPage({ as: MIA, viewport: DESKTOP });
 
 /** The page of Mia, who has no role yet, over what the owner made. */
-async function asMia(viewport: Viewport = DESKTOP) {
-	page = await openPage(
-		{ plugins: PLUGINS, as: (server) => person(server, { name: "Mia" }, context), viewport },
-		context,
-	);
-	const made = await world(page.server, await owner(page.server, context));
+async function asMia() {
+	const { page, ...made } = await opened();
 	const things = await thingsStore(page.server.host, context);
 	const mia = page.as;
 	const give = (
@@ -55,10 +36,8 @@ async function asMia(viewport: Viewport = DESKTOP) {
 			},
 			context,
 		);
-	assert.deepEqual(page.server.errors, []);
-	const at = (piece = "") => `/at/w/${made.project}/t/${made.channel}${piece}?app=pi.coding.app`;
 	const home = `/at/w/${made.project}?app=pi.coding.app`;
-	return { page, browser: page.browser, at, home, mia, things, give, ...made };
+	return { page, home, mia, things, give, ...made };
 }
 
 const names = `[...document.querySelectorAll('${GROUP} [data-coding-thing]')].map((each) => each.querySelector('[data-coding-row-name]').innerText)`;
@@ -67,12 +46,15 @@ describe("the Channels group", () => {
 	it("lists a project's channels for its member, a Global one too, by name, and none of another project", async () => {
 		const { page, browser, home, give, mia, project, pi, makeProject, makeChannel } = await asMia();
 		await give(mia, project, "viewer");
-		await makeChannel("announcements", pi);
+		const announcements = await makeChannel("announcements", pi);
 		await makeChannel("random", project);
 		await makeChannel("secret", await makeProject("Payroll"));
 		await page.open(home);
 		await browser.wait(`${names}.length === 3`);
 		assert.deepEqual(await browser.evaluate(names), ["announcements", "general", "random"]);
+		// Open, it is marked, though it lives where she has no role.
+		await browser.click(rowOf(announcements));
+		await browser.wait(is(`${rowOf(announcements)}[aria-current="page"]`));
 		assert.deepEqual(browser.errors, []);
 	});
 
@@ -159,7 +141,7 @@ describe("the Channels group", () => {
 		await browser.click(`${GROUP} [aria-label="New channel"]`);
 		// It waits for its name: nothing is made before the person says so.
 		await browser.settled("[data-sheet-frame]");
-		await browser.screenshot(`${SHOTS}/new-channel.png`);
+		await picture(browser, "new-channel");
 		await browser.type("[data-channel-name]", "releases");
 		assert.equal((await browser.evaluate<string[]>(texts)).length, 2);
 		await browser.click("[data-things-make-go]");
@@ -297,6 +279,23 @@ describe("the composer", () => {
 		await browser.click("[data-composer-send]");
 		await browser.wait(`document.querySelector("[data-composer]").innerText.includes("This message is too long.")`);
 		assert.equal(await browser.evaluate(`document.querySelector('${FIELD}').innerText.trim().length`), long.length);
+		assert.equal(await browser.evaluate(is(message(1))), false);
+		assert.deepEqual(browser.errors, []);
+	});
+
+	it("keeps the message of someone who may not start work, and says what they need", async () => {
+		const { page, browser, at, give, mia, project, makeHandle } = await asMia();
+		await give(mia, project, "participant");
+		await makeHandle("builder", project);
+		await page.open(at());
+		await ask(browser, "builder", "ship it");
+		await browser.wait(
+			`document.querySelector("[data-composer]").innerText.includes("You need Editor in this project to start work.")`,
+		);
+		assert.match(
+			await browser.evaluate<string>(`document.querySelector('${FIELD}').innerText`),
+			/builder[^]*ship it/,
+		);
 		assert.equal(await browser.evaluate(is(message(1))), false);
 		assert.deepEqual(browser.errors, []);
 	});
