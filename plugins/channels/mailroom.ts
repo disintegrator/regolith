@@ -90,7 +90,8 @@ const handled = (reach: Reach, channel: ChannelId, n: number) =>
 		),
 	);
 
-function mail({ host, store, things, keeper }: Reach): Mail["Service"] {
+/** What delivering needs of the server. */
+export function mail({ host, store, things, keeper }: Reach): Mail["Service"] {
 	/** `person`'s answer on `session`'s agent, held while `run` uses it. */
 	const access = <A>(
 		session: SessionId,

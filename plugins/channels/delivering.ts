@@ -3,6 +3,7 @@
 import { isChordError, type PersonId, type SessionId } from "@earendil-works/pi-roam/v1";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type { RoamError } from "../../shared/roam.ts";
 import { agentText, type Said } from "./agent-text.ts";
@@ -27,6 +28,9 @@ export type Letter = {
 	/** How many more there are. */
 	readonly earlier: number;
 };
+
+/** How often what became of a letter is stored again when that failed: for about a minute. */
+const STORE_TRIES = 6;
 
 /** Why a letter isn't tried again. */
 export class Undeliverable extends Schema.TaggedError<Undeliverable, { readonly brand: unique symbol }>()(
@@ -70,15 +74,18 @@ const heard = Effect.fnUntraced(function* ({ session, before }: Letter) {
 const once = Effect.fnUntraced(function* (letter: Letter) {
 	const mail = yield* Mail;
 	const { session, author, channel, root, n, words } = letter;
-	if (!(yield* mail.maySend(session, author.person)))
-		return yield* new Undeliverable({ reason: (yield* mail.isArchived(session)) ? "archived" : "no-send" });
+	// An archive takes everyone's Send with it.
+	const mayNot = Effect.flatMap(mail.isArchived(session), (archived) =>
+		Effect.fail(new Undeliverable({ reason: archived ? "archived" : "no-send" })),
+	);
+	if (!(yield* mail.maySend(session, author.person))) return yield* mayNot;
 	const said = yield* heard(letter);
 	const leftOut = letter.earlier + letter.before.length - said.length;
 	const text = agentText({ channel: letter.channelName, root, n, words, before: said, leftOut });
 	// Send taken away while it is on its way stops it.
 	yield* Effect.raceFirst(
 		mail.send(letter, text, { channel, root, n }),
-		mail.lost(session, author.person).pipe(Effect.andThen(Effect.fail(new Undeliverable({ reason: "no-send" })))),
+		mail.lost(session, author.person).pipe(Effect.andThen(mayNot)),
 	);
 });
 
@@ -100,7 +107,9 @@ export const deliver = Effect.fnUntraced(function* (letter: Letter) {
 		Effect.as(null),
 		Effect.catch((error) => Effect.succeed<Reason>(error._tag === "Undeliverable" ? error.reason : "unreachable")),
 	);
-	yield* failed === null ? mail.delivered(letter) : mail.notDelivered(letter, failed);
+	const stored = failed === null ? mail.delivered(letter) : mail.notDelivered(letter, failed);
+	// Unsaid, the run would hold its place under the cap until the server starts again.
+	yield* Effect.retry(stored, { schedule: Schedule.exponential("1 second"), times: STORE_TRIES });
 });
 
 /** Whether Pi Roam refused the message itself: the same again would be refused again. */

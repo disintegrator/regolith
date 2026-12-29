@@ -45,6 +45,7 @@ export class Kickoff extends Context.Service<
 		instruct(session: SessionId, ready: Ready): Effect.Effect<void, RoamError>;
 		/** Puts message `n` on its way to the session. */
 		queue(root: number, n: number): Effect.Effect<void, RoamError>;
+		isArchived(session: SessionId): Effect.Effect<boolean, RoamError>;
 		couldNotStart(root: number, reason: Reason): Effect.Effect<void, RoamError>;
 	}
 >()("regolith.channels/Kickoff") {}
@@ -148,10 +149,7 @@ const setOut = Effect.fnUntraced(
 				Effect.gen(function* () {
 					const failed = Option.getOrUndefined(Cause.findErrorOption(cause))?.cause ?? Cause.squash(cause);
 					const refused = isChordError(failed, "forbidden") || isChordError(failed, "invalid");
-					yield* reported(
-						"a run that could not start",
-						(yield* Kickoff).couldNotStart(root, refused ? "refused" : "interrupted"),
-					);
+					yield* reported("a run that could not start", notStarted(root, refused));
 					// A refusal is an answer: the card has it.
 					if (!refused)
 						reportError(`channels: the start of the run of thread ${root}`, failed, BACKGROUND_CONTEXT);
@@ -159,6 +157,15 @@ const setOut = Effect.fnUntraced(
 			),
 		),
 );
+
+/** Says of the run of thread `root` that it could not start, and why. */
+const notStarted = Effect.fnUntraced(function* (root: number, refused: boolean) {
+	const kickoff = yield* Kickoff;
+	const session = (yield* kickoff.run(root))?.session ?? null;
+	// Pi Roam refuses everything in an archived session, whoever asks.
+	const archived = refused && session !== null && (yield* kickoff.isArchived(session));
+	yield* kickoff.couldNotStart(root, archived ? "archived" : refused ? "refused" : "interrupted");
+});
 
 const full = (cap: number) =>
 	Effect.fail(refusal("channels: too many runs going", { message: messages.message("capReached", cap) }));

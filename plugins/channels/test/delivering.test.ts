@@ -91,5 +91,18 @@ it("is not placed for someone who may not send there, or no longer may, nor in a
 	assert.deepEqual((await delivered({ maySend, send: never, isArchived: () => Effect.succeed(true) })).came, [
 		"archived",
 	]);
-	assert.deepEqual((await delivered({ lost: () => Effect.void, send: () => Effect.never })).came, ["no-send"]);
+	const lost = () => Effect.void;
+	assert.deepEqual((await delivered({ lost, send: () => Effect.never })).came, ["no-send"]);
+	const archived = await delivered({ lost, send: () => Effect.never, isArchived: () => Effect.succeed(true) });
+	assert.deepEqual(archived.came, ["archived"], "an archive takes everyone's Send");
+});
+
+it("has what became of it stored, also when that fails at first", async () => {
+	const came: string[] = [];
+	let tries = 0;
+	const storing = (what: string) =>
+		Effect.suspend(() => (++tries % 3 === 0 ? Effect.sync(() => void came.push(what)) : down));
+	await delivered({ delivered: () => storing("delivered") });
+	await delivered({ maySend: () => Effect.succeed(false), notDelivered: (_letter, reason) => storing(reason) });
+	assert.deepEqual(came, ["delivered", "no-send"]);
 });

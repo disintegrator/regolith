@@ -172,6 +172,10 @@ export function kickoff(
 			);
 		}),
 		queue: (root, n) => done((call) => store.queue({ channel, root, n, whenBusy: "followUp" }, call)),
+		isArchived: (session) =>
+			fromRoam((call) => things.archivedOf({ workspaces: [session] }, call)).pipe(
+				Effect.map(([found]) => found?.archived === true),
+			),
 		couldNotStart: (root, reason) => done((call) => store.couldNotStart({ channel, root, reason }, call)),
 	});
 }

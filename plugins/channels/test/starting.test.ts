@@ -59,6 +59,7 @@ async function posted(
 		link: () => step("link"),
 		instruct: () => step("instruct"),
 		queue: () => step("queue"),
+		isArchived: () => Effect.succeed(false),
 		couldNotStart: (root, reason) => Effect.asVoid(step(`could not start ${root}: ${reason}`)),
 	});
 	const log = ChannelLog.of({ add: () => Effect.die("add"), seen: () => step("seen"), publish: step("publish") });
