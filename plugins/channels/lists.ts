@@ -14,18 +14,26 @@ import { ChannelKind, PAGE, Thread, type TopMessage } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { ChannelStore } from "./store.ts";
 
-/** Loads the next page of `list`, or as many as it takes to have message `to`. */
+/**
+ * Loads the next page of `list`, or as many as it takes to have message `to`. `beside`: a list with at most one row for
+ * each of `list`'s, in the same order, so page for page it has those of every row loaded.
+ */
 export async function loadMore(
 	list: ListHandle<{ readonly n: number }>,
 	to: number | undefined,
 	ctx: Context,
+	beside?: ListHandle<unknown>,
 ): Promise<null> {
-	if (to === undefined) return list.more(ctx);
+	const more = async () => {
+		await beside?.more(ctx);
+		return list.more(ctx);
+	};
+	if (to === undefined) return more();
 	for (;;) {
 		const { rows, moreAfter } = list.value.value;
 		const oldest = rows.at(-1);
 		if (!moreAfter || oldest === undefined || oldest.n <= to) return null;
-		await list.more(ctx);
+		await more();
 	}
 }
 
@@ -35,10 +43,12 @@ export function serveThread(host: FacetHost<PiRoamPrincipal>): void {
 		({ channel, root }, _principal, _admitted, self) => {
 			const store = self.get(ChannelStore, {});
 			const first = self.liveQuery(store.top.one, { channel, n: root }, { first: 1 });
+			const run = self.liveQuery(store.runs.one, { channel, root }, { first: 1 });
 			const replies = self.list("replies", [[store.replies.of, { channel, root }]], { first: PAGE });
 			return {
 				// A mention's subject is JSON, which its schema (`unknown`) doesn't say.
 				first: self.derive([first], ([{ rows }]) => (rows[0] ?? null) as JsonValue) as Watchable<TopMessage | null>,
+				run: self.derive([run], ([{ rows }]) => rows[0] ?? null),
 				replies: replies.value,
 				more: ({ to }, ctx) => loadMore(replies, to, ctx),
 			};

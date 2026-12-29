@@ -20,8 +20,9 @@ import {
 	type Tx,
 } from "@earendil-works/pi-roam/v1";
 import { SendPart } from "@earendil-works/pi-roam/v1/sessions";
-import { AnswerSpot, Audience, Author, ChannelId, Message, MessageKind, TopMessage } from "./contract.ts";
+import { AnswerSpot, Audience, Author, ChannelId, Message, MessageKind, RunCard, TopMessage } from "./contract.ts";
 import { channelsPlugin } from "./plugin.ts";
+import { CARD, cardOf } from "./run-rows.ts";
 import { Actions, Facts, type MessageRow, Messages, Outbox, Runs } from "./tables.ts";
 
 /** The audiences whose messages count as unread. */
@@ -51,6 +52,13 @@ export const ChannelStore = channelsPlugin.local("store", {
 		/** Adds a message with the channel's next number, and answers it; 0: it is a reply and its thread isn't there. */
 		add: method(NewMessage, int()),
 		newest: method(obj({ channel: ChannelId }), Newest),
+		/** A channel's runs as their cards have them, the newest thread first. */
+		runs: queries(RunCard, {
+			of: obj({ channel: ChannelId }),
+			one: obj({ channel: ChannelId, root: int() }),
+		}),
+		/** How many of a channel's runs wait for a person. */
+		needsYou: method(obj({ channel: ChannelId }), int()),
 		/** The channels anything was said in. */
 		spoken: method(obj({}), arr(ChannelId)),
 		/** Removes all there is of a channel. Safe to repeat. */
@@ -131,6 +139,25 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					}
 					return { n: newest.n, at: newest.at };
 				}, ctx),
+			runs: self.queries(
+				tables.runs,
+				{ map: cardOf, reads: CARD },
+				{
+					// The key, both.
+					of: ({ channel }: { channel: ChannelId }) =>
+						query(Runs)
+							.where((row) => eq(row.channel, channel))
+							.orderBy((row) => row.root, "desc"),
+					one: ({ channel, root }: { channel: ChannelId; root: number }) =>
+						query(Runs).where((row) => and(eq(row.channel, channel), eq(row.root, root))),
+				},
+			),
+			needsYou: ({ channel }, ctx) =>
+				// by_standing
+				tables.runs.count(
+					query(Runs).where((row) => and(eq(row.standing, "needs-you"), eq(row.channel, channel))),
+					ctx,
+				),
 			spoken: (_args, ctx) =>
 				self.tx(async (tx) => {
 					const found: ChannelId[] = [];

@@ -270,8 +270,8 @@ describe("the channel's row", () => {
 });
 
 describe("who may", () => {
-	const READ = ["messages", "more", "read"];
-	const WRITE = [...READ, "post", "write"].toSorted();
+	const READ = ["messages", "more", "read", "runs", "settings"];
+	const WRITE = [...READ, "post", "tryAgain", "write"].toSorted();
 	const person = (who: PagePerson) => ({ kind: "person", person: who.person }) as const;
 
 	it("read and post, by their role", async () => {
@@ -279,7 +279,7 @@ describe("who may", () => {
 		assert.deepEqual(await k.granted(ben, k.pi, channel), READ);
 		await k.role(k.pi, k.pi, person(ben), "participant");
 		assert.deepEqual(await k.granted(ben, k.pi, channel), WRITE);
-		assert.deepEqual(await k.granted(ann, k.pi, channel), ["manage", ...WRITE].toSorted());
+		assert.deepEqual(await k.granted(ann, k.pi, channel), ["configure", "manage", ...WRITE].toSorted());
 	});
 
 	it("reach it from a place below: a guest there and its agents read and post, a Viewer there reads", async () => {

@@ -8,6 +8,7 @@ import {
 	callerKeyOf,
 	BACKGROUND_CONTEXT as context,
 	type Context,
+	type PiRoamPrincipal,
 	type Reference,
 	until,
 	withTicks,
@@ -23,6 +24,8 @@ import channelsServer from "../server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SESSION = ids.session("01900000-0000-7000-8000-000000000001");
+
+const AGENTS = { kind: "worker", session: SESSION } as const;
 
 let k: KindServer<typeof HandleKind>;
 /** A place below Pi, as a project is. */
@@ -45,7 +48,7 @@ const given = (who: PagePerson, place: WorkspaceId, done: (now: Given) => boolea
 };
 /** Runs `run` with `place` held as `who` holds it. */
 const inPlace = <T>(
-	who: PagePerson,
+	who: PiRoamPrincipal,
 	place: WorkspaceId,
 	run: (held: Reference<typeof Workspace>, ctx: Context) => Promise<T>,
 ): Promise<T> =>
@@ -108,18 +111,19 @@ it("is read by a Viewer, changed by an Editor, and by agents only at Admin", asy
 	const handle = await k.thingIn(project, "builder");
 	const viewer = await k.person("Vic", project);
 	await k.role(project, project, { kind: "person", person: viewer.person }, "viewer");
-	const agents = { kind: "worker", session: SESSION } as const;
 	const READ = ["brief", "read"];
 	const EDIT = ["brief", "change", "edit", "read"];
 	assert.deepEqual(await k.granted(viewer, project, handle), READ);
 	assert.deepEqual(await k.granted(ann, project, handle), EDIT);
-	assert.deepEqual(await k.granted(agents, project, handle), READ);
+	assert.deepEqual(await k.granted(AGENTS, project, handle), READ);
 	await k.role(project, project, { kind: "agent", session: SESSION }, "admin");
-	assert.deepEqual(await k.granted(agents, project, handle), EDIT);
+	assert.deepEqual(await k.granted(AGENTS, project, handle), EDIT);
 });
 
-it("is offered to nobody to make", async () => {
+it("is offered to an Editor to make, and to agents only at Admin", async () => {
 	const makes = await inPlace(ann, project, async (place) => place.makes!.value);
-	assert.ok(!makes.includes(HandleKind.name));
-	assert.ok(makes.includes(ChannelKind.name), "an Editor is offered a channel");
+	assert.ok(makes.includes(HandleKind.name));
+	const agents = await inPlace(AGENTS, project, async (place) => place.makes!.value);
+	assert.ok(agents.includes(ChannelKind.name));
+	assert.ok(!agents.includes(HandleKind.name));
 });

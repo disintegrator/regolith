@@ -3,6 +3,7 @@
 import {
 	admin,
 	arr,
+	bool,
 	defineSummary,
 	editor,
 	EpochMs,
@@ -26,6 +27,7 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { defineMentionType, thingMentionType } from "@earendil-works/pi-roam/v1/mentions";
 import { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { channelsPlugin } from "./plugin.ts";
@@ -71,6 +73,62 @@ export type Message = Static<typeof Message>;
 export const TopMessage = obj({ ...MESSAGE, replies: int({ min: 0 }) });
 export type TopMessage = Static<typeof TopMessage>;
 
+/**
+ * Where a run stands. `starting`: its session is being made or its message is on its way. `gone`: its session was
+ * removed.
+ */
+export const Standing = oneOf(
+	"starting",
+	"working",
+	"needs-you",
+	"settled",
+	"failed",
+	"stopped",
+	"could-not-start",
+	"gone",
+);
+export type Standing = Static<typeof Standing>;
+
+/** The work of one thread, as its card shows it. The session's name and live state are the session's own, never here. */
+export const RunCard = obj({
+	/** The thread it belongs to: the number of the message its card is on. */
+	root: int({ min: 1 }),
+	/** Null until it is made. */
+	session: nullable(SessionId),
+	/** The handle it was started with: its thing's id, and its name as it was. */
+	handle: obj({ handle: str(), name: str() }),
+	/** The message that started it (the root itself, or a reply) and its author, who alone may try again. */
+	startedWith: int({ min: 1 }),
+	startedBy: obj({ person: PersonId, name: str() }),
+	standing: Standing,
+	since: EpochMs,
+	/**
+	 * Why it failed, stopped or couldn't start, as a code: Pi Roam's own of a run (`model_error`, `no_model`, `aborted`,
+	 * and whatever it adds), or one of `REASONS`. "" without one.
+	 */
+	reason: str(),
+	/** While it works or waits: how many questions are open to people, and until when Pi itself waits; null: it doesn't. */
+	questions: int({ min: 0 }),
+	wakesAt: nullable(EpochMs),
+	/** On one that settled, failed or stopped: a message of the channel waits, and goes with the next one. */
+	waiting: bool(),
+});
+export type RunCard = Static<typeof RunCard>;
+
+/**
+ * The plugin's own reasons. A run could not start: the server or the call making it ended in between (`interrupted`), Pi
+ * Roam refused the session (`refused`), its author may not send there (`no-send`), its worker didn't take the message
+ * (`unreachable`). It could not start, or stopped: its session is archived (`archived`). It failed: its worker can't run
+ * (`worker`).
+ */
+export const REASONS = ["interrupted", "refused", "no-send", "unreachable", "archived", "worker"] as const;
+export type Reason = (typeof REASONS)[number];
+
+const Answers = oneOf("", "whole", "folded", "link");
+/** A channel's settings: how it posts an answer ("": as its place does by default), and how many runs may go at once. */
+export const Settings = obj({ answers: Answers, cap: int({ min: 1, max: 100 }) });
+export type Settings = Static<typeof Settings>;
+
 /** How large what someone posts may be, its parts as JSON in bytes: a page of a list carries whole messages. */
 export const MESSAGE_BYTES_MAX = 30_000;
 
@@ -99,22 +157,35 @@ export const ChannelKind = channelsPlugin.thing("channel", {
 	version: 1,
 	make: { atLeast: editor },
 	summary: ChannelSummary,
-	/** The top level, newest first. */
-	state: { messages: listOf(TopMessage) },
+	state: {
+		/** The top level, newest first. */
+		messages: listOf(TopMessage),
+		/** The runs, newest thread first: always those of every message `messages` has, and maybe some older ones. */
+		runs: listOf(RunCard),
+		settings: Settings,
+	},
 	methods: {
+		/** Loads older `messages`, with their `runs`. */
 		more: More,
 		/** Adds a message, at the top level (`root` 0) or to a thread, and answers its number. */
 		post: method(obj({ root: int({ min: 0 }), parts: arr(SendPart, { max: 200 }), audience: Audience }), int()),
+		/**
+		 * Tries a run that could not start again: its author alone may, since it goes out in their name. (Pi Roam keeps the
+		 * name `retry` for itself.)
+		 */
+		tryAgain: method(obj({ root: int({ min: 1 }) })),
+		/** Changes the settings given; the others stay. */
+		configure: method(obj({ answers: opt(Answers), cap: opt(int({ min: 1, max: 100 })) })),
 	},
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["messages", "more"],
+			gives: ["messages", "runs", "settings", "more"],
 			atLeast: { people: viewer, agents: participant },
 		},
 		// Not `post`: a tick and a method share one name space.
-		write: { label: messages.message("tickWrite"), gives: ["read", "post"], atLeast: participant },
-		manage: { label: messages.message("tickManage"), for: "people", gives: ["write"], atLeast: editor },
+		write: { label: messages.message("tickWrite"), gives: ["read", "post", "tryAgain"], atLeast: participant },
+		manage: { label: messages.message("tickManage"), for: "people", gives: ["write", "configure"], atLeast: editor },
 	},
 });
 export type ChannelId = IdOf<typeof ChannelKind>;
@@ -128,11 +199,12 @@ const BriefFields = obj({ instructions: opt(str()), model: opt(nullable(ModelCho
 
 /**
  * A handle: the name a message mentions to start work, and the brief of the session that does it. It comes down to the
- * channels of its place and below. No `make` while mentioning one does nothing: only server code makes one, and nobody
- * is offered it.
+ * channels of its place and below.
  */
 export const HandleKind = channelsPlugin.thing("handle", {
 	version: 1,
+	// Agents at Admin alone, as to change one: it says what other agents are told.
+	make: { atLeast: { people: editor, agents: admin } },
 	state: { brief: Brief },
 	methods: {
 		/** Changes the fields given; the others stay. */
@@ -140,7 +212,6 @@ export const HandleKind = channelsPlugin.thing("handle", {
 	},
 	ticks: {
 		read: { label: messages.message("tickRead"), gives: ["brief"], atLeast: viewer },
-		// Agents at Admin alone: it changes what other agents are told.
 		edit: {
 			label: messages.message("tickEdit"),
 			gives: ["read", "change"],
@@ -151,6 +222,27 @@ export const HandleKind = channelsPlugin.thing("handle", {
 });
 export type HandleId = IdOf<typeof HandleKind>;
 export const HandleId = str<HandleId>();
+
+/** The mention of a handle, by its thing: a rename breaks none. */
+export const HandleMention = thingMentionType(HandleKind);
+
+const SPOT = { channel: ChannelId, root: int({ min: 1 }), n: int({ min: 1 }) };
+
+/**
+ * One message of a channel. Kept in transcripts, which are never migrated: it may only gain optional fields. It names no
+ * place: a channel is opened from where the mention is shown.
+ */
+export const MessageSpot = obj(SPOT);
+export type MessageSpot = Static<typeof MessageSpot>;
+
+/** The mention of a channel's message. Only code makes one. */
+export const MessageMention = defineMentionType(channelsPlugin.id("message"), MessageSpot);
+
+/**
+ * A channel's message as an input of its session: where it was written and the words its author wrote, which are what the
+ * transcript draws. Kept as `MessageSpot` is.
+ */
+export const MessageEntry = channelsPlugin.entry<MessageSpot & { readonly text: string }>("message");
 
 /**
  * An open thread, for whoever has Read on the channel where they see it (`workspace`). Its list grows as one screen asks
@@ -164,6 +256,8 @@ export const Thread = channelsPlugin.remote("thread", {
 	state: {
 		/** The message the thread hangs on; null: there is no such thread, and no replies. */
 		first: nullable(TopMessage),
+		/** The thread's run; null: it has none. */
+		run: nullable(RunCard),
 		/** The replies, newest first. */
 		replies: listOf(Message),
 	},
