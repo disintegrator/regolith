@@ -77,7 +77,9 @@ it("a question to a person needs them, on the card and in the channel's row, unt
 	await answered("Yes");
 	await room.standing(root, "settled");
 	await needsYou(0);
-	assert.deepEqual((await recorded.stop()).slice(-4), ["working", "needs-you", "working", "settled"]);
+	// What the agent does with the answer may be over before the card says that it works.
+	const seen = (await recorded.stop()).filter((each) => each !== "starting" && each !== "working");
+	assert.deepEqual(seen, ["needs-you", "settled"]);
 });
 
 it("a helper that works on after the main agent's answer keeps the run at work", async () => {

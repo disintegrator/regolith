@@ -28,8 +28,7 @@ import { type ChannelId, ChannelKind, type HandleId, HandleMention, type RunCard
 import { world } from "./world.ts";
 
 const REPOSITORY = await pluginRepository("channels");
-// Longer than a busy machine takes from a person's answer to the run it starts.
-export const QUIET = 300;
+const QUIET = 150;
 await writeFile(
 	join(REPOSITORY, "plugins/channels/pace.ts"),
 	[`QUIET_MS = ${QUIET}`, "LOOK_MS = 200", "DELIVERY_MS = 5000", "AGAIN_MS = [50, 100]", "ACCESS_MS = 2000"]

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, type PersonId, type Reference } from "@earendil-works/pi-roam/v1";
 import { ids, type KindServer, kindServer } from "@earendil-works/pi-roam/v1/testing";
-import { type ChannelId, ChannelKind } from "../contract.ts";
+import { type ChannelId, ChannelKind, PAGE } from "../contract.ts";
 import { channelsPlugin } from "../plugin.ts";
 import channelsServer from "../server.ts";
 import { ChannelStore } from "../store.ts";
@@ -94,6 +94,36 @@ it("where a run stands is not written by facts older than the last ones told", a
 	assert.equal((await cards())[0]?.standing, "working");
 	assert.equal(await stand(1), true);
 	assert.equal((await cards())[0]?.standing, "settled");
+});
+
+it("a message the agent hasn't read waits on the card once the run is over, and only then", async () => {
+	await begin();
+	const waits = async (standing: "working" | "settled" | "stopped") => {
+		await store((held, ctx) => held.stand({ session: SESSION, standing, reason: "", told: 0 }, ctx));
+		return (await cards())[0]?.waiting;
+	};
+	await store(async (held, ctx) => {
+		await held.link({ channel, root: 1, session: SESSION }, ctx);
+		await held.queue({ channel, root: 1, n: 1, whenBusy: "followUp" }, ctx);
+		await held.delivered({ channel, root: 1, n: 1 }, ctx);
+	});
+	assert.deepEqual([await waits("working"), await waits("settled"), await waits("stopped")], [false, true, true]);
+	await store((held, ctx) => held.takenUp({ session: SESSION, n: 1 }, ctx));
+	assert.equal((await cards())[0]?.waiting, false);
+});
+
+it("older messages come with their runs", async () => {
+	const all = PAGE + 5;
+	for (let n = 0; n < all; n++) await begin(0, all);
+	const reader = await k.person("Ben");
+	await k.holding(reader, k.pi, channel, async (ref, ctx) => {
+		const lists = [await ref.messages!.watch(ctx), await ref.runs!.watch(ctx)];
+		const loaded = () => [ref.messages!.value.rows.length, ref.runs!.value.rows.length];
+		assert.deepEqual(loaded(), [PAGE, PAGE]);
+		await ref.more!({}, ctx);
+		assert.deepEqual(loaded(), [all, all]);
+		for (const list of lists) await list.stop();
+	});
 });
 
 it("a channel deleted while a run starts gets no rows back", async () => {
