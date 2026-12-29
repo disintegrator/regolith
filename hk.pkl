@@ -1,0 +1,32 @@
+amends "hk:/Config.pkl"
+
+// Each step runs an npm script on the files hk selects, so package.json alone says how a tool is run.
+local checks = new Mapping<String, Step> {
+	["lint"] {
+		glob = List("**/*.{ts,tsx,js,mjs}")
+		check = "npm run --silent lint -- {{files}}"
+		fix = "npm run --silent lint:fix -- {{files}}"
+	}
+	["format"] {
+		glob = List("**/*.{ts,tsx,js,mjs,json,md,css,html,toml,yml,yaml}")
+		exclude = List("package-lock.json")
+		depends = List("lint") // both write files: format what lint has fixed
+		check = "npm run --silent format:check -- {{files}}"
+		fix = "npm run --silent format -- {{files}}"
+	}
+}
+
+hooks {
+	["pre-commit"] {
+		fix = true
+		stash = "git" // leave what isn't staged out of the commit
+		steps = checks
+	}
+	["check"] {
+		steps = checks
+	}
+	["fix"] {
+		fix = true
+		steps = checks
+	}
+}
