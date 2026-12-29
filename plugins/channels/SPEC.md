@@ -12,7 +12,7 @@
 
 **Choices made for you.** Georges left them to the editor on 29 December, so they stand as written. Each still says what the other way would be.
 
-1. **Handles are things**, with Settings and Share. Untried. If no: a list in each channel's Settings.
+1. **Handles are things**, with Settings and Share. Tried: it works. If no: a list in each channel's Settings.
 2. **Participants may send follow-ups**; starting work still needs Editor. If no: both need Editor.
 3. **A failure or Stop posts a line that counts as unread; "needs you" only marks the card and the channel's row.** If no: say which should post.
 4. **No Stop on the card.** You stop work in the session. If no: stopping subagents has to be tried first.
@@ -126,15 +126,17 @@ Only a person may call `press` or `retry`, and only the agents of the run's sess
 
 **Lists.** The top level is a `listOf` member, newest first and paged. An open thread needs a list object of our own, by channel, root and screen, admitted by the caller's Read on the channel (`givesTo`). Untried. Fallback: one list, filtered on the page, as `plugins/trialroom/thread.tsx` does.
 
-### `handle` (untried, try it first in slice 2)
+### `handle`
 
-A configuration kind, declared as Pi Roam's `InstructionsKind` is. Its name is the handle, its value `brief`. People need Viewer to read it and Editor to change it; agents need Admin to change it. It comes down from its project or Global to every channel below, unless "Disable here" hides it.
+**Decided: handles are things**, not a list on the channel. The kind was tried and holds (`test/handles.test.ts`): a handle comes down from its project or Global, "Disable here" takes it out of what the server is told of that place alone, its id outlives a rename, and the roles fit.
 
+A configuration kind. Its name is the handle, its value `brief`. People need Viewer to read it and Editor to change it; agents need Viewer to read it and Admin to change it. Its one method, `change`, takes the fields to change and leaves the others.
+
+- **Not offered yet.** Until mentioning a handle does something, the kind declares no `make`: only server code makes one, and "+ New" lists none. Slice 2 adds `make: { atLeast: { people: editor, agents: admin } }`, which changes nothing stored, and its page part, with `configuration: true`.
+- **For the server**, `givesTo(self, place, caller)` answers what a caller gets at a place. `handleHere` finds a handle in it by id, and `handleNamed` by name (`handles.ts`).
 - **In a message** it is Pi Roam's thing mention (`thingMentionType(HandleKind)`), stored by id, so a rename breaks nothing.
-- **In the `@` list**, register that type with `mentionType` and a source of our own, over `useThings(workspace, { kind })`, that is silent outside a channel's composer. Fallback: Pi Roam's `thingMention`. That stores the same part, but offers handles in every composer they come down to.
-- **Two with one name:** the nearest one wins.
-
-**If the kind fails:** keep a list of handles on the channel, edited in its Settings, with a mention type of our own holding `{ handle: name }` (`plugins/trialroom/mention-types.tsx`). The `runs` and `actions` tables then hold names, not ids. Decide before version 1 stores anything; moving later is a migration.
+- **In the `@` list**, register that type with `mentionType` and a source of our own, over `useThings(workspace, { kind })`, that is silent outside a channel's composer. Tried once by hand, in the whole app: a channel's composer offered the handles of its project and of Global, while a session's composer and the start screen offered none. Slice 2 writes it, with its test.
+- **Two with one name:** the nearest one wins; of two in one place, the first one made.
 
 ### Refusals
 
@@ -347,7 +349,7 @@ Each slice ends with its tests passing, `npm run check` clean and its work commi
 
 Once a slice has run in Georges's Pi, a stored shape changes only with a version bump and a migration. So:
 
-- Try the `handle` kind (section 4) first, far enough to choose between the kind and the list. The choice fixes columns of `runs` and `actions`.
+- Done: the `handle` kind was tried first (section 4), since the choice between the kind and the list fixes columns of `runs` and `actions`.
 - Declare every stored definition of section 3 in slice 1, also the tables that only later slices use.
 - Add the `shared/` helpers and the `AGENTS.md` line of the first page here too: every slice needs them.
 

@@ -1,6 +1,7 @@
 // A channel: a thing in a project or in Global that holds messages, each at the top level or in the thread of one that
 // is. Data only: every facet imports it.
 import {
+	admin,
 	arr,
 	defineSummary,
 	editor,
@@ -24,7 +25,7 @@ import {
 	viewer,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { channelsPlugin } from "./plugin.ts";
@@ -118,6 +119,38 @@ export const ChannelKind = channelsPlugin.thing("channel", {
 });
 export type ChannelId = IdOf<typeof ChannelKind>;
 export const ChannelId = str<ChannelId>();
+
+/** What a handle gives a session made for it: what its agent is told, and its model (null: the session defaults'). */
+export const Brief = obj({ instructions: str(), model: nullable(ModelChoice) });
+export type Brief = Static<typeof Brief>;
+
+const BriefFields = obj({ instructions: opt(str()), model: opt(nullable(ModelChoice)) });
+
+/**
+ * A handle: the name a message mentions to start work, and the brief of the session that does it. It comes down to the
+ * channels of its place and below. No `make` while mentioning one does nothing: only server code makes one, and nobody
+ * is offered it.
+ */
+export const HandleKind = channelsPlugin.thing("handle", {
+	version: 1,
+	state: { brief: Brief },
+	methods: {
+		/** Changes the fields given; the others stay. */
+		change: method(BriefFields),
+	},
+	ticks: {
+		read: { label: messages.message("tickRead"), gives: ["brief"], atLeast: viewer },
+		// Agents at Admin alone: it changes what other agents are told.
+		edit: {
+			label: messages.message("tickEdit"),
+			gives: ["read", "change"],
+			atLeast: { people: editor, agents: admin },
+		},
+	},
+	input: BriefFields,
+});
+export type HandleId = IdOf<typeof HandleKind>;
+export const HandleId = str<HandleId>();
 
 /**
  * An open thread, for whoever has Read on the channel where they see it (`workspace`). Its list grows as one screen asks
