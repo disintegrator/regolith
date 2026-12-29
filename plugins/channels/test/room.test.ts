@@ -270,7 +270,7 @@ describe("the channel's row", () => {
 });
 
 describe("who may", () => {
-	const READ = ["messages", "more", "read", "runs", "settings"];
+	const READ = ["history", "messages", "more", "read", "runs", "settings"];
 	const WRITE = [...READ, "post", "press", "tryAgain", "write"].toSorted();
 	const person = (who: PagePerson) => ({ kind: "person", person: who.person }) as const;
 
