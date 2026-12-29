@@ -35,6 +35,8 @@ export default defineFacet((_host, self) => {
 		icon: SmartToyIcon,
 		views: [],
 		configuration: true,
+		// Who may change one is its own matter: it says what agents are told.
+		face: { share: true },
 		make: { component: HandleMake },
 		settings: { component: HandleSettings, read: HANDLE_READ },
 	});

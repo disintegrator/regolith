@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { setRowFacts, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeWorkspace, setRowFacts, Things } from "@earendil-works/pi-roam/v1/server";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	DESKTOP,
 	type OpenedPage,
@@ -244,15 +245,20 @@ describe("the composer", () => {
 	});
 
 	it("offers none of them in a session's composer", async () => {
-		const { page, browser, give, mia, project, channel, makeHandle } = await asMia();
+		const { page, browser, by, give, mia, project, channel, makeHandle, asServer } = await asMia();
 		await makeHandle("builder", project);
 		await give(mia, project, "editor");
 		const carl = await person(page.server, { name: "Carl" }, context);
 		await give(carl, project, "participant", channel);
-		await page.open(`/at/w/${project}?app=pi.coding.app`);
-		const start = '[data-composer-field] [contenteditable="true"]';
-		await browser.wait(is(start));
-		await browser.type(start, "@");
+		const session = await asServer(async (ctx) => {
+			const maker = { kind: "person", person: by.person } as const;
+			const made = { workspace: project, name: "Work", input: {}, by: maker };
+			return (await makeWorkspace(await ctx.get(Things, {}), SessionWorkspace, made, ctx)).workspace;
+		});
+		await page.open(`/at/w/${session}?app=pi.coding.app`);
+		const field = '[data-composer-field] [contenteditable="true"]';
+		await browser.wait(`location.pathname.includes("${session}") && ${is(field)}`);
+		await browser.type(field, "@");
 		await browser.wait(is("[data-suggestions]"));
 		await browser.wait(SETTLED);
 		assert.equal(new Map(await browser.evaluate<[string, string[]][]>(OFFERED)).has(OURS), false);
