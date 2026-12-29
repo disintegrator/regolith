@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "regolith.channels",
+	"version": "0.1.0",
+	"title": "Channels",
+	"description": "Channels in a project or in Global, where people and agents talk in threads and hand work to sessions."
+}

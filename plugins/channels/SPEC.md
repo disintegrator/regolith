@@ -1,0 +1,474 @@
+# Channels: the build spec
+
+## For Georges: the first page
+
+**What gets built.** A channel is a thing in a project or in Global, shown in the Coding app, where people and agents talk in threads. A person's message that mentions a handle starts a session, at the top level or in a thread that has none yet, and a card shows live where that work stands. When it settles, the plugin posts the agent's answer in the thread. A reply with the handle goes back to the same session. Links lead both ways. Agents can post and offer one-off buttons, but only a person starts work. Nothing leaves Pi.
+
+**What the experiments changed**
+
+1. "Settled" needs facts from the session's own worker, and 3 seconds of quiet, not 15.
+2. Answers are read from the transcript's entries, which show whether the channel asked.
+3. If a worker dies, the card would say "working" for ever. The plugin now checks.
+
+**Choices made for you.** Georges left them to the editor on 29 December, so they stand as written. Each still says what the other way would be.
+
+1. **Handles are things**, with Settings and Share. Untried. If no: a list in each channel's Settings.
+2. **Participants may send follow-ups**; starting work still needs Editor. If no: both need Editor.
+3. **A failure or Stop posts a line that counts as unread; "needs you" only marks the card and the channel's row.** If no: say which should post.
+4. **No Stop on the card.** You stop work in the session. If no: stopping subagents has to be tried first.
+5. **At most five runs going per channel**, changeable in Settings. If no: another number, or no limit.
+6. **The thread gets each settled answer of its session**, unless it only answers what someone typed in the session itself. This brings back handed-over work, and sometimes an answer nobody in the channel asked for. If no: only answers to the channel's own messages, and handed-over work may never come back.
+7. **Unread is per channel, not per thread**, and a new channel with messages starts unread. If no: a mark per thread.
+8. **The thread pane isn't in the "+" menu**, which would offer it in every session. The chip opens it. If no: it is there, empty in other sessions.
+9. **Global channels are for talk first.** Starting work there comes last and must name a project. If no: channels in projects only.
+
+**Before the build starts**
+
+1. Done: the move to Effect is committed on `main`, and the build branches from it.
+2. The builders add three helpers to `shared/`: a "you may not" refusal, a Pi Roam value as a stream, and a way for component tests to load these plugins, or a line in `AGENTS.md` that they do without.
+3. The builders add a line to `AGENTS.md`: `fromRoam` hands on a plain context, without `.get` or `.principal`.
+
+**Left out:** private channels, notifications, search, attachments, reactions, editing and deleting messages, typing and presence, and addressing a session that already runs.
+
+---
+
+# For the builders
+
+## 1. Rules of the house
+
+- Read `AGENTS.md` whole, then the Effect guide it names. `plugins/labels` is the model.
+- Import only public paths: `@earendil-works/pi-roam/v1/...`.
+- Never apply, install or restart anything in the running Pi. Georges applies.
+- Test with whole-app tests (`*.test.ts`, `pluginRepository("channels")`), 2 to 3 seconds each. Component tests (`*.test.tsx`) can't load a plugin that uses Effect or `shared/`.
+- `fromRoam` hands on a plain context. In a server method, use the method's own `ctx` for `.get` and `.principal`, and `fromRoam`'s for the call.
+
+**Trial code** is in the worktree of branch `channels-experiments` (`git worktree list` shows where). It is not committed, so read it there. Paths such as `plugins/trialbridge/standing.ts` are inside it.
+
+**"Untried"** means nobody has run it. Try it first in its slice, and use the fallback given if it fails.
+
+## 2. Names
+
+Names are stored. Changing one later takes a migration.
+
+- Plugin: `channels` (`regolith.channels`), made with `npm run new -- channels "<what it does>"`.
+- Thing kinds: `channel`, `handle`.
+- Tables: `messages`, `actions`, `runs`, `outbox`, `facts`.
+- Thing values: `settings` on a channel, `brief` on a handle.
+- Mark: `read-up-to`. Entry kind: `message`. Mention type: `message`. Side entry: `thread`.
+
+## 3. Stored data, version 1
+
+A column holds no null: `""` or `0` stands for none. Structured columns use `json(...)`. Model: `plugins/trialroom/store.ts`.
+
+**`messages`**, key (`channel`, `n`)
+
+- `n`: rises from 1 in each channel.
+- `root`: `0` for a top-level message, else the `n` of its thread's first message. Threads are one level deep.
+- `author`: a person (`person`, `name` as it was), an agent (`session`, its handle's name as it was, `""` without one), or the plugin.
+- `kind`: `said`, `answer` or `notice`.
+- `parts`: the composer's parts unchanged, or an answer's Markdown as one text part. Empty for an answer posted as a link alone.
+- `audience`: `everyone`, `details` or `agents`.
+- `at`, `editedAt`, `deletedAt`.
+- `answer`: `{ session, conversation, entry }`, or none. `conversation` is decimal text, `entry` a number.
+
+**`actions`**, key (`channel`, `n`, `id`): a button on message `n`
+
+- `label`, `text`.
+- `handle`: the handle's thing id, or `""` for the thread's own run.
+- `state`: `open`, `used` or `expired`. `usedBy`, `usedAt`.
+
+**`runs`**, key (`channel`, `root`), index on `session`: one thread, one session, one card
+
+- `session`: `""` until made.
+- `handle`: the handle's thing id, and its name as it was. The id decides whether a reply names the same handle.
+- `startedBy`, `startedAt`.
+- `standing`: `starting`, `working`, `needs-you`, `settled`, `failed`, `stopped`, `could-not-start` or `gone`. `reason`, `since`.
+- `asked`: when the newest channel message was sent, `0` once it is taken up.
+- `posted`: the entry of the newest answer posted.
+- `settledUpTo`: the newest entry of the main conversation read when the run last settled, `0` before the first.
+- `heardUpTo`: the thread's `n` up to which the session was told.
+- `declared`: what the agent says still runs, or what it waits for.
+- `offered`: buttons waiting for the next answer.
+
+**`outbox`**, key (`channel`, `n`): a channel message on its way to a session
+
+- `session`, `author`, `text`, `whenBusy`, `state`, `tries`, `error`.
+
+**`facts`**, key (`session`): the last facts the worker told
+
+- `active`, `wakeAt`, `open` (`request`, `type`), `at`, `incarnation`, `told`, as `ToldFacts` in `plugins/trialbridge/own.ts`.
+
+**Values**
+
+- `settings`: what the channel gets when work settles (`whole`, `folded`, `link`, or `""` for its place's default), and the cap on runs, 5 at first.
+- `brief`: the handle's instructions and model (`{ provider, model, thinking }`, or none for the session defaults).
+
+**The channel's summary**: `newest`, the `n` of the newest message that counts as unread, and `needsYou`, how many of its runs wait for a person. **The mark** `read-up-to` is a number that only rises, per person and channel.
+
+## 4. The kinds and their contracts
+
+### `channel`
+
+Editors make one. Start from `plugins/trialroom/contract.ts`. A tick and a method can't share a name, so the posting tick is `write`.
+
+| Tick     | Who                                         | Gives                                                |
+| -------- | ------------------------------------------- | ---------------------------------------------------- |
+| `read`   | people from Viewer, agents from Participant | the messages, runs and buttons                       |
+| `write`  | people and agents from Participant          | `read`, `post`, `press`, `retry`, `offer`, `declare` |
+| `manage` | people from Editor                          | `write`, `configure`                                 |
+
+Only a person may call `press` or `retry`, and only the agents of the run's session `offer` or `declare`. Each method checks that.
+
+- `post({ root, parts, audience })` answers the message's `n`. A person's post always has the audience `everyone`.
+- `retry({ root })`: tries `could-not-start` again. Only the person who wrote the message may, since it goes out in their name.
+- `press({ n, action })`, `offer({ root, buttons })` and `declare({ root, running, waitingFor })`: section 8.
+- `configure({ settings })`: section 3.
+
+**Lists.** The top level is a `listOf` member, newest first and paged. An open thread needs a list object of our own, by channel, root and screen, admitted by the caller's Read on the channel (`givesTo`). Untried. Fallback: one list, filtered on the page, as `plugins/trialroom/thread.tsx` does.
+
+### `handle` (untried, try it first in slice 2)
+
+A configuration kind, declared as Pi Roam's `InstructionsKind` is. Its name is the handle, its value `brief`. People need Viewer to read it and Editor to change it; agents need Admin to change it. It comes down from its project or Global to every channel below, unless "Disable here" hides it.
+
+- **In a message** it is Pi Roam's thing mention (`thingMentionType(HandleKind)`), stored by id, so a rename breaks nothing.
+- **In the `@` list**, register that type with `mentionType` and a source of our own, over `useThings(workspace, { kind })`, that is silent outside a channel's composer. Fallback: Pi Roam's `thingMention`. That stores the same part, but offers handles in every composer they come down to.
+- **Two with one name:** the nearest one wins.
+
+**If the kind fails:** keep a list of handles on the channel, edited in its Settings, with a mention type of our own holding `{ handle: name }` (`plugins/trialroom/mention-types.tsx`). The `runs` and `actions` tables then hold names, not ids. Decide before version 1 stores anything; moving later is a migration.
+
+### Refusals
+
+The composer keeps a refused message, with the reason above it. Use "you may not" (`forbidden`) for missing roles and `refusal()` for the rest.
+
+| When                             | What the person reads                                                                          |
+| -------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Nothing written                  | A message needs words.                                                                         |
+| The thread is gone               | This thread isn't here any more.                                                               |
+| Two handles                      | Name one handle in a message.                                                                  |
+| The handle is gone or disabled   | That handle isn't available here.                                                              |
+| No Editor                        | You need Editor in this project to start work.                                                 |
+| No model anywhere                | There is no model to work with here. Add one, or give @builder a model.                        |
+| The handle's model isn't offered | The model of @builder isn't available in this project.                                         |
+| The cap is reached               | This channel already has 5 runs going. Wait for one to settle, or raise the limit in Settings. |
+| Global, no project named         | Name one project to start work in.                                                             |
+| Global, before slice 6           | Work can't be started from a Global channel yet.                                               |
+| Another handle in a run's thread | This thread belongs to @builder. Start a new thread for @reviewer.                             |
+| No Send on the session           | You may not send to this session's agent.                                                      |
+| The session is archived          | This session is archived. Restore it to go on.                                                 |
+| The session is gone              | This session is gone. Start a new thread.                                                      |
+| A button was pressed already     | @Anna already pressed this.                                                                    |
+| A button expired                 | This button has expired, because the work went on.                                             |
+
+## 5. A run, step by step
+
+A person's message that mentions a handle starts a run: a top-level message, or a reply in a thread that has no run yet. The run then belongs to that thread, and its card sits on the thread's first message. What was said in the thread before goes along as the digest (section 7), so people can talk first and then write "ok @builder, do it". **An agent's post never starts a run, whatever it mentions.**
+
+### In the person's own call
+
+1. **Refuse** what section 4 lists.
+2. **Record** the message and its run, standing `starting`, in one transaction. Count the cap in that transaction: runs that are `starting`, `working` or `needs-you`.
+3. **Make the session** through the caller's own `Workspace` (`withTicks(place, "make")`, then `makeWorkspace`), named after the message, with the handle's model. With no folder given, it starts in the project's. A Participant has no `makeWorkspace` at all. **Never make it as the server: Pi Roam then refuses nobody.** See `plugins/trialbridge/sessions.ts`, but drop its `as: "server"` branch.
+4. **Add the instructions**: `makeThing(InstructionsKind)` in the new session, as the person, before the first message. Later changes to the handle don't reach this copy.
+5. **Store** the session in the run and the message in the outbox, then return. The card and its link are there.
+
+Check for a model before step 2: without one the session is made and then fails with `no_model`. Which server call answers that is still to be found. Until it is, skip the check: the run then fails with `no_model`, and its card and its notice say so.
+
+### As the server
+
+6. **Deliver** with `SessionControl.send`: the person as author, taken from their signed-in call and kept in the outbox; the plugin's entry kind, with the words and the message's place as data; `<channel>:<n>` as `requestId`. Hold the person's `SessionAccess` through the delivery, and stop if Send goes. Retry freely: the id places it once. If it can't be delivered at kick-off, the card says `could-not-start` with the reason.
+7. **Follow** `Workspace.activity` of every session whose run isn't settled, and the facts its worker tells. Facts that show work open a settled run again.
+8. **Settle** after the quiet period: read the answers (section 6), post the newest one that is the channel's, and attach the offered buttons.
+9. **Fail or stop**: post one line in the thread saying what happened and why, in plain words. Wait the same quiet period first, so a message just being placed doesn't cause a false line.
+
+Post an answer or a notice in the same transaction that changes the run's standing and `posted`, so that a restart never posts it twice.
+
+### The worker part
+
+The **server** serves `SessionFacts { session }`, and that session's worker calls `tell`. Its `followed` state keeps other sessions' workers silent. The last facts survive a sleeping worker and a restart. See `own.ts`, `watching.ts` and `worker.ts` in `plugins/trialbridge/`. Don't turn it round: that keeps the worker awake.
+
+### The standing
+
+Start from `standOf` in `plugins/trialbridge/standing.ts`. Take the first line that fits:
+
+1. No facts told yet: **working**.
+2. A request is open and `active` is false: **needs you**. This covers a question and a parked tool call alike.
+3. `busy` is 0 and `run` is `failed` or `stopped`: **that**.
+4. `busy` is above 0, or `active`, or a wake is set: **working**.
+5. The facts are older than `answeredAt`: **working**.
+6. Otherwise quiet: **settled** after `QUIET_MS`, 3000. The longest false quiet measured was 26 ms.
+
+**Two corrections**
+
+- **The message not yet taken up.** The trial's first line answers "working" whenever `asked` is set, and no test exercised it. Move that check to lines 3 and 6: when either fits and `asked` is set, read the entries and look for the message. If it is there, clear `asked`. If not, line 6 gives working. Untried. Fallback: the trial's first line, cleared by the same read.
+- **A Stop with a message waiting.** If line 3 fits and the message isn't in the entries, the card says stopped or failed, with "One message is waiting. It goes with your next one." It must not say working.
+
+### A dead worker
+
+Nothing restarted a worker killed during a run in 20 seconds of watching. While a run is `working` with no request open, look every 10 seconds (our choice, not measured) whether its worker exists, with `state()` of `WorkerRunners` from `/v1/server`. If it doesn't, call the session once; reading its entries is enough. That revived it in about 0.2 seconds.
+
+### The card
+
+- Name and live state come from `useWorkspace(session, ["info", "activity"])`, `markOf` and `SessionMark`, which start no worker (`plugins/trialroom/session-card.tsx`). The standing comes from the run. Never store the session's name.
+- Working shows the number of open questions, and "will try again" when a wake is set.
+- `SessionMark` draws nothing when idle, so settled needs its own word. It also shows what was declared: "still running: …", "waiting for: …".
+- A reader without a role on the session sees "Not available" and no name.
+
+## 6. Whose answer it is
+
+An answer is a final assistant message of the main conversation. The session exists because of the thread, so the thread gets what its session concludes, with one exception: talk that a person started in the session itself.
+
+At each settling, read the entries since the last one (`settledUpTo`). An input is one of three:
+
+- **the channel's**: it has our entry kind;
+- **a person's own**: typed in the session;
+- **neither**: a subagent's report, an answer to a question, another session's agent, or another plugin's news.
+
+Then:
+
+1. If the inputs include a person's own and none of the channel's, the channel gets nothing.
+2. Otherwise leave out every answer that only answers the session's own talk: one whose inputs since the answer before it include a person's own and none of the channel's. Post the newest answer that is left, if it is newer than `posted`. The ones before it, such as "I asked a helper", are skipped.
+
+Either way, move `settledUpTo` to the newest entry read.
+
+Start from `plugins/trialbridge/answers.ts`, and change three things:
+
+- **The stretch.** It gives each answer to the inputs since the answer before it, and no more. Ours also looks at the whole stretch since the last settling. That keeps a helper's result for the thread when someone wrote in the session meanwhile.
+- **Neither.** It counts another session's agent and another plugin's news as askers. Here they are not.
+- **Paging.** It reads one page of `AgentConversation.entries`, which is 100 entries, oldest first whatever order is asked. Page back to `settledUpTo`.
+
+Don't use `SessionControl.answer`: it gives no entry id, and can't tell where a person wrote.
+
+**What gets posted** follows the channel's setting. The default is `folded` in a project (the first paragraph, the rest folded) and `link` in Global (state and link). With `link`, the answer's words are neither stored in the message nor sent to the page.
+
+## 7. Follow-ups, and what the agent is told
+
+A person's reply in a run's thread that mentions the run's handle goes through the outbox, with `whenBusy: "steer"`. The person needs Send on the session, checked with `SessionAccess`. The composer of a run's thread starts with the handle filled in. Without the handle, a reply is talk among people.
+
+**The digest.** Before the person's words goes what was said in the thread since `heardUpTo`:
+
+- at most the newest 100 messages, with the number left out;
+- only from people who may send to that session (the server may ask `SessionAccess` about anyone);
+- escaped, so no message can pass for a block.
+
+Raise `heardUpTo` only after the delivery succeeded.
+
+A reply that can't be delivered after all, because the session was archived meanwhile or Send was taken away, gets one line in the thread that says so, as a notice.
+
+**Two texts.** The transcript draws the person's words and the message's chip from the entry's data. The agent reads the `text` of the send: a block, then the digest, then the person's words. The block says:
+
+- which channel and thread this comes from;
+- that its last message, once everything is done, goes to that thread, and should open with a paragraph that stands by itself;
+- how to offer buttons, and how to declare what still runs or is waited for.
+
+An input with an entry kind of our own takes no mentions. A document mentioned in a channel message therefore reaches the agent as its `@name` only.
+
+## 8. Agents' tools, audiences and buttons
+
+The tools and buttons are untried; there is no fallback. A session's agents did read and post through their session, but not with a tool. If offering or declaring fails, leave it out: answers still arrive.
+
+**For the agents of any session that reaches the channel** (`thingTools` on the kind)
+
+- **Read** the top level or one thread.
+- **Post**, with an audience the tool requires and the server checks:
+   - `everyone`: at most 128 words.
+   - `details`: a first paragraph of at most 50 words, the rest folded.
+   - `agents`: people can read it; it never raises `newest`.
+
+**For a run's agent only, from its main conversation** (`scope: "main"`)
+
+- **Offer** up to four buttons for its next answer: `label`, `text`, and a handle's name if the press should start a new thread. The server resolves the name to the nearest handle, or refuses.
+- **Declare** what still runs or what it waits for. It shows on the settled card, and is forgotten when the session next works.
+
+**A press**
+
+1. The page shows what will be sent and to whom, and asks once (Pi Roam's `ConfirmPopover`).
+2. The server marks the button `used` in one transaction. Only the first press counts.
+3. It then does what the person's own message with that text would do, in their name and with the same checks.
+4. If it is refused, the button is `open` again and the person reads why.
+
+An answer's buttons expire when its session works again.
+
+## 9. The page
+
+### Where it shows
+
+- **The view** of the kind opens in the Coding app. Its piece is `<root>/<n>` (`plugins/trialroom/spot-route.ts`).
+- **The "Channels" group** is a `CodingRailSections` entry, as in `plugins/labels/web.tsx`. It takes `RolePlaces` with `containers: true`, keeps the topmost places, and holds one Selection for each, 50 rows a page. A Selection at Global is refused to everyone but an owner.
+- **A Global channel** isn't in the Selection of someone whose role is in a project. List it from `useThings(place, { kind, from: "above" })`; those rows carry no summary or marks, so no dot. Untried in the group.
+- **A row** shows the name, an unread dot, and a mark when `needsYou` is above 0.
+- Pi Roam also lists a channel in its project in the tree, while the sidebar shows content.
+
+### The messages
+
+Build the list from Elanor's message components, `SenderLine`, `PersonInitial` and `Markdown`, inside `TranscriptColumn` and `TranscriptDock`. Page it, and use Pi Roam's scroll attributes (`data-scroll-anchor`, `data-follows-end`; see `pi:page`). The top level shows each thread's first message, its number of replies and its card.
+
+No component can be reused for this list, and its paging and scrolling are untried. Give it the most care. For mention chips start from `plugins/trialroom/said.tsx`.
+
+### The composer
+
+Use `Composer` with `slots: ["suggestions"]` and a draft key per channel and thread. A React context around it switches on our mention sources; without the context they report nothing.
+
+Our people source adds only those the built-in list misses: people there through a group, and people with a role on the channel alone.
+
+### Unread
+
+- A channel is unread when `newest` is above the reader's mark, or above 0 without a mark. Decide this on the page: the built-in `unread(...)` misses channels never opened and counts one's own message.
+- The channel's view raises the mark as it shows the end. The thread pane doesn't.
+- A person's own post raises their mark. **Only the person can set it**, so do it inside their call, through `MyMarks` with that call's context, before `newest` is published. That order avoids a flickering dot. Untried. Fallback: the page raises it after the post, and the dot may flicker.
+
+### Links both ways
+
+- **To a message:** `links.href({ kind: "thing", workspace, thing }, { kind: "app", app: CodingApp, piece })`. Naming only the view leaves the Coding app.
+- **To an answer's entry:** `TranscriptEntryLink`, only if `useComponent(TranscriptEntryLink)` finds it.
+- **From the transcript:** our entry draws `<MessageMention>` of our mention type. Inside a session its `open` must use `workspace: session` (`where.session`); otherwise a guest of that session gets "Not available".
+- **The thread pane:** `sidePart` with the piece `<channel>/<root>/<n>` and `opens: "open"`. It holds the channel through the session. Open it with `useSessionSide()?.open(...)` from a button beside the chip.
+- **The session row's menu:** "Open channel thread" through `CodingRailActions`, over one list held for the page (`pageHold`). The trial's list (`plugins/trialroom/origins.tsx`) shows every pair of ids to everyone signed in. Filter it by what the reader may open.
+- **The session's header:** nothing. The Coding app doesn't draw it.
+
+## 10. Housekeeping
+
+**At server start**
+
+- Compute every unsettled run's standing again, and check its worker.
+- Deliver what is in the outbox.
+- Turn a run that is `starting` without a session into `could-not-start`.
+- Publish each channel's summary again if it differs from the store.
+
+**When things go**
+
+- A session is removed (`SessionRemoved`): its run becomes `gone`, its facts and outbox rows go, and the thread stays.
+- A channel is deleted (the kind's `deleted`): clear its rows in every table.
+
+## 11. The slices
+
+Each slice ends with its tests passing, `npm run check` clean and its work committed on the build's branch. Georges then merges and applies it when he wants to look, on a phone too. A builder never applies. "Carries over" names trial tests to rewrite as plain assertions.
+
+### Before slice 1: stored shapes first
+
+Once a slice has run in Georges's Pi, a stored shape changes only with a version bump and a migration. So:
+
+- Try the `handle` kind (section 4) first, far enough to choose between the kind and the list. The choice fixes columns of `runs` and `actions`.
+- Declare every stored definition of section 3 in slice 1, also the tables that only later slices use.
+- Add the `shared/` helpers and the `AGENTS.md` line of the first page here too: every slice needs them.
+
+### Slice 1: the room
+
+The channel kind, the store, posting and reading, threads, the view, the sidebar group, unread. It proves:
+
+- replies keep their order, and one to a missing thread is refused;
+- a long list loads its earlier messages and keeps its place;
+- a channel with messages starts unread for someone new, an empty one doesn't, and one's own message shows no dot;
+- a project member sees the project's channels in the group;
+- deleting a channel clears its rows.
+
+Carries over from `plugins/trialroom/test/`: `access.test.ts`, `composer.test.ts` (draft, refused message), `jumps.test.ts` (a).
+
+### Slice 2: the run
+
+Handles first, then kick-off, the outbox, the worker part, the standing and the card. It proves:
+
+- a renamed handle works in an old message, a disabled one is refused, and no session's composer offers one;
+- an Editor's message starts one session; a Participant's is refused and kept as a draft;
+- a reply that names a handle in a thread without a run starts the run there, and the session is told what was said before;
+- an agent's post that names a handle starts nothing;
+- the sixth run is refused, also when two are posted at once;
+- the first request carries the handle's instructions;
+- the card shows starting, working, needs you and settled, and opening the channel starts no worker;
+- a message not yet taken up keeps the card working, and one waiting behind a Stop doesn't;
+- a killed worker is noticed and its run finishes;
+- a restart leaves no run in `starting`.
+
+Carries over from `plugins/trialbridge/test/`: `watching.test.ts`, `worker-life.test.ts`, `handles.test.ts`, `kickoff.test.ts` (a) and (b). From `plugins/trialroom/test/`: `jumps.test.ts` (g), and "offers no handle…" in `composer.test.ts`.
+
+### Slice 3: answers and follow-ups
+
+It proves:
+
+- an answer is posted once, also across a restart, and "I asked a helper" is skipped;
+- an answer to someone writing in the session isn't posted, and one to both is;
+- an answer after another agent's message goes to the thread;
+- a helper's result reaches the thread although someone wrote in the session meanwhile;
+- the channel's answer is still the one posted when someone writes in the session right after it;
+- an answer more than 100 entries after its question is found;
+- with `link`, the answer's words never reach the page;
+- a failure and a Stop each post one line;
+- a reply with the handle carries the digest, without the words of those who may not send;
+- a reply without it reaches no agent, and another handle is refused.
+
+Carries over: `plugins/trialbridge/test/kickoff.test.ts` (c) and (d).
+
+### Slice 4: agents
+
+It proves:
+
+- a post without an audience or over its limit is refused, and one for agents raises no dot;
+- a subagent isn't offered the tools for buttons or declaring;
+- two presses at once start one thing;
+- a press without the role is refused and leaves the button open;
+- buttons and declarations go when the session works again.
+
+### Slice 5: back and forth
+
+It proves:
+
+- the chip opens the channel at its message, for a member and for a guest of that session;
+- the thread beside the session takes a reply, survives a reload and raises no mark;
+- the row's menu item shows only where the reader may open the channel;
+- an answer's link opens the session at that answer.
+
+Carries over from `plugins/trialroom/test/`: `jumps.test.ts` (b) to (e), except the "+" menu test, and `guests.test.ts`.
+
+### Slice 6: work from a Global channel
+
+Untried. The message names one project with Pi Roam's workspace mention, and the session is made there with the person's rights there. If it fails, keep the refusal. It proves:
+
+- the session is made in the named project;
+- no project, two, or one where the person isn't Editor is refused;
+- the thread gets the state and the link, not the answer.
+
+## 12. Known limits
+
+**What the card can't know**
+
+- A process left behind (`nohup`) shows only if the agent declares it.
+- Work handed to another session looks settled until the answer comes back.
+- While only a subagent works, `SessionControl.stop` answers `{ stopped: false }` and the subagent goes on.
+
+**Answers**
+
+- An answer to an agent that wrote unasked can reach the thread.
+- So can the result of work that someone started by typing in the session, when it comes back from another session after a settling.
+
+**The page**
+
+- Pi Roam's own groups after `@` can't be turned off. On a bare `@`, people, workspaces and thinking levels come above our handles.
+- A guest of one session gets no "Channels" group; the thread pane is their way in. Someone with a role on the channel alone can't open its sessions.
+- At a phone's width, Enter adds a line, and after a second mention the next word lands before the added space, as in Pi Roam's session composer.
+
+**Never tried**
+
+- A crash between making a session and recording it. It may leave a session no card knows.
+- A request that expires or is withdrawn while the worker sleeps. The card could keep saying needs you.
+- A real model's timings, a real phone, and many cards at once.
+
+## 13. Where to start from
+
+**Keep, from `plugins/trialbridge/`**
+
+- `standing.ts`, `answers.ts`, `sessions.ts`: with the changes above.
+- `own.ts`, `watching.ts`, `worker.ts`.
+- `bridge.ts`: its shape.
+- `store.ts`: only the idea of one row per session.
+- `test/world.ts`: the recorder and the test project.
+
+**Keep, from `plugins/trialroom/`**
+
+- `spot-route.ts`, `posting.ts`, `store.ts`, `mark-seen.ts`, `session-card.tsx`.
+- `mention-types.tsx`: change the chip's target, and drop people the built-in list has.
+- `said.tsx` without `BuiltInProbe`, and `session-parts.tsx` without the header item.
+- `test/world.ts`: a project, a channel, sessions and a scripted model in one call.
+
+**Throw away**
+
+- `plugins/trialbridge/`: `contract.ts`, `messages.ts`, `test/probe/`, `test/gap.test.ts`.
+- `plugins/trialroom/`: `thread.tsx`, `origins.tsx` and `Origins` in `server.ts`, `trialroom.module.css`.
