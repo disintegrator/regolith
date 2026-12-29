@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "regolith.vscode",
+	"version": "0.1.0",
+	"title": "Open in VS Code",
+	"icon": "code",
+	"requires": ["pi.coding", "pi.environments"],
+	"description": "Open the folder a session works in, or a file it shows, in VS Code on your own computer: with a local link, or over SSH when the machine is another one."
+}
