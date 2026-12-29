@@ -47,7 +47,7 @@ export const LABEL_SESSION: RailAction = {
 	appliesTo: (row) => row.kind === "workspace" && row.workspaceKind === SessionWorkspace.name,
 	run: async (row) => {
 		if (row.kind !== "workspace" || row.presence.kind !== "present") return;
-		const session = { session: row.workspace, name: row.name, labelIds: labelIdsOf(row.presence.marks) };
+		const session = { session: row.workspace, labelIds: labelIdsOf(row.presence.marks) };
 		// The menu closes once this returns. On a phone it is a sheet, and its close takes every sheet above it along.
 		setTimeout(() => openSheet?.(session));
 	},

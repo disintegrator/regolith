@@ -5,7 +5,6 @@ export const messages = labelsPlugin.messages({
 	en: {
 		labels: "Labels",
 		labelsMenu: "Labels…",
-		labelsFor: (session: string) => `Labels for ${session}`,
 		manage: "Manage labels",
 		none: "No labels yet. Make one to group your sessions by it.",
 		newLabel: "New label",

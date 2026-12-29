@@ -24,7 +24,6 @@ import { messages } from "./messages.ts";
 /** The session to label, with the ids of the labels it had when the sheet was asked for. */
 export type LabelledSession = {
 	readonly session: WorkspaceId;
-	readonly name: string;
 	readonly labelIds: readonly string[];
 };
 
@@ -89,7 +88,7 @@ export function LabelsSheet({
 			</SheetFrame>
 		);
 	return (
-		<SheetFrame onClose={onClose} title={session === undefined ? t("labels") : t("labelsFor", session.name)}>
+		<SheetFrame onClose={onClose} title={t("labels")}>
 			{labels.length === 0 ? <RowNote>{t("none")}</RowNote> : null}
 			<ErrorLine text={action.error} />
 			<RowList>
