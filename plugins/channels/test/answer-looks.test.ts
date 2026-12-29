@@ -95,6 +95,9 @@ for (const [name, viewport, colorScheme] of LOOKS)
 		await page.open(`/at/w/${project}/t/${channel}/-/1/1?app=pi.coding.app`);
 		await browser.wait(`document.querySelectorAll("[data-answer-link]").length === 3`);
 		await browser.wait(`${is(FIELD)} && ${is('[data-reply-to="session"]')}`);
+		// Filling the handle in opens no keyboard on a phone.
+		const focused = await browser.evaluate(`document.activeElement?.closest("[data-composer]") != null`);
+		assert.equal(focused, viewport.phone !== true);
 		await browser.screenshot(`${SHOTS}/answers-${name}.png`);
 		await browser.click("[data-answer-fold]");
 		await browser.wait(is('[data-answer-fold][aria-expanded="true"]'));

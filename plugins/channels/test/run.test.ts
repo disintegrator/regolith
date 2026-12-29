@@ -23,9 +23,9 @@ import {
 	type Viewport,
 } from "@earendil-works/pi-roam/v1/testing";
 import { pluginRepository } from "../../../shared/testing.ts";
-import { HandleKind, MessageEntry } from "../contract.ts";
+import { ChannelKind, HandleKind, MessageEntry } from "../contract.ts";
 import { ChannelStore } from "../store.ts";
-import { FIELD, GROUP, is, isNot, message } from "./page.ts";
+import { dotted, FIELD, GROUP, is, isNot, message } from "./page.ts";
 import { world } from "./world.ts";
 
 let page: OpenedPage | undefined;
@@ -189,6 +189,9 @@ it("keeps the session's worker asleep while its channel is open", async () => {
 	await eventually(async () => Object.keys(await server.workers(context)).length === 0, "the worker to sleep");
 	await browser.reload();
 	await browser.wait(is(`${card(1)} [data-run-session="ready"]`));
+	// Its thread asks more of the session: where its answer is, and whether the reader may send there.
+	await page.open(at("/-/1/1"));
+	await browser.wait(`${is("[data-answer-link]")} && ${is('[data-reply-to="session"]')}`);
 	assert.deepEqual(await page.server.workers(context), {});
 	assert.deepEqual(browser.errors, []);
 });
@@ -213,7 +216,7 @@ it("keeps the message of someone who may not start work, and says what they need
 	assert.deepEqual(browser.errors, []);
 });
 
-it("refuses a reply that names a handle in a thread with work, each with its own words", async () => {
+it("keeps a reply that names a second handle in a thread with work, and says why", async () => {
 	const { page, browser, at, project, makeModels, makeHandle } = await opened();
 	const model = modelOf(await makeModels(project, ["Shipped."]));
 	await makeHandle("builder", project, { model });
@@ -225,10 +228,54 @@ it("refuses a reply that names a handle in a thread with work, each with its own
 	await browser.wait(`${is('[data-message-list="thread"]')} && ${standing(1)} === "settled"`);
 	const said = (words: string) =>
 		`document.querySelector("[data-composer]").innerText.includes(${JSON.stringify(words)})`;
-	await ask(browser, "builder", "go on ");
-	await browser.wait(said("This work can't be continued from here yet. Open its session to go on."));
+	await browser.wait(is('[data-reply-to="session"]'));
 	await ask(browser, "reviewer", "look at it");
 	await browser.wait(said("Name one handle in a message."));
+	assert.deepEqual(browser.errors, []);
+});
+
+it("brings an answer into the thread, which its author is told of, and goes on with a reply", async () => {
+	const { page, browser, at, project, channel, makeModels, makeHandle } = await opened();
+	const model = modelOf(await makeModels(project, ["The filter works.\n\nIt has a test.", "Shipped."]));
+	await makeHandle("builder", project, { model });
+	await page.open(at());
+	await ask(browser, "builder", "fix the filter");
+	await browser.wait(is(card(1)));
+	await page.open(`/at/w/${project}?app=pi.coding.app`);
+	await browser.wait(dotted(channel));
+	await page.open(at());
+	await browser.wait(`document.querySelector('${message(1)}')?.innerText.includes("1 reply")`);
+	assert.equal(await browser.evaluate(`document.body.innerText.includes("The filter works.")`), false);
+	await browser.click(`${message(1)} [data-open-thread]`);
+	const said = (n: number) => `document.querySelector('${message(n)} [data-answer]')?.innerText ?? ""`;
+	await browser.wait(`(${said(2)}).includes("The filter works.")`);
+	assert.doesNotMatch(await browser.evaluate<string>(said(2)), /It has a test/);
+	await browser.wait(is('[data-reply-to="session"]'));
+	await browser.type(FIELD, "ship it");
+	await browser.click("[data-composer-send]");
+	await browser.wait(`(${said(4)}).includes("Shipped.")`);
+	await browser.wait(`!(${dotted(channel)})`);
+	assert.deepEqual(browser.errors, []);
+});
+
+it("gives the page no word of an answer that is posted as a link", async () => {
+	const { page, browser, at, by, project, channel, makeModels, makeHandle } = await opened();
+	const model = modelOf(await makeModels(project, ["Swordfish."]));
+	await makeHandle("builder", project, { model });
+	const client = await page.server.client(by, context);
+	await client.root(async (ctx) => {
+		const held = await ctx.get(ChannelKind.contract, { workspace: project, thing: channel });
+		await held.configure!({ answers: "link" }, ctx);
+	}, context);
+	await page.open(at());
+	await ask(browser, "builder", "what is the word?");
+	await browser.wait(`${standing(1)} === "settled"`);
+	await page.open(at("/-/1/1"));
+	await browser.wait(is('[data-answer="link"] [data-answer-link]'));
+	assert.equal(await browser.evaluate(`document.documentElement.outerHTML.includes("Swordfish")`), false);
+	// It is the session's to show.
+	await browser.click("[data-answer-link]");
+	await browser.wait(`document.body.innerText.includes("Swordfish.")`);
 	assert.deepEqual(browser.errors, []);
 });
 
