@@ -3,11 +3,11 @@
 // server for, what it says when that fails, and what it shows as the reader's role changes.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, ChordError, contribute, defineFacet, MyMarks } from "@earendil-works/pi-roam/v1";
 import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
-import { navigate } from "@earendil-works/pi-roam/v1/web";
+import { navigate, PageConnection } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
-import { ChannelKind, ChannelView, PAGE } from "../../plugins/channels/contract.ts";
+import { ChannelKind, ChannelView, PAGE, ReadUpTo } from "../../plugins/channels/contract.ts";
 import facet from "../../plugins/channels/web.tsx";
 
 const FACETS = [{ name: "regolith.channels", facet }];
@@ -80,4 +80,50 @@ it("gives up on a linked message that isn't in the thread, and shows the thread 
 	await page.screen.findByText("Reply 1");
 	await page.loaded();
 	assert.equal(asked(page), 1);
+});
+
+/** The reads the page marked: the number of the newest message seen, each time it was written. */
+const marked = (page: ComponentPage) =>
+	page.calls.log.flatMap(({ method, args }) => {
+		const [written] = args as [{ mark?: string; value?: unknown }?];
+		return method === "set" && written?.mark === ReadUpTo.name ? [written.value] : [];
+	});
+
+it("marks nothing read in a tab that isn't in front, until it is", async () => {
+	const page = await componentPage({ as: "participant", facets: FACETS });
+	const channel = await channelOf(page, 2);
+	const show = (state: DocumentVisibilityState) => {
+		Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+		document.dispatchEvent(new Event("visibilitychange"));
+	};
+	show("hidden");
+	page.show(channel, ChannelView);
+	await page.screen.findByText("Message 2");
+	await page.loaded();
+	assert.deepEqual(marked(page), []);
+	show("visible");
+	await waitFor(() => assert.deepEqual(marked(page), [2]));
+});
+
+it("writes a mark the connection took down with it again once it is back, and says nothing of it", async () => {
+	const connection = { set: (_state: "connecting" | "connected") => {} };
+	// The first by name is the page's connection.
+	const own = defineFacet((host) => {
+		contribute(host, "a.connection", (self) => {
+			const state = self.writable<"connecting" | "connected">("connected");
+			connection.set = (next) => state.set(next);
+			self.contribute(PageConnection, state);
+		});
+	});
+	const page = await componentPage({ as: "participant", facets: [...FACETS, { name: "a.connection", facet: own }] });
+	const channel = await channelOf(page, 2);
+	page.calls.refuse(MyMarks, "set", new ChordError({ code: "unavailable", message: "the link closed" }));
+	page.show(channel, ChannelView);
+	await waitFor(() => assert.deepEqual(marked(page), [2]));
+	await page.loaded();
+	assert.ok(page.screen.queryByText(/link closed/) === null);
+	connection.set("connecting");
+	await page.loaded();
+	connection.set("connected");
+	await waitFor(() => assert.deepEqual(marked(page), [2, 2]));
 });

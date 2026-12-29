@@ -74,6 +74,15 @@ describe("the Channels group", () => {
 		assert.deepEqual(browser.errors, []);
 	});
 
+	it("lists every channel, past the first page of 50", async () => {
+		const { page, browser, home, give, mia, project, makeChannel } = await asMia();
+		await give(mia, project, "viewer");
+		await Promise.all(Array.from({ length: 54 }, (_, at) => makeChannel(`topic ${at + 10}`, project)));
+		await page.open(home);
+		await browser.wait(`${names}.length === 55`);
+		assert.deepEqual(browser.errors, []);
+	});
+
 	it("starts unread what was said before someone came, and not what is empty; reading clears it", async () => {
 		const { page, browser, home, give, mia, project, channel, makeChannel, say } = await asMia();
 		await give(mia, project, "participant");
@@ -124,6 +133,9 @@ describe("the Channels group", () => {
 		const texts = `[...document.querySelectorAll('${GROUP} li')].map((each) => each.innerText.split("\\n").join(" ").trim())`;
 		await browser.wait(`${texts}.length === 2`);
 		assert.deepEqual((await browser.evaluate<string[]>(texts)).toSorted(), ["general Payroll", "general Webshop"]);
+		// The sidebar is there before the page has settled its address, and a sheet is an entry of the history: one opened
+		// before that would be left behind.
+		await browser.wait(`location.pathname.startsWith("/w/")`);
 		await browser.click(`${GROUP} [aria-label="New channel"]`);
 		await browser.wait(is("[data-sheet-frame]"));
 		await browser.settled("[data-sheet-frame]");

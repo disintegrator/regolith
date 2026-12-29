@@ -313,7 +313,7 @@ An answer's buttons expire when its session works again.
 ### Where it shows
 
 - **The view** of the kind opens in the Coding app. Its piece is nothing for the top level and `<root>/<n>` for a thread at one of its messages; a message of the top level is addressed by its own thread, `<n>/<n>` (`spot-route.ts`).
-- **The "Channels" group** is a `CodingRailSections` entry, as in `plugins/labels/web.tsx`. It takes `RolePlaces` with `containers: true`, keeps the topmost places, and holds one Selection for each, 50 rows a page. A Selection at Global is refused to everyone but an owner.
+- **The "Channels" group** is a `CodingRailSections` entry, as in `plugins/labels/web.tsx`. It takes `RolePlaces` with `containers: true`, keeps the topmost places, and holds one Selection for each, 50 rows a page. A Selection at Global is refused to everyone without a role in Global.
 - **A Global channel** isn't in the Selection of someone whose role is in a project. List it from `useThings(place, { kind, from: "above" })`; those rows carry no summary or marks, so no dot. Two channels of one name say their place.
 - **A row** shows the name, an unread dot, and a mark when `needsYou` is above 0.
 - Pi Roam also lists a channel in its project in the tree, while the sidebar shows content.
