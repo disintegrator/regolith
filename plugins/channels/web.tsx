@@ -1,10 +1,12 @@
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
-import { ForumIcon, Recommended, thingPage } from "@earendil-works/pi-roam/v1/web";
+import { ForumIcon, Recommended, SmartToyIcon, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailRows, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { CHANNEL_READ, ChannelScreen } from "./channel-view.tsx";
 import { ChannelRowEnd, ChannelsGroup } from "./channels-group.tsx";
-import { ChannelKind, ChannelView } from "./contract.ts";
+import { ChannelKind, ChannelView, HandleKind } from "./contract.ts";
+import { registerHandles } from "./handle-mention.tsx";
+import { HANDLE_READ, HandleMake, HandleSettings } from "./handle-settings.tsx";
 import { messages } from "./messages.ts";
 import { registerPeople } from "./people-mention.tsx";
 import { channelsPlugin } from "./plugin.ts";
@@ -25,6 +27,15 @@ export default defineFacet((_host, self) => {
 			},
 		],
 	});
+	thingPage(self, HandleKind, {
+		title: messages.message("handle"),
+		icon: SmartToyIcon,
+		views: [],
+		configuration: true,
+		make: { component: HandleMake },
+		settings: { component: HandleSettings, read: HANDLE_READ },
+	});
+	registerHandles(self);
 	self.contribute(CodingRailSections, [
 		// Between Pinned (10) and the tree of projects (50).
 		{ slot: "body", part: channelsPlugin.id("group"), order: 30, component: ChannelsGroup },

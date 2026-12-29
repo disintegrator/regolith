@@ -152,7 +152,7 @@ A configuration kind. Its name is the handle, its value `brief`. People need Vie
 - **Not offered yet.** Until mentioning a handle does something, the kind declares no `make`: only server code makes one, and "+ New" lists none. Slice 2 adds `make: { atLeast: { people: editor, agents: admin } }`, which changes nothing stored, and its page part, with `configuration: true`.
 - **For the server**, `givesTo(self, place, caller)` answers what a caller gets at a place. `handleHere` finds a handle in it by id, and `handleNamed` by name (`handles.ts`).
 - **In a message** it is Pi Roam's thing mention (`thingMentionType(HandleKind)`), stored by id, so a rename breaks nothing.
-- **In the `@` list**, register that type with `mentionType` and a source of our own, over `useThings(workspace, { kind })`, that is silent outside a channel's composer. Tried once by hand, in the whole app: a channel's composer offered the handles of its project and of Global, while a session's composer and the start screen offered none. Slice 2 writes it, with its test.
+- **In the `@` list** that type is registered with a source of our own, over `useThings(workspace, { kind })`, which is silent outside a channel's composer (`handle-mention.tsx`). The nearest come first, and one from above says its place.
 - **Two with one name:** the nearest one wins; of two in one place, the first one made.
 
 ### Refusals

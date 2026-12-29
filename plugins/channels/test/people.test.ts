@@ -14,7 +14,7 @@ import {
 	thingsStore,
 	type Viewport,
 } from "@earendil-works/pi-roam/v1/testing";
-import { type ChannelId, MESSAGE_BYTES_MAX } from "../contract.ts";
+import { type ChannelId, HandleKind, MESSAGE_BYTES_MAX } from "../contract.ts";
 import { ChannelStore } from "../store.ts";
 import { dotted, FIELD, GROUP, inView, is, isNot, message, rowOf } from "./page.ts";
 import { PLUGINS, world } from "./world.ts";
@@ -180,7 +180,7 @@ describe("the composer", () => {
 		assert.deepEqual(offered.get(OURS), ["Carl", "Greta"]);
 		await browser.type(FIELD, "Gre");
 		await browser.wait(SETTLED);
-		await browser.click(`[data-suggestion-group="${OURS}"] [role="option"]`);
+		await browser.enter();
 		await browser.click("[data-composer-send]");
 		await browser.wait(is(`${message(1)} a[data-said-mention="pi.mentions.party"]`));
 		const said = await asServer(
@@ -195,8 +195,36 @@ describe("the composer", () => {
 		assert.deepEqual(browser.errors, []);
 	});
 
+	it("offers the handles of its place and of the places above, the nearest first", async () => {
+		const { page, browser, at, give, mia, pi, project, makeHandle, makeProject } = await asMia();
+		await give(mia, project, "participant");
+		await makeHandle("builder", pi);
+		await makeHandle("builder", project);
+		await makeHandle("reviewer", project);
+		await makeHandle("bookkeeper", await makeProject("Payroll"));
+		await page.open(at());
+		await browser.wait(is(FIELD));
+		await browser.type(FIELD, "@");
+		await browser.wait(is("[data-suggestions]"));
+		await browser.wait(`${SETTLED} && ${is(`[data-suggestion-group="${HandleKind.name}"]`)}`);
+		const handles = `[...document.querySelectorAll('[data-suggestion-group="${HandleKind.name}"] [role="option"]')].map((each) => each.innerText.split("\\n").join(" "))`;
+		assert.deepEqual((await browser.evaluate<string[]>(handles)).toSorted(), [
+			"builder",
+			"builder Global",
+			"reviewer",
+		]);
+		await browser.type(FIELD, "builder");
+		await browser.wait(SETTLED);
+		assert.deepEqual(await browser.evaluate(handles), ["builder", "builder Global"]);
+		// Enter picks the first. A click could miss: the list moves as it shrinks.
+		await browser.enter();
+		await browser.wait(is(`${FIELD} [data-mention-type="${HandleKind.name}"]`));
+		assert.deepEqual(browser.errors, []);
+	});
+
 	it("offers none of them in a session's composer", async () => {
-		const { page, browser, give, mia, project, channel } = await asMia();
+		const { page, browser, give, mia, project, channel, makeHandle } = await asMia();
+		await makeHandle("builder", project);
 		await give(mia, project, "editor");
 		const carl = await person(page.server, { name: "Carl" }, context);
 		await give(carl, project, "participant", channel);
@@ -207,6 +235,7 @@ describe("the composer", () => {
 		await browser.wait(is("[data-suggestions]"));
 		await browser.wait(SETTLED);
 		assert.equal(new Map(await browser.evaluate<[string, string[]][]>(OFFERED)).has(OURS), false);
+		assert.equal(new Map(await browser.evaluate<[string, string[]][]>(OFFERED)).has(HandleKind.name), false);
 		assert.deepEqual(browser.errors, []);
 	});
 
