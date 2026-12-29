@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT, forbidden, isChordError, withCancel } from "@earendil-works/pi-roam/v1";
 import * as Effect from "effect/Effect";
-import { fromRoam, refusal, RoamContext, runRoam } from "../roam.ts";
+import { denial, fromRoam, refusal, RoamContext, runRoam } from "../roam.ts";
 
 it("answers the Effect's value, run in the call's context", async () => {
 	const { context } = withCancel(BACKGROUND_CONTEXT);
@@ -32,6 +32,12 @@ it("rejects with a refusal of our own, its words for the person kept", async () 
 		assert.deepEqual(thrown.details, details);
 		return true;
 	});
+});
+
+it("rejects with a denial as `forbidden`", async () => {
+	await assert.rejects(runRoam(Effect.fail(denial("labels: not yours")), BACKGROUND_CONTEXT), (thrown) =>
+		isChordError(thrown, "forbidden"),
+	);
 });
 
 it("rejects with a defect as it was thrown", async () => {

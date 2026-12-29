@@ -38,8 +38,11 @@ Write plugins in Effect. Where this differs from Effect's guide, this wins:
 - What a plugin does goes in Effects over a `Context.Service`; Pi's hooks and facets only supply the service and run
   the Effect. `plugins/labels` is the model: `labelling.ts` the Effects, `label-store.ts` the service made of hooks.
 - Cross between the two with `shared/roam.ts`, never a bare `Effect.runPromise`: `runRoam(effect, ctx)` where Pi wants a
-  promise, `fromRoam((ctx) => …)` for a call of Pi's, `refusal(…)` for an error whose words the person reads. They
-  carry cancellation, and Pi's own errors, across.
+  promise, `fromRoam((ctx) => …)` for a call of Pi's, `refusal(…)` for an error whose words the person reads and
+  `denial(…)` for "you may not". They carry cancellation, and Pi's own errors, across.
+- `fromRoam` hands on a plain context, without `.get` or `.principal`. In a server method, close over the method's own
+  `ctx` for those, and give the call `fromRoam`'s, so that it can be cancelled.
+- `shared/watching.ts` makes a live value of Pi's a `Stream`.
 - Contracts, preferences, marks and stored values keep Pi's schemas (`obj`, `str`, …): Pi takes no other. `Schema` is
   for everything else that comes from outside.
 - Views stay React, and pure functions stay plain functions. Don't use `effect/ui`.
