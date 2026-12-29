@@ -1,0 +1,251 @@
+// The sidebar's Channels group: every channel the reader can list, by name, each with a dot while it has messages they
+// haven't seen. Pi Roam refuses a list of all of Global to anyone without a role there, so there is a list for each of
+// the reader's topmost places, and what comes down to those from above, which has no dot: such a list says nothing of
+// what was read. The group stays mounted as long as the sidebar does, and keeps what the page knows of unread channels.
+import { IconButton, SideNavigation } from "@earendil-works/elanor-react";
+import {
+	compareNames,
+	type Context,
+	type RolePlaceRow,
+	SelectionList,
+	type SelectionRow,
+	type ThingId,
+	type ThingListRow,
+	ThingsList,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import {
+	AddIcon,
+	AddThing,
+	ErrorLine,
+	Menu,
+	useAction,
+	useHeldEach,
+	useMessages,
+	useNames,
+	useRolePlaces,
+} from "@earendil-works/pi-roam/v1/web";
+import { type RailModel, type RailRow, RailRowView } from "@earendil-works/pi-roam/v1/web/coding";
+import { SessionMark } from "@earendil-works/pi-roam/v1/web/sessions";
+import { memo, useEffect, useId, useMemo, useState } from "react";
+import styles from "./channel.module.css";
+import { ChannelKind, ChannelsBelow } from "./contract.ts";
+import { messages } from "./messages.ts";
+import { type Reading, isUnread, noteReadings, readingOf, useReading } from "./unread.ts";
+
+const LIST = ["list"] as const;
+const CONTAINERS = { containers: true } as const;
+const MAKES = { containers: true, makes: ChannelKind } as const;
+
+const NO_PLACES: readonly RolePlaceRow[] = [];
+
+type ThingRow = Extract<RailRow, { readonly kind: "thing" }>;
+
+export function ChannelsGroup({ root, model }: { readonly root: WorkspaceId; readonly model: RailModel }) {
+	const { t } = useMessages(messages);
+	const heading = useId();
+	const places = useRolePlaces(root, CONTAINERS);
+	const top = useMemo(() => (places.kind === "ready" ? topmost(places.rows) : NO_PLACES), [places]);
+	const below = useBelow(top);
+	const above = useAbove(top);
+	const rows = useMemo(
+		() => railRows(below.rows, above.rows, places.kind === "ready" ? places.rows : NO_PLACES),
+		[below.rows, above.rows, places],
+	);
+	const error = (places.kind === "failed" ? places.error : undefined) ?? below.error ?? above.error;
+	if (rows.length === 0 && error === undefined) return null;
+	return (
+		<SideNavigation.Root aria-labelledby={heading} data-channels-group="">
+			<div className={styles.heading}>
+				<span id={heading}>{t("channels")}</span>
+				<NewChannel root={root} />
+			</div>
+			<ErrorLine text={error} />
+			<SideNavigation.List className={styles.rows}>
+				{rows.map((row) => (
+					<ChannelItem key={row.thing} model={model} row={row} />
+				))}
+			</SideNavigation.List>
+		</SideNavigation.Root>
+	);
+}
+
+const ChannelItem = memo(function ChannelItem({ row, model }: { readonly row: RailRow; readonly model: RailModel }) {
+	return (
+		<SideNavigation.Item>
+			<RailRowView model={model} row={row} />
+		</SideNavigation.Item>
+	);
+});
+
+/** The end of a channel's row, in the group and wherever else the sidebar lists it: which one it is, and its dot. */
+export function ChannelRowEnd({ row }: { readonly row: RailRow }) {
+	const reading = useReading(row.kind === "thing" ? row.thing : "");
+	const which = row.kind === "thing" ? row.kindTitle : undefined;
+	return (
+		<span className={styles.end}>
+			{which === undefined ? null : <span className={styles.which}>{which}</span>}
+			{reading !== undefined && isUnread(reading) ? <SessionMark status="unread" /> : null}
+		</span>
+	);
+}
+
+/** The places the reader has a role in with none of theirs above them: each list below one of these has the rest. */
+export function topmost(places: readonly RolePlaceRow[]): readonly RolePlaceRow[] {
+	const theirs = new Set(places.map(({ workspace }) => workspace));
+	return places.filter(({ workspace, path }) =>
+		path.every((above) => above.workspace === workspace || !theirs.has(above.workspace)),
+	);
+}
+
+/** The channels at and below each of `places`, every page, and what the page knows of the unread among them. */
+function useBelow(places: readonly RolePlaceRow[]) {
+	const params = useMemo(
+		() => places.map(({ workspace }) => ({ screen: ChannelsBelow.name, selection: ChannelsBelow.name, workspace })),
+		[places],
+	);
+	const lists = useHeldEach(SelectionList, params, LIST);
+	const rows = useMemo(
+		() => lists.flatMap((list) => (list.kind === "ready" ? list.held.data.list.rows : [])),
+		[lists],
+	);
+	useEffect(() => noteReadings(new Map(rows.map((row): [string, Reading] => [row.row, readingOf(row)]))), [rows]);
+	// Every page: a channel past the first would be missing without a word.
+	const { overlap, error } = useAction();
+	useEffect(() => {
+		for (const list of lists)
+			if (list.kind === "ready" && list.held.data.list.moreAfter)
+				void overlap((ctx: Context) => list.held.plain.more(ctx));
+	}, [lists, overlap]);
+	const failed = lists.find((list) => list.kind === "failed");
+	return { rows, error: failed?.error ?? error };
+}
+
+/** The channels that come down to `places` from above. */
+function useAbove(places: readonly RolePlaceRow[]) {
+	const params = useMemo(
+		() => places.map(({ workspace }) => ({ workspace, kind: ChannelKind.name, from: "above" as const })),
+		[places],
+	);
+	const lists = useHeldEach(ThingsList, params, LIST);
+	const rows = useMemo(
+		() =>
+			lists.flatMap((list, at) =>
+				list.kind === "ready"
+					? list.held.data.list.rows.map((row) => ({ row, place: places[at]!.workspace, path: places[at]!.path }))
+					: [],
+			),
+		[lists, places],
+	);
+	return { rows, error: lists.find((list) => list.kind === "failed")?.error };
+}
+
+/** The channels as the sidebar's own rows, each once, by name; two of one name say where each is. */
+function railRows(
+	below: readonly SelectionRow[],
+	above: readonly {
+		readonly row: ThingListRow;
+		readonly place: WorkspaceId;
+		readonly path: RolePlaceRow["path"];
+	}[],
+	places: readonly RolePlaceRow[],
+): readonly ThingRow[] {
+	const named = new Map(places.flatMap(({ path }) => path.map(({ workspace, name }) => [workspace, name] as const)));
+	const found = new Map<ThingId, ThingRow>();
+	for (const { row, parent, kind, name } of below)
+		found.set(row as ThingId, {
+			kind: "thing",
+			workspace: parent,
+			thing: row as ThingId,
+			thingKind: kind,
+			name,
+			from: null,
+			// What the reader may do there the menu asks of the place itself.
+			letIn: true,
+			shares: true,
+			places: true,
+			fixed: false,
+			kept: false,
+			hidden: false,
+			path: [parent],
+		});
+	for (const { row, place, path } of above) {
+		if (found.has(row.thing) || !row.letIn || row.hidden) continue;
+		found.set(row.thing, {
+			kind: "thing",
+			workspace: place,
+			thing: row.thing,
+			thingKind: row.kind,
+			name: row.name,
+			from: row.from,
+			letIn: row.letIn,
+			shares: row.shares,
+			places: row.places,
+			fixed: row.fixed,
+			kept: row.kept !== null,
+			hidden: row.hidden,
+			path: path.map(({ workspace }) => workspace),
+		});
+	}
+	const rows = [...found.values()].sort(compareNames);
+	return rows.map((row, at) => {
+		if (rows[at - 1]?.name !== row.name && rows[at + 1]?.name !== row.name) return row;
+		const place = named.get(row.from ?? row.workspace);
+		return place === undefined ? row : { ...row, kindTitle: place };
+	});
+}
+
+/** Makes a channel where the reader may: at once where that is one place, else in the one they pick. */
+function NewChannel({ root }: { readonly root: WorkspaceId }) {
+	const { t } = useMessages(messages);
+	const names = useNames();
+	const places = useRolePlaces(root, MAKES);
+	const [adding, setAdding] = useState<WorkspaceId>();
+	const rows = places.kind === "ready" ? places.rows : NO_PLACES;
+	const only = rows.length === 1 ? rows[0] : undefined;
+	const button = (
+		<IconButton
+			aria-label={t("newChannel")}
+			density="compact"
+			hierarchy="tertiary"
+			onClick={only === undefined ? undefined : () => setAdding(only.workspace)}
+		>
+			<AddIcon />
+		</IconButton>
+	);
+	if (rows.length === 0) return null;
+	return (
+		<>
+			{only !== undefined ? (
+				button
+			) : (
+				<Menu.Root>
+					<Menu.Trigger render={button} />
+					<Menu.Portal>
+						<Menu.Positioner align="end" sideOffset={4}>
+							<Menu.Popup>
+								<Menu.Group>
+									<Menu.GroupLabel>{t("newChannelIn")}</Menu.GroupLabel>
+									{rows.map((row) => (
+										<Menu.Item key={row.workspace} onClick={() => setAdding(row.workspace)}>
+											{names.place(row.kind, row.name)}
+										</Menu.Item>
+									))}
+								</Menu.Group>
+							</Menu.Popup>
+						</Menu.Positioner>
+					</Menu.Portal>
+				</Menu.Root>
+			)}
+			{adding === undefined ? null : (
+				<AddThing
+					onAdded={() => setAdding(undefined)}
+					onClose={() => setAdding(undefined)}
+					opens
+					start={{ kind: ChannelKind.name }}
+					workspace={adding}
+				/>
+			)}
+		</>
+	);
+}

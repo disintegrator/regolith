@@ -312,9 +312,9 @@ An answer's buttons expire when its session works again.
 
 ### Where it shows
 
-- **The view** of the kind opens in the Coding app. Its piece is `<root>/<n>` (`plugins/trialroom/spot-route.ts`).
+- **The view** of the kind opens in the Coding app. Its piece is nothing for the top level and `<root>/<n>` for a thread at one of its messages; a message of the top level is addressed by its own thread, `<n>/<n>` (`spot-route.ts`).
 - **The "Channels" group** is a `CodingRailSections` entry, as in `plugins/labels/web.tsx`. It takes `RolePlaces` with `containers: true`, keeps the topmost places, and holds one Selection for each, 50 rows a page. A Selection at Global is refused to everyone but an owner.
-- **A Global channel** isn't in the Selection of someone whose role is in a project. List it from `useThings(place, { kind, from: "above" })`; those rows carry no summary or marks, so no dot. Untried in the group.
+- **A Global channel** isn't in the Selection of someone whose role is in a project. List it from `useThings(place, { kind, from: "above" })`; those rows carry no summary or marks, so no dot. Two channels of one name say their place.
 - **A row** shows the name, an unread dot, and a mark when `needsYou` is above 0.
 - Pi Roam also lists a channel in its project in the tree, while the sidebar shows content.
 
@@ -322,18 +322,20 @@ An answer's buttons expire when its session works again.
 
 Build the list from Elanor's message components, `SenderLine`, `PersonInitial` and `Markdown`, inside `TranscriptColumn` and `TranscriptDock`. Page it, and use Pi Roam's scroll attributes (`data-scroll-anchor`, `data-follows-end`; see `pi:page`). The top level shows each thread's first message, its number of replies and its card.
 
-No component can be reused for this list, and its paging and scrolling are untried. Give it the most care. For mention chips start from `plugins/trialroom/said.tsx`.
+No component can be reused for this list. `message-list.tsx` is it: the scroller stands on its end (`flex-direction: column-reverse`), so messages loaded above the reader move nothing, and the row they read is put right by hand when something changes below it. The browser's own anchoring is off. A thread opened from the top level goes back to the place the reader left.
+
+An open thread always shows its first message. Between it and the replies loaded so far stands what is loading.
 
 ### The composer
 
 Use `Composer` with `slots: ["suggestions"]` and a draft key per channel and thread. A React context around it switches on our mention sources; without the context they report nothing.
 
-Our people source adds only those the built-in list misses: people there through a group, and people with a role on the channel alone.
+Our people source adds only those the built-in list misses: people there through a group, and people with a role on the channel alone. What it inserts is sent as Pi Roam's own mention of a person, so no mention type of ours is stored for it.
 
 ### Unread
 
 - A channel is unread when `newest` is above the reader's mark, or above 0 without a mark. Decide this on the page: the built-in `unread(...)` misses channels never opened and counts one's own message.
-- The channel's view raises the mark as it shows the end. The thread pane doesn't.
+- The channel's view raises the mark as it shows the end of the top level. A thread open in the view raises it at its end only if all that is new in the channel is in that thread, by counting: a channel's numbers have no gaps. The thread pane beside a session never does.
 - A person's own post raises their mark. **Only the person can set it**, so do it inside their call, through `MyMarks` with that call's context, before `newest` is published. That order avoids a flickering dot. If the mark or the row can't be written, the post still stands and the failure is reported: its author would otherwise send it again.
 
 ### Links both ways

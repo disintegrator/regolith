@@ -1,0 +1,164 @@
+/* A channel's view: the list fills the height, the composer stands under it. */
+.view {
+	display: flex;
+	flex-direction: column;
+	block-size: 100%;
+	min-block-size: 0;
+	min-inline-size: 0;
+}
+
+.head {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding-block-end: var(--semantic-dimension-space-padding-small);
+	border-block-end: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+}
+
+.title {
+	margin: 0;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+.empty {
+	padding-block: var(--semantic-dimension-space-padding-xxx-large);
+}
+
+/* What stands at a list's upper edge, or in its place. */
+.edge {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-block-size: var(--semantic-dimension-size-large);
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	text-align: center;
+}
+
+.readOnly {
+	margin: 0;
+	padding-block: var(--semantic-dimension-space-padding-medium);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	text-align: center;
+}
+
+/* One message: its writer's initial beside it, their name and the time over what they said. */
+.message {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	column-gap: var(--semantic-dimension-space-gap-medium);
+	padding-block: var(--semantic-dimension-space-gap-small);
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	margin-inline: calc(-1 * var(--semantic-dimension-space-padding-small));
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+/* The message its address names. */
+.message[data-shown] {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	outline: var(--semantic-dimension-border-width-default) solid var(--semantic-color-focus-halo);
+}
+
+.body {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0;
+	min-inline-size: 0;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+}
+
+.line {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-block-size: var(--semantic-dimension-size-small);
+	max-inline-size: 100%;
+	min-inline-size: 0;
+}
+
+.time {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+/* Quiet until it is used, as the actions under an answer are. */
+.reply {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	opacity: 0.6;
+	transition: opacity var(--semantic-transition-feedback);
+}
+
+.message:hover .reply,
+.reply:focus-visible {
+	opacity: 1;
+}
+
+.replies {
+	margin-inline-start: calc(-1 * var(--semantic-dimension-space-padding-x-small));
+}
+
+.said {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* As wide as what it holds, at most the line. */
+.chip {
+	display: inline-block;
+	position: relative;
+	max-inline-size: 100%;
+	color: inherit;
+	text-decoration: none;
+	vertical-align: top;
+}
+
+.chip > * {
+	max-inline-size: 100%;
+}
+
+.unseen {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* The sidebar's group, on the sidebar's own columns: `--rail-*` are the Coding app's. */
+.heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	min-block-size: var(--semantic-dimension-size-medium);
+	padding-inline: var(--rail-row-start, 0) var(--rail-row-end, 0);
+	color: var(--semantic-color-text-secondary);
+}
+
+.rows {
+	gap: 0;
+}
+
+.end {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	max-inline-size: 100%;
+}
+
+.which {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}

@@ -1,0 +1,393 @@
+// A channel's view: its top level, or one of its threads, each a list of messages over a composer of its own.
+import { Button, EmptyState, IconButton } from "@earendil-works/elanor-react";
+import type { Context } from "@earendil-works/pi-roam/v1";
+import {
+	ArrowBackIcon,
+	ErrorLine,
+	NotAvailable,
+	type ThingViewProps,
+	useAction,
+	useHeld,
+	useMessages,
+	useScreenId,
+	useThing,
+} from "@earendil-works/pi-roam/v1/web";
+import {
+	Composer,
+	type ComposerPart,
+	TranscriptColumn,
+	TranscriptDock,
+} from "@earendil-works/pi-roam/v1/web/transcript";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import styles from "./channel.module.css";
+import { ChannelKind, type Message, Thread, type TopMessage } from "./contract.ts";
+import { useMarkSeen } from "./mark-seen.ts";
+import { MessageList, type MessageListHandle } from "./message-list.tsx";
+import { keyOf, MessageRow, numberOf } from "./message-row.tsx";
+import { messages } from "./messages.ts";
+import { asPeople, ComposingContext } from "./people-mention.tsx";
+import type { Spot } from "./spot-route.ts";
+import { readByThread, useReading } from "./unread.ts";
+
+/** The view itself reads nothing: each level holds what it shows, so a link to a thread loads no top level. */
+export const CHANNEL_READ = [] as const;
+const TOP_READ = ["messages"] as const;
+const THREAD_READ = ["first", "replies"] as const;
+
+/** Files are left out: outside a session the composer keeps them for one the message would start. */
+const SLOTS: readonly ComposerPart["slot"][] = ["suggestions"];
+
+type ViewProps = ThingViewProps<typeof ChannelKind, typeof CHANNEL_READ, Spot>;
+
+export function ChannelScreen(props: ViewProps) {
+	const { route } = props;
+	const spot = route.value;
+	const screen = useScreenId();
+	// The history entries a press here made for a thread: the entry before each is the top level the reader left.
+	const opened = useRef({ next: false, screens: new Set<string>() });
+	const open = useCallback(
+		(n: number) => {
+			opened.current.next = true;
+			route.go({ root: n, n });
+		},
+		[route],
+	);
+	useEffect(() => {
+		if (spot !== undefined && opened.current.next) opened.current.screens.add(screen);
+		opened.current.next = false;
+	}, [screen, spot]);
+	if (spot === undefined) return <TopLevel {...props} onOpen={open} />;
+	const leave = () => {
+		// Back, so that the reader finds the top level where they left it.
+		if (opened.current.screens.has(screen)) history.back();
+		else route.go(undefined);
+	};
+	return <OpenThread {...props} key={spot.root} onLeave={leave} spot={spot} />;
+}
+
+function TopLevel(props: ViewProps & { readonly onOpen: (n: number) => void }) {
+	const { workspace, thing } = props;
+	const { t } = useMessages(messages);
+	const top = useThing(ChannelKind, workspace, thing, TOP_READ);
+	return (
+		<div className={styles.view} data-channel-view="channel">
+			{top.kind === "loading" ? (
+				<Line>{t("loading")}</Line>
+			) : top.kind === "unavailable" ? (
+				<NotAvailable />
+			) : top.kind === "failed" ? (
+				<Failed error={top.error} />
+			) : (
+				<TopMessages {...props} messages={top.held.data.messages} />
+			)}
+		</div>
+	);
+}
+
+function TopMessages({
+	held,
+	workspace,
+	thing,
+	onOpen,
+	messages: { rows: newestFirst, moreAfter },
+}: ViewProps & { readonly onOpen: (n: number) => void; readonly messages: Rows<TopMessage> }) {
+	const { t } = useMessages(messages);
+	const rows = useMemo(() => newestFirst.toReversed(), [newestFirst]);
+	const [atEnd, setAtEnd] = useState(false);
+	const reading = useReading(thing);
+	// Its end is the end of the channel: what came in its threads shows here by their number of replies.
+	const newest = Math.max(reading?.newest ?? 0, rows.at(-1)?.n ?? 0);
+	const visible = useVisible();
+	const markError = useMarkSeen(workspace, thing, atEnd && visible ? newest : 0);
+	const renderRow = useCallback(
+		(message: TopMessage) => (
+			<MessageRow message={message} onOpen={onOpen} replies={message.replies} shown={false} workspace={workspace} />
+		),
+		[onOpen, workspace],
+	);
+	return (
+		<Conversation
+			canWrite={held.can.write !== undefined}
+			held={held}
+			label={t("channelMessages")}
+			markError={markError}
+			more={held.can.read?.more}
+			moreAfter={moreAfter}
+			name="channel"
+			onAtEnd={setAtEnd}
+			placeholder={t("writeInChannel")}
+			renderRow={renderRow}
+			root={0}
+			rows={rows}
+			start={
+				rows.length === 0 ? (
+					<EmptyState.Root className={styles.empty}>
+						<EmptyState.Copy>
+							<EmptyState.Title level={2}>{t("emptyTitle")}</EmptyState.Title>
+							<EmptyState.Description>
+								{t(held.can.write === undefined ? "emptyRead" : "emptyWrite")}
+							</EmptyState.Description>
+						</EmptyState.Copy>
+					</EmptyState.Root>
+				) : (
+					<p className={styles.edge}>{t("channelStart")}</p>
+				)
+			}
+			thing={thing}
+			workspace={workspace}
+		/>
+	);
+}
+
+function OpenThread(props: ViewProps & { readonly spot: NonNullable<Spot>; readonly onLeave: () => void }) {
+	const { workspace, thing, spot, onLeave } = props;
+	const { t } = useMessages(messages);
+	const screen = useScreenId();
+	const params = useMemo(
+		() => ({ workspace, channel: thing, root: spot.root, screen }),
+		[workspace, thing, spot.root, screen],
+	);
+	const thread = useHeld(Thread, params, THREAD_READ);
+	let body: ReactNode;
+	switch (thread.kind) {
+		case "loading":
+			body = <Line>{t("loading")}</Line>;
+			break;
+		case "unavailable":
+			body = <NotAvailable />;
+			break;
+		case "failed":
+			body = <Failed error={thread.error} />;
+			break;
+		case "ready": {
+			const { first, replies } = thread.held.data;
+			body =
+				first === null ? (
+					<Line>{t("threadGone")}</Line>
+				) : (
+					<ThreadMessages
+						{...props}
+						first={first}
+						more={thread.held.plain.more}
+						replies={replies}
+						screen={screen}
+					/>
+				);
+		}
+	}
+	return (
+		<div className={styles.view} data-channel-view="thread">
+			<header className={styles.head}>
+				<IconButton aria-label={t("backToChannel")} data-leave-thread="" hierarchy="tertiary" onClick={onLeave}>
+					<ArrowBackIcon />
+				</IconButton>
+				<h2 className={styles.title}>{t("thread")}</h2>
+			</header>
+			{body}
+		</div>
+	);
+}
+
+function ThreadMessages({
+	held,
+	workspace,
+	thing,
+	spot,
+	first,
+	replies,
+	more,
+	screen,
+}: ViewProps & {
+	readonly spot: NonNullable<Spot>;
+	readonly first: TopMessage;
+	readonly replies: Rows<Message>;
+	readonly more: More;
+	readonly screen: string;
+}) {
+	const { t } = useMessages(messages);
+	const rows = useMemo(() => replies.rows.toReversed(), [replies.rows]);
+	const [atEnd, setAtEnd] = useState(false);
+	const visible = useVisible();
+	const reading = useReading(thing);
+	const seen =
+		reading !== undefined && atEnd && visible ? readByThread(reading, [first.n, ...rows.map(({ n }) => n)]) : 0;
+	const markError = useMarkSeen(workspace, thing, seen);
+	const renderRow = useCallback(
+		(message: Message) => <MessageRow message={message} shown={message.n === spot.n} workspace={workspace} />,
+		[spot.n, workspace],
+	);
+	const reveal = useMemo(
+		() => (spot.n === spot.root ? undefined : { key: keyOf(spot), visit: `${screen}/${spot.n}` }),
+		[screen, spot],
+	);
+	return (
+		<Conversation
+			above={<MessageRow message={first} shown={false} workspace={workspace} />}
+			canWrite={held.can.write !== undefined}
+			held={held}
+			label={t("threadMessages")}
+			markError={markError}
+			more={more}
+			moreAfter={replies.moreAfter}
+			name="thread"
+			onAtEnd={setAtEnd}
+			placeholder={t("writeInThread")}
+			renderRow={renderRow}
+			reveal={reveal}
+			root={spot.root}
+			rows={rows}
+			start={null}
+			thing={thing}
+			workspace={workspace}
+		/>
+	);
+}
+
+type Rows<Row> = { readonly rows: readonly Row[]; readonly moreAfter: boolean };
+type More = (args: { readonly to?: number }, ctx: Context) => Promise<unknown>;
+
+/** A list of messages, what is above it, and the composer under it. */
+function Conversation<Row extends Message>({
+	held,
+	workspace,
+	thing,
+	root,
+	name,
+	label,
+	rows,
+	renderRow,
+	above,
+	start,
+	moreAfter,
+	more,
+	reveal,
+	onAtEnd,
+	canWrite,
+	placeholder,
+	markError,
+}: Pick<ViewProps, "held" | "workspace" | "thing"> & {
+	/** Whose thread this is; 0: the top level. */
+	readonly root: number;
+	readonly name: "channel" | "thread";
+	readonly label: string;
+	readonly rows: readonly Row[];
+	readonly renderRow: (row: Row) => ReactNode;
+	/** What stands over every message, also over those not loaded yet. */
+	readonly above?: ReactNode;
+	/** What stands over the first message once it is loaded. */
+	readonly start: ReactNode;
+	readonly moreAfter: boolean;
+	readonly more: More | undefined;
+	readonly reveal?: { readonly key: string; readonly visit: string } | undefined;
+	readonly onAtEnd: (atEnd: boolean) => void;
+	readonly canWrite: boolean;
+	readonly placeholder: string;
+	readonly markError: string | undefined;
+}) {
+	const { t } = useMessages(messages);
+	const list = useRef<MessageListHandle>(null);
+	const older = useAction();
+	const { run } = older;
+	const loading = useRef(false);
+	const loadEarlier = useCallback(
+		(key?: string) => {
+			// The list asks as it is scrolled and laid out, also before a load under way has been drawn as one.
+			if (more === undefined || loading.current) return;
+			loading.current = true;
+			void run(async (ctx) => {
+				try {
+					await more(key === undefined ? {} : { to: numberOf(key) }, ctx);
+				} finally {
+					loading.current = false;
+				}
+			});
+		},
+		[more, run],
+	);
+	const composing = useMemo(() => ({ workspace, channel: thing }), [workspace, thing]);
+	const where = useMemo(() => ({ workspace }), [workspace]);
+	const write = held.can.write;
+	const edge =
+		older.error !== undefined ? (
+			<div className={styles.edge}>
+				<ErrorLine text={older.error} />
+				<Button density="compact" hierarchy="tertiary" onClick={() => loadEarlier()}>
+					{t("retry")}
+				</Button>
+			</div>
+		) : moreAfter ? (
+			<p className={styles.edge}>{t("loadingEarlier")}</p>
+		) : (
+			start
+		);
+	return (
+		<>
+			<MessageList
+				canLoadEarlier={moreAfter && !older.pending && older.error === undefined}
+				keyOf={keyOf}
+				label={label}
+				loadEarlier={loadEarlier}
+				name={name}
+				onAtEnd={onAtEnd}
+				ref={list}
+				renderRow={renderRow}
+				reveal={reveal}
+				rows={rows}
+				top={
+					<>
+						{above}
+						{edge}
+					</>
+				}
+			/>
+			<ErrorLine text={markError} />
+			<TranscriptDock>
+				{canWrite && write !== undefined ? (
+					<ComposingContext value={composing}>
+						<Composer
+							draft={`${thing}/${root}`}
+							placeholder={placeholder}
+							send={async (parts, _how, ctx) => {
+								await write.post({ root, parts: asPeople(parts), audience: "everyone" }, ctx);
+								list.current?.toEnd();
+							}}
+							slots={SLOTS}
+							where={where}
+						/>
+					</ComposingContext>
+				) : (
+					<p className={styles.readOnly}>{t("readOnly")}</p>
+				)}
+			</TranscriptDock>
+		</>
+	);
+}
+
+/** A line in a list's place. */
+function Line({ children }: { readonly children: ReactNode }) {
+	return (
+		<TranscriptColumn>
+			<p className={styles.edge} role="status">
+				{children}
+			</p>
+		</TranscriptColumn>
+	);
+}
+
+function Failed({ error }: { readonly error: string }) {
+	return (
+		<TranscriptColumn>
+			<ErrorLine text={error} />
+		</TranscriptColumn>
+	);
+}
+
+/** Whether the page is in front: what comes in a hidden tab isn't seen. */
+function useVisible(): boolean {
+	return useSyncExternalStore(onVisibility, () => document.visibilityState === "visible");
+}
+
+function onVisibility(listener: () => void): () => void {
+	document.addEventListener("visibilitychange", listener);
+	return () => document.removeEventListener("visibilitychange", listener);
+}

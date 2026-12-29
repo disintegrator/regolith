@@ -1,0 +1,273 @@
+// What several people see of one channel, in the whole app: the sidebar's group and its dots hang on roles, marks and
+// the Coding app's sidebar together, and the composer's list of people on every other plugin's.
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { BACKGROUND_CONTEXT as context, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import {
+	DESKTOP,
+	type OpenedPage,
+	openPage,
+	owner,
+	type PagePerson,
+	person,
+	SHOTS,
+	thingsStore,
+	type Viewport,
+} from "@earendil-works/pi-roam/v1/testing";
+import { type ChannelId, MESSAGE_BYTES_MAX } from "../contract.ts";
+import { ChannelStore } from "../store.ts";
+import { FIELD, GROUP, inView, is, isNot, message } from "./page.ts";
+import { PLUGINS, world } from "./world.ts";
+
+let page: OpenedPage | undefined;
+afterEach(async () => {
+	await page?.close(context);
+	page = undefined;
+});
+
+const HAND = { kind: "manual" } as const;
+
+/** The page of Mia, who has no role yet, over what the owner made. */
+async function asMia(viewport: Viewport = DESKTOP) {
+	page = await openPage(
+		{ plugins: PLUGINS, as: (server) => person(server, { name: "Mia" }, context), viewport },
+		context,
+	);
+	const made = await world(page.server, await owner(page.server, context));
+	const things = await thingsStore(page.server.host, context);
+	const mia = page.as;
+	const give = (
+		who: PagePerson,
+		workspace: WorkspaceId,
+		role: "viewer" | "participant" | "editor",
+		thing?: ChannelId,
+	) =>
+		things.setRole(
+			{
+				workspace,
+				...(thing === undefined ? {} : { thing }),
+				party: { kind: "person", person: who.person },
+				role,
+				source: HAND,
+				by: HAND,
+			},
+			context,
+		);
+	assert.deepEqual(page.server.errors, []);
+	const at = (piece = "") => `/at/w/${made.project}/t/${made.channel}${piece}?app=pi.coding.app`;
+	const home = `/at/w/${made.project}?app=pi.coding.app`;
+	return { page, browser: page.browser, at, home, mia, things, give, ...made };
+}
+
+const row = (channel: ChannelId) => `${GROUP} [data-coding-thing="${channel}"]`;
+/** Whether a channel's row in the group has its dot: read off the row's own line. */
+const dotted = (channel: ChannelId) =>
+	`document.querySelector('${row(channel)}').closest("li").querySelector('[data-session-mark="unread"]') !== null`;
+const names = `[...document.querySelectorAll('${GROUP} [data-coding-thing]')].map((each) => each.querySelector('[data-coding-row-name]').innerText)`;
+
+describe("the Channels group", () => {
+	it("lists a project's channels for its member, a Global one too, by name, and none of another project", async () => {
+		const { page, browser, home, give, mia, project, pi, makeProject, makeChannel } = await asMia();
+		await give(mia, project, "viewer");
+		await makeChannel("announcements", pi);
+		await makeChannel("random", project);
+		await makeChannel("secret", await makeProject("Payroll"));
+		await page.open(home);
+		await browser.wait(`${names}.length === 3`);
+		assert.deepEqual(await browser.evaluate(names), ["announcements", "general", "random"]);
+		assert.deepEqual(browser.errors, []);
+	});
+
+	it("starts unread what was said before someone came, and not what is empty; reading clears it", async () => {
+		const { page, browser, home, give, mia, project, channel, makeChannel, say } = await asMia();
+		await give(mia, project, "participant");
+		const empty = await makeChannel("empty", project);
+		await say("Said before");
+		await page.open(home);
+		await browser.wait(`${is(row(empty))} && ${is(row(channel))}`);
+		await browser.wait(dotted(channel));
+		assert.equal(await browser.evaluate(dotted(empty)), false);
+		await browser.click(row(channel));
+		await browser.wait(inView(1));
+		await browser.wait(`!(${dotted(channel)})`);
+		// Something new while they are elsewhere.
+		await browser.click(row(empty));
+		await browser.wait(isNot(message(1)));
+		await say("Said later");
+		await browser.wait(dotted(channel));
+		assert.deepEqual(browser.errors, []);
+	});
+
+	it("shows no dot for the reader's own message, not for a moment", async () => {
+		const { page, browser, at, give, mia, project, channel, makeChannel } = await asMia();
+		await give(mia, project, "participant");
+		await page.open(at());
+		await browser.wait(`${is(row(channel))} && ${is(FIELD)}`);
+		await browser.evaluate(`(() => {
+			globalThis.dots = 0;
+			new MutationObserver(() => { if (${dotted(channel)}) globalThis.dots++; }).observe(document.body, { childList: true, subtree: true });
+		})()`);
+		await browser.type(FIELD, "Mine");
+		await browser.click("[data-composer-send]");
+		await browser.wait(is(message(1)));
+		// A channel made after it is in the same list: once it is drawn, so is what the message changed.
+		const later = await makeChannel("later", project);
+		await browser.wait(is(row(later)));
+		assert.equal(await browser.evaluate("globalThis.dots"), 0);
+		assert.equal(await browser.evaluate(dotted(channel)), false);
+		assert.deepEqual(browser.errors, []);
+	});
+
+	it("tells two channels of one name apart by their places, and makes a new one where the reader may", async () => {
+		const { page, browser, home, give, mia, project, makeProject, makeChannel } = await asMia();
+		const other = await makeProject("Payroll");
+		await give(mia, project, "editor");
+		await give(mia, other, "viewer");
+		await makeChannel("general", other);
+		await page.open(home);
+		const texts = `[...document.querySelectorAll('${GROUP} li')].map((each) => each.innerText.split("\\n").join(" ").trim())`;
+		await browser.wait(`${texts}.length === 2`);
+		assert.deepEqual((await browser.evaluate<string[]>(texts)).toSorted(), ["general Payroll", "general Webshop"]);
+		await browser.click(`${GROUP} [aria-label="New channel"]`);
+		await browser.wait(is("[data-sheet-frame]"));
+		await browser.settled("[data-sheet-frame]");
+		await browser.screenshot(`${SHOTS}/new-channel.png`);
+		assert.deepEqual(browser.errors, []);
+	});
+});
+
+/** The list after `@`: each group with its items. */
+const OFFERED = `[...document.querySelectorAll("[data-suggestion-group]")].map((group) => [
+	group.getAttribute("data-suggestion-group"),
+	[...group.querySelectorAll('[role="option"]')].map((each) => each.innerText.split("\\n")[0]),
+])`;
+const SETTLED = `(() => {
+	const now = JSON.stringify(${OFFERED});
+	const same = globalThis.offered === now;
+	globalThis.offered = now;
+	return same && now !== "[]";
+})()`;
+const OURS = "regolith.channels.person";
+
+describe("the composer", () => {
+	it("offers the people Pi Roam's own list misses, each once, and sends them as people", async () => {
+		const { page, browser, at, give, mia, things, project, channel, asServer } = await asMia();
+		await give(mia, project, "participant");
+		const greta = await person(page.server, { name: "Greta" }, context);
+		const group = await things.makeGroup({ name: "Designers", managedBy: { kind: "people" } }, context);
+		for (const each of [greta, mia]) await things.addToGroup({ group, person: each.person, source: HAND }, context);
+		await things.setRole(
+			{ workspace: project, party: { kind: "group", group }, role: "editor", source: HAND, by: HAND },
+			context,
+		);
+		const carl = await person(page.server, { name: "Carl" }, context);
+		await give(carl, project, "participant", channel);
+		await page.open(at());
+		await browser.wait(is(FIELD));
+		await browser.type(FIELD, "@");
+		await browser.wait(is("[data-suggestions]"));
+		await browser.wait(`${SETTLED} && ${is(`[data-suggestion-group="${OURS}"]`)}`);
+		const offered = new Map(await browser.evaluate<[string, string[]][]>(OFFERED));
+		assert.ok(offered.get("people")?.includes("Mia"));
+		assert.deepEqual(offered.get(OURS), ["Carl", "Greta"]);
+		await browser.type(FIELD, "Gre");
+		await browser.wait(SETTLED);
+		await browser.click(`[data-suggestion-group="${OURS}"] [role="option"]`);
+		await browser.click("[data-composer-send]");
+		await browser.wait(is(`${message(1)} a[data-said-mention="pi.mentions.party"]`));
+		const said = await asServer(
+			async (ctx) => (await (await ctx.get(ChannelStore, {})).top.of.page({ channel }, 1, ctx)).items[0]?.parts,
+		);
+		assert.deepEqual(said?.[0], {
+			kind: "mention",
+			type: "pi.mentions.party",
+			subject: { kind: "person", person: greta.person },
+			label: "Greta",
+		});
+		assert.deepEqual(browser.errors, []);
+	});
+
+	it("offers none of them in a session's composer", async () => {
+		const { page, browser, give, mia, project, channel } = await asMia();
+		await give(mia, project, "editor");
+		const carl = await person(page.server, { name: "Carl" }, context);
+		await give(carl, project, "participant", channel);
+		await page.open(`/at/w/${project}?app=pi.coding.app`);
+		const start = '[data-composer-field] [contenteditable="true"]';
+		await browser.wait(is(start));
+		await browser.type(start, "@");
+		await browser.wait(is("[data-suggestions]"));
+		await browser.wait(SETTLED);
+		assert.equal(new Map(await browser.evaluate<[string, string[]][]>(OFFERED)).has(OURS), false);
+		assert.deepEqual(browser.errors, []);
+	});
+
+	it("keeps a draft for the channel and one for each thread, over a reload", async () => {
+		const { page, browser, at, give, mia, project, say } = await asMia();
+		await give(mia, project, "participant");
+		const root = await say("One");
+		const text = `document.querySelector('${FIELD}')?.innerText.trim()`;
+		await page.open(at());
+		await browser.wait(is(FIELD));
+		await browser.type(FIELD, "For the channel");
+		await browser.click(`${message(root)} [data-open-thread]`);
+		await browser.wait(`${is('[data-message-list="thread"]')} && ${text} === ""`);
+		await browser.type(FIELD, "For the thread");
+		await browser.wait(`Object.values(localStorage).some((each) => each.includes("For the thread"))`);
+		await browser.reload();
+		await browser.wait(`${text} === "For the thread"`);
+		await page.open(at());
+		await browser.wait(`${text} === "For the channel"`);
+		assert.deepEqual(browser.errors, []);
+	});
+
+	it("keeps a refused message, with the reason over it", async () => {
+		const { page, browser, at, give, mia, project } = await asMia();
+		await give(mia, project, "participant");
+		await page.open(at());
+		await browser.wait(is(FIELD));
+		const long = "x".repeat(MESSAGE_BYTES_MAX);
+		await browser.type(FIELD, long);
+		await browser.click("[data-composer-send]");
+		await browser.wait(`document.querySelector("[data-composer]").innerText.includes("This message is too long.")`);
+		assert.equal(await browser.evaluate(`document.querySelector('${FIELD}').innerText.trim().length`), long.length);
+		assert.equal(await browser.evaluate(is(message(1))), false);
+		assert.deepEqual(browser.errors, []);
+	});
+
+	it("is not there for a reader, who is told so", async () => {
+		const { page, browser, at, give, mia, project, say } = await asMia();
+		await give(mia, project, "viewer");
+		await say("One");
+		await page.open(at());
+		await browser.wait(is(message(1)));
+		assert.equal(await browser.evaluate(isNot(FIELD)), true);
+		assert.ok(
+			await browser.evaluate(`document.body.innerText.includes("You can read this channel, but not write in it.")`),
+		);
+		assert.deepEqual(browser.errors, []);
+	});
+});
+
+describe("reading a thread", () => {
+	it("clears the dot when all that is new is in it, and leaves it when something else is new", async () => {
+		const { page, browser, at, give, mia, project, channel, say } = await asMia();
+		await give(mia, project, "participant");
+		const root = await say("One");
+		await page.open(at());
+		await browser.wait(`${is(row(channel))} && ${is(message(root))}`);
+		await browser.wait(`!(${dotted(channel)})`);
+		await browser.click(`${message(root)} [data-open-thread]`);
+		await browser.wait(is('[data-message-list="thread"]'));
+		const reply = await say("Only here", { root });
+		await browser.wait(`${inView(reply)} && !(${dotted(channel)})`);
+		await say("At the top level");
+		await browser.wait(dotted(channel));
+		const last = await say("Here again", { root });
+		await browser.wait(inView(last));
+		assert.equal(await browser.evaluate(dotted(channel)), true);
+		await browser.click("[data-leave-thread]");
+		await browser.wait(`!(${dotted(channel)})`);
+		assert.deepEqual(browser.errors, []);
+	});
+});
