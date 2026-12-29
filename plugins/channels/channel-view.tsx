@@ -13,13 +13,23 @@ import {
 	useThing,
 } from "@earendil-works/pi-roam/v1/web";
 import { TranscriptColumn, TranscriptDock } from "@earendil-works/pi-roam/v1/web/transcript";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+	type ReactNode,
+	type RefObject,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import styles from "./channel.module.css";
-import { ChannelKind, type Message, type RunCard, Thread, type TopMessage } from "./contract.ts";
+import { type Action, ChannelKind, type Message, type RunCard, Thread, type TopMessage } from "./contract.ts";
 import { useMarkSeen } from "./mark-seen.ts";
 import { MessageList, type MessageListHandle } from "./message-list.tsx";
 import { keyOf, MessageRow, numberOf } from "./message-row.tsx";
 import { messages } from "./messages.ts";
+import { OfferedActions, type Press } from "./offered-actions.tsx";
 import { ReplyComposer } from "./reply-composer.tsx";
 import type { Retry } from "./run-card.tsx";
 import type { Spot } from "./spot-route.ts";
@@ -28,7 +38,7 @@ import { readByThread, useReading } from "./unread.ts";
 /** The view itself reads nothing: each level holds what it shows, so a link to a thread loads no top level. */
 export const CHANNEL_READ = [] as const;
 const TOP_READ = ["messages", "runs"] as const;
-const THREAD_READ = ["first", "run", "replies"] as const;
+const THREAD_READ = ["first", "run", "replies", "actions"] as const;
 
 type ViewProps = ThingViewProps<typeof ChannelKind, typeof CHANNEL_READ, Spot>;
 
@@ -99,6 +109,7 @@ function TopMessages({
 	const markError = useMarkSeen(workspace, thing, atEnd && visible ? newest : 0);
 	const runOf = useMemo(() => new Map(runs.map((run) => [run.root, run])), [runs]);
 	const retry = useRetry(held);
+	const list = useRef<MessageListHandle>(null);
 	const renderRow = useCallback(
 		(message: TopMessage) => (
 			<MessageRow
@@ -118,6 +129,7 @@ function TopMessages({
 			canWrite={held.can.write !== undefined}
 			held={held}
 			label={t("channelMessages")}
+			list={list}
 			markError={markError}
 			more={held.can.read?.more}
 			moreAfter={moreAfter}
@@ -168,13 +180,14 @@ function OpenThread(props: ViewProps & { readonly spot: NonNullable<Spot>; reado
 			body = <Failed error={thread.error} />;
 			break;
 		case "ready": {
-			const { first, run, replies } = thread.held.data;
+			const { first, run, replies, actions } = thread.held.data;
 			body =
 				first === null ? (
 					<Line>{t("threadGone")}</Line>
 				) : (
 					<ThreadMessages
 						{...props}
+						actions={actions.rows}
 						first={first}
 						run={run ?? undefined}
 						more={thread.held.plain.more}
@@ -205,13 +218,16 @@ function ThreadMessages({
 	first,
 	run,
 	replies,
+	actions,
 	more,
 	screen,
+	route,
 }: ViewProps & {
 	readonly spot: NonNullable<Spot>;
 	readonly first: TopMessage;
 	readonly run: RunCard | undefined;
 	readonly replies: Rows<Message>;
+	readonly actions: readonly Action[];
 	readonly more: More;
 	readonly screen: string;
 }) {
@@ -224,9 +240,40 @@ function ThreadMessages({
 		reading !== undefined && atEnd && visible ? readByThread(reading, [first.n, ...rows.map(({ n }) => n)]) : 0;
 	const markError = useMarkSeen(workspace, thing, seen);
 	const retry = useRetry(held);
+	const offeredOn = useMemo(
+		() =>
+			Map.groupBy(
+				actions.toSorted((a, b) => a.id.localeCompare(b.id)),
+				({ n }) => n,
+			),
+		[actions],
+	);
+	const list = useRef<MessageListHandle>(null);
+	const { write } = held.can;
+	const press = useMemo<Press | undefined>(
+		() =>
+			write &&
+			(async (n, action, ctx) => {
+				const went = await write.press({ n, action }, ctx);
+				// To where it went: the end of this thread, or the thread it began.
+				if (went.root === spot.root) list.current?.toEnd();
+				else if (ctx.abortSignal?.aborted !== true) route.go(went);
+			}),
+		[route, spot.root, write],
+	);
 	const renderRow = useCallback(
-		(message: Message) => <MessageRow message={message} shown={message.n === spot.n} workspace={workspace} />,
-		[spot.n, workspace],
+		(message: Message) => {
+			const offered = offeredOn.get(message.n);
+			return (
+				<MessageRow
+					message={message}
+					offered={offered && <OfferedActions actions={offered} press={press} run={run} workspace={workspace} />}
+					shown={message.n === spot.n}
+					workspace={workspace}
+				/>
+			);
+		},
+		[offeredOn, press, run, spot.n, workspace],
 	);
 	const reveal = useMemo(
 		() => (spot.n === spot.root ? undefined : { key: keyOf(spot), visit: `${screen}/${spot.n}` }),
@@ -238,6 +285,7 @@ function ThreadMessages({
 			canWrite={held.can.write !== undefined}
 			held={held}
 			label={t("threadMessages")}
+			list={list}
 			markError={markError}
 			more={more}
 			moreAfter={replies.moreAfter}
@@ -285,6 +333,7 @@ function Conversation<Row extends Message>({
 	placeholder,
 	markError,
 	run: work,
+	list,
 }: Pick<ViewProps, "held" | "workspace" | "thing"> & {
 	/** Whose thread this is; 0: the top level. */
 	readonly root: number;
@@ -305,9 +354,9 @@ function Conversation<Row extends Message>({
 	readonly markError: string | undefined;
 	/** The work of the thread, which a reply can go to. */
 	readonly run?: RunCard | undefined;
+	readonly list: RefObject<MessageListHandle | null>;
 }) {
 	const { t } = useMessages(messages);
-	const list = useRef<MessageListHandle>(null);
 	const older = useAction();
 	const { run } = older;
 	const loading = useRef(false);

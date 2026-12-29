@@ -4,8 +4,9 @@ import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { ReplyIcon, SmartToyIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { PersonInitial } from "@earendil-works/pi-roam/v1/web/chrome";
 import { type MessageSender, SenderLine } from "@earendil-works/pi-roam/v1/web/transcript";
-import { memo, useMemo } from "react";
-import { Answer } from "./answer.tsx";
+import * as Predicate from "effect/Predicate";
+import { memo, type ReactNode, useMemo } from "react";
+import { Answer, Post } from "./answer.tsx";
 import styles from "./channel.module.css";
 import type { Author, Message, RunCard as Run, TopMessage } from "./contract.ts";
 import { useMessageTime } from "./message-time.ts";
@@ -44,6 +45,7 @@ export const MessageRow = memo(function MessageRow({
 	onOpen,
 	run,
 	retry,
+	offered,
 }: {
 	readonly message: Message | TopMessage;
 	readonly workspace: WorkspaceId;
@@ -55,6 +57,8 @@ export const MessageRow = memo(function MessageRow({
 	/** The work of the thread this message is the first of. */
 	readonly run?: Run | undefined;
 	readonly retry?: Retry | undefined;
+	/** The buttons under it. */
+	readonly offered?: ReactNode;
 }) {
 	const { t } = useMessages(messages);
 	const { author, notice } = message;
@@ -63,7 +67,12 @@ export const MessageRow = memo(function MessageRow({
 	const name = nameOf(author, t("theAgent"), t("thePlugin"));
 	if (notice !== null) return <NoticeRow notice={notice} message={message} shown={shown} />;
 	return (
-		<div className={styles.message} data-message={message.n} data-shown={shown ? "" : undefined}>
+		<div
+			className={styles.message}
+			data-audience={message.audience}
+			data-message={message.n}
+			data-shown={shown ? "" : undefined}
+		>
 			<span aria-hidden="true" className={styles.initial}>
 				{author.kind === "agent" ? (
 					<span className={styles.agent}>
@@ -77,6 +86,8 @@ export const MessageRow = memo(function MessageRow({
 				<div className={styles.line}>
 					<SenderLine sender={senderOf(author, name)} />
 					<Elanor.Time className={styles.time} dateTime={time.dateTime} />
+					{message.pressed ? <span className={styles.time}>{t("withButton")}</span> : null}
+					{message.audience === "agents" ? <span className={styles.time}>{t("forAgents")}</span> : null}
 					{replies === undefined || replies > 0 || onOpen === undefined ? null : (
 						<IconButton
 							aria-label={t("replyTo", name)}
@@ -90,7 +101,14 @@ export const MessageRow = memo(function MessageRow({
 						</IconButton>
 					)}
 				</div>
-				{message.kind === "answer" ? <Answer message={message} /> : <Said parts={message.parts} where={where} />}
+				{message.kind === "answer" ? (
+					<Answer message={message} />
+				) : author.kind === "agent" && message.parts.every(Predicate.isString) ? (
+					<Post message={message} session={author.session} />
+				) : (
+					<Said parts={message.parts} where={where} />
+				)}
+				{offered}
 				{run === undefined ? null : <RunCard retry={retry} run={run} />}
 				{replies === undefined || replies === 0 || onOpen === undefined ? null : (
 					<Button

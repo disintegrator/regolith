@@ -1,0 +1,108 @@
+/* The buttons under an answer: beside each other while they fit, each as wide as its words, at most the line. */
+.offered {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	inline-size: 100%;
+	min-inline-size: 0;
+	margin-block-start: var(--semantic-dimension-space-gap-small);
+}
+
+.buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small) var(--semantic-dimension-space-gap-medium);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.item {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	max-inline-size: 100%;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.item:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}
+
+.item:focus:not(:focus-visible) {
+	outline: none;
+}
+
+/* A long label takes a second line at a phone's width. */
+.button.button {
+	block-size: auto;
+	min-block-size: var(--semantic-dimension-size-medium);
+	max-inline-size: 100%;
+	text-align: start;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.button > span {
+	min-inline-size: 0;
+	white-space: normal;
+}
+
+.became {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	overflow-wrap: anywhere;
+}
+
+.became > svg {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.note {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.asked {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+/*
+ * What goes out, word for word. That a long one goes on is seen three ways: its last line is cut in half, a shadow lies
+ * on the edge there is more behind, and the scrollbar stays where the system shows one.
+ */
+.words {
+	--edge: var(--semantic-dimension-space-gap-medium);
+	--shade: color-mix(in srgb, var(--semantic-color-text-primary) 22%, transparent);
+	--paper: var(--semantic-color-background-surface, Canvas);
+	display: block;
+	box-sizing: border-box;
+	max-block-size: calc(9.5lh + 2 * var(--semantic-dimension-space-padding-small));
+	overflow-y: auto;
+	scrollbar-width: thin;
+	padding: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background:
+		linear-gradient(var(--paper) 70%, transparent) top / 100% calc(2 * var(--edge)) no-repeat local,
+		linear-gradient(transparent, var(--paper) 60%) bottom / 100% calc(2 * var(--edge)) no-repeat local,
+		linear-gradient(var(--shade), transparent) top / 100% var(--edge) no-repeat scroll,
+		linear-gradient(transparent, var(--shade)) bottom / 100% var(--edge) no-repeat scroll;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.words:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}

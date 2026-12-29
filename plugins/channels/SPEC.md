@@ -262,6 +262,7 @@ Nothing else restarts a worker killed during a run. While a run is `working`, lo
 - **Under the standing**, a line for each thing: how many questions are open, when it goes on, why it failed or stopped, and that a message is waiting.
 - **When it goes on:** a wake less than a minute away is Pi trying a request again, "It will try again." A later one is a time the agent waits for, "It waits until 22:19."
 - **Why:** `reason` is one of the plugin's own codes (`REASONS`) or Pi Roam's code for a failed answer, which `useFailureWords` puts into words. **It is read by the standing:** `interrupted` is ours on a run that could not start, and Pi Roam's on a failed one, cut off while the model answered. `worker` is ours on a failed run alone, `archived` on one that stopped or could not start. For a failed run's code that nobody knows, "Its session says why."
+- **What the agent declared:** "Still running: …", "Waiting for: …", and when it said so, since it can outlive its truth.
 - **An archived session** is a stopped run with that reason. A removed one is gone: no link.
 - **Try again** shows on a run that could not start, to the author of its message alone: it goes out in their name.
 - **A reader without a role on the session** sees "Its session is not available to you.", and no name.
@@ -375,6 +376,16 @@ An open thread always shows its first message. Between it and the replies loaded
 - Pictures show as links, so that reading a channel asks no other server for anything.
 
 **A notice** (`notice.tsx`) is one quiet line without a bubble or an initial. It is an `article` as every message is, so a screen reader's keys find it. Its words are the page's, for the codes stored.
+
+**The buttons under an answer** (`offered-actions.tsx`), in the order they were offered:
+
+- A press asks first with `ConfirmPopover`: whom it goes to, that it goes out in the reader's name, and every word of the text. Label, text and what is declared are plain text, never Markdown or chips. A long text scrolls, and it is seen that it goes on.
+- Afterwards the reader is taken to where it went: the end of the thread, or the new thread it began. The focus goes to what became of the button.
+- A refusal stays in the question, also when somebody else pressed or the button expired meanwhile. A used button names who pressed it; those that expired share one line that says why.
+- A button that would only be refused can't be pressed, and a line says that more rights are needed. For the thread's own handle that takes Send on the session and work that takes replies; for another handle, the right to make a session there; and for both, the right to post.
+- A message sent with a button says so beside its time.
+
+**An agent's post** is drawn as an answer is, `details` folded at its first paragraph. It leads to its session for whoever may open that, also under a handle's name, since two sessions of one handle look alike. One for `agents` says so and is quieter. One that holds mentions is drawn as a person's message is.
 
 At the top level answers and notices show in a thread's number of replies alone.
 

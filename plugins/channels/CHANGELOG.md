@@ -9,3 +9,5 @@
 - A mark on the channels whose sessions wait for a person, and a limit on how many work at once.
 - Answers: what a session concludes comes into its thread, in full, folded or as a link, as the channel's Settings say.
 - Replies that name the thread's handle go on with its work.
+- Buttons under an answer, which send a message in the name of whoever presses them.
+- Agents read channels and post in them, for everyone, with details folded, or for each other. They say what still runs or what they wait for once their work has settled.

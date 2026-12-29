@@ -89,6 +89,12 @@
 	font: var(--semantic-typography-ui-tertiary);
 }
 
+/* What agents say to each other: people can read it, and needn't. */
+.message[data-audience="agents"] .body,
+.message[data-audience="agents"] .body :is(p, li, h3, h4, h5, h6, td, th) {
+	color: var(--semantic-color-text-secondary);
+}
+
 .body {
 	display: flex;
 	flex-direction: column;

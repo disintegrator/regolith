@@ -22,7 +22,7 @@ import { useFailureWords } from "@earendil-works/pi-roam/v1/web/sessions";
 import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { memo, type ReactNode, useId } from "react";
 import { type Reason, REASONS, type RunCard as Run, type Standing } from "./contract.ts";
-import { msUntil } from "./message-time.ts";
+import { msUntil, useMessageTime } from "./message-time.ts";
 import { messages } from "./messages.ts";
 import styles from "./run-card.module.css";
 
@@ -114,9 +114,10 @@ const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 
 /** What the card says under its standing, a line for each thing. */
-function useDetails({ standing, reason, questions, wakesAt, waiting }: Run): readonly string[] {
+function useDetails({ standing, reason, questions, wakesAt, waiting, declared, since }: Run): readonly string[] {
 	const { t } = useMessages(messages);
 	const why = useWhy(standing, reason);
+	const time = useMessageTime();
 	const lines: string[] = [];
 	if (questions > 0) lines.push(t("runQuestions", questions));
 	if (wakesAt !== null && standing === "working") {
@@ -134,6 +135,11 @@ function useDetails({ standing, reason, questions, wakesAt, waiting }: Run): rea
 	if (why !== undefined) lines.push(why);
 	else if (standing === "failed") lines.push(t("runFailedWhy"));
 	if (waiting) lines.push(t("runWaiting"));
+	const { running, waitingFor } = declared;
+	if (running !== "") lines.push(t("stillRuns", running));
+	if (waitingFor !== "") lines.push(t("waitsFor", waitingFor));
+	// It can outlive its truth.
+	if (running !== "" || waitingFor !== "") lines.push(t("saidAt", time(since).label));
 	return lines;
 }
 

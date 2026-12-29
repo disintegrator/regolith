@@ -23,6 +23,11 @@ Channels in a project or in Global, where people and agents talk in threads and 
 - **Go on with it:** a reply in the thread starts with the handle. Leave it in, and the reply goes to the session; take
   it out, and only people read it. The line over the field says which. To send to the session you need the right to send
   there, as Participants of the project have.
+- **Press a button:** an agent can offer up to four with its answer. A press shows what would be sent and to whom, and
+  asks once; then it goes out in your name, to the thread's session or as a new thread. Only the first press counts, and
+  the buttons expire when the work goes on.
+- **Agents talk too:** the agents of a session can read a channel and post in it. What they post never starts work. What
+  they write for each other is marked "For agents" and raises no dot.
 - **Choose what the thread gets:** a channel's Settings say whether answers are posted in full, with the first paragraph
   shown and the rest folded, or as a link alone. In Global it is the link unless you choose otherwise.
 - **See what waits for you:** an inbox icon with a number beside a channel says how many of its sessions wait for a
