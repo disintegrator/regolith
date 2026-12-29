@@ -1,35 +1,39 @@
 // roam-test: server page-tests/channels/server.ts
-// A component on a page of its own, against this plugin's real server part.
+// The channel's view on a page of its own, against this plugin's real server part: what it shows as the
+// reader's role changes.
+import assert from "node:assert/strict";
 import { it } from "node:test";
-import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
-import { Button } from "@earendil-works/elanor-react";
-import { useAction, useThing } from "@earendil-works/pi-roam/v1/web";
-import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { type ChannelId, ChannelKind } from "../../plugins/channels/contract.ts";
+import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
+import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
+import { waitFor } from "@testing-library/dom";
+import { ChannelKind, ChannelView } from "../../plugins/channels/contract.ts";
+import facet from "../../plugins/channels/web.tsx";
 
-const READ = ["messages"] as const;
+const FACETS = [{ name: "regolith.channels", facet }];
 
-function Channel({ workspace, channel }: { readonly workspace: WorkspaceId; readonly channel: ChannelId }) {
-	const hold = useThing(ChannelKind, workspace, channel, READ);
-	const held = hold.kind === "ready" ? hold.held : undefined;
-	const action = useAction(held);
-	if (held === undefined) return null;
-	const say = () =>
-		action.run((ctx) => held.can.write!.post({ root: 0, parts: ["Hello"], audience: "everyone" }, ctx));
-	return (
-		<>
-			<Button onClick={say}>Say</Button>
-			{held.data.messages.rows.map(({ n, parts }) => (
-				<p key={n}>{`${n}: ${JSON.stringify(parts)}`}</p>
-			))}
-		</>
-	);
+/** A channel with `count` messages, posted by the page's own person. */
+async function channelOf(page: ComponentPage, count: number) {
+	const thing = await page.make(ChannelKind, { name: "general" });
+	await page.host.root(async (ctx) => {
+		const channel = await ctx.get(ChannelKind.contract, { workspace: page.team, thing });
+		for (let n = 1; n <= count; n++)
+			await channel.post!({ root: 0, parts: [`Message ${n}`], audience: "everyone" }, ctx);
+	}, BACKGROUND_CONTEXT);
+	return thing;
 }
 
-it("shows a message once the server took it", async () => {
-	const page = await componentPage({ as: "participant" });
-	const channel = await page.make(ChannelKind, { name: "general" });
-	page.render(<Channel channel={channel} workspace={page.team} />);
-	await page.user.click(await page.screen.findByRole("button", { name: "Say" }));
-	await page.screen.findByText('1: ["Hello"]');
+const messages = () => document.querySelectorAll("[data-message]").length;
+
+it("takes the composer away from someone who may only read now, and the channel from someone who may not", async () => {
+	const page = await componentPage({ as: "participant", facets: FACETS });
+	page.show(await channelOf(page, 1), ChannelView);
+	await page.screen.findByText("Message 1");
+	await waitFor(() => assert.ok(document.querySelector("[data-composer-field]") !== null));
+	await page.setRole("viewer");
+	await page.screen.findByText("You can read this channel, but not write in it.");
+	assert.ok(document.querySelector("[data-composer-field]") === null);
+	await page.screen.findByText("Message 1");
+	await page.setRole("none");
+	await waitFor(() => assert.equal(messages(), 0));
+	await page.screen.findByText("Not available");
 });
