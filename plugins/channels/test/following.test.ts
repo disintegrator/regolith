@@ -13,7 +13,7 @@ import type { ChannelId } from "../contract.ts";
 import { follow, Followed, type Sight, type Worker } from "../following.ts";
 import { LOOK_MS, QUIET_MS } from "../pace.ts";
 import type { FollowedRun } from "../run-rows.ts";
-import { answer, message, typed } from "./entries.ts";
+import { answer, helper, message, typed } from "./entries.ts";
 
 type Summary = Extract<Sight, { kind: "known" }>["known"]["summary"];
 type Facts = NonNullable<Extract<Sight, { kind: "known" }>["known"]["facts"]>;
@@ -44,6 +44,7 @@ async function followed(
 			posted: number;
 			said: readonly EntryRecord[];
 			told: string[];
+			upTo: number;
 		};
 	}) => Effect.Effect<void>,
 ) {
@@ -58,6 +59,7 @@ async function followed(
 		posted: 0,
 		said: [message(1), answer(2, "Done.")] as readonly EntryRecord[],
 		told: [] as string[],
+		upTo: 0,
 	};
 	await Effect.runPromise(
 		Effect.gen(function* () {
@@ -79,10 +81,11 @@ async function followed(
 				open: (requests) => Stream.succeed(requests.length),
 				heard: () => Effect.sync(() => (state.taken ? state.said : [])),
 				takeAsTold: ({ newest }) => Effect.sync(() => void (state.posted = newest)),
-				conclude: (_run, { standing, reason, tell, takenUp }) =>
+				conclude: (_run, { standing, reason, tell, takenUp, answeredUpTo }) =>
 					Effect.sync(() => {
 						if (state.newer) return false;
 						if (takenUp !== 0) state.asked = 0;
+						state.upTo = answeredUpTo;
 						written.push(
 							`${standing}${reason === "" ? "" : ` ${reason}`}${state.asked === 0 ? "" : " (waiting)"}`,
 						);
@@ -254,6 +257,26 @@ describe("a thread", () => {
 				yield* see(known(BUSY, { active: true }));
 				yield* wait(LOOK_MS);
 				assert.deepEqual(state.told, []);
+			}),
+		));
+
+	it("still gets the answer when what failed goes on: only a settling moves on from what was asked", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, wait, state }) {
+				state.said = [message(1), answer(2, "I asked a helper."), helper(3)];
+				yield* see(known(STOPPED));
+				yield* wait(QUIET_MS);
+				assert.deepEqual([state.told, state.upTo], [["stopped 3"], 0]);
+			}),
+		));
+
+	it("moves on from what was asked once it settled", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, wait, state }) {
+				state.said = [message(1), answer(2, "Done."), typed(3)];
+				yield* see(known(IDLE));
+				yield* wait(QUIET_MS);
+				assert.deepEqual([state.told, state.upTo], [["Done."], 2], "not from what came after the answer");
 			}),
 		));
 

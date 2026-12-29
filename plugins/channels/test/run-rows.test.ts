@@ -188,8 +188,12 @@ it("what a session said is told once, however often and by how many it is seen",
 	await begin();
 	await running();
 	await Promise.all([conclude({ posts: [line(5)] }), conclude({ posts: [line(5)] })]);
-	await conclude({ posts: [line(5), line(9)] });
-	assert.equal((await replies()).length, 2);
+	await conclude({ posts: [line(5), line(7), line(9)] });
+	assert.deepEqual(
+		(await replies()).map(({ n }) => n),
+		[4, 3, 2],
+	);
+	assert.equal((await store(async (held, ctx) => (await held.top.of.page({ channel }, 1, ctx)).items))[0]?.replies, 3);
 	const run = await store((held, ctx) => held.runOf({ session: SESSION }, ctx));
 	assert.deepEqual([run?.posted, run?.settledUpTo], [9, 0]);
 });

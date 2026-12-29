@@ -43,8 +43,7 @@ export function cutTo(text: string, max: number): { readonly text: string; reado
 		if (bytesOf([text.slice(0, middle)]) <= max) fits = middle;
 		else over = middle;
 	}
-	// Not between the two halves of a character.
-	if (/[\uD800-\uDBFF]/.test(text.charAt(fits - 1))) fits--;
+	// Never between the two halves of a character: half of one is escaped, which takes more bytes than all of it.
 	const head = text.slice(0, fits);
 	const at = ["\n\n", "\n", " "].map((end) => head.lastIndexOf(end)).find((place) => place >= fits / 2);
 	return { text: head.slice(0, at ?? fits).trimEnd(), cut: true };

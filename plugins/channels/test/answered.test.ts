@@ -10,6 +10,7 @@ import {
 	withTicks,
 	Workspace,
 } from "@earendil-works/pi-roam/v1";
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, person, refused, thingsStore } from "@earendil-works/pi-roam/v1/testing";
@@ -83,6 +84,8 @@ describe("an answer", () => {
 		const [answer] = await room.replies(root);
 		assert.deepEqual(answer?.author, { kind: "agent", session, handle: "builder" });
 		assert.equal(answer?.audience, "details");
+		const last = (await r.entries(session!)).at(-1)!;
+		assert.deepEqual(answer?.answer, { session, conversation: conversationKey(last.conversationId), entry: last.id });
 		await r.restart();
 		await r.type(session!, "Anything else?");
 		await room.standing(root, "working");
@@ -191,7 +194,7 @@ it("nothing from before is told of a run that ended when no answers were posted 
 		const place = withTicks(await ctx.get(Workspace, { workspace: r.project }), "make")!;
 		return (await place.makeWorkspace({ kind: SessionWorkspace.name, name: "go", input: { model } }, ctx)).workspace;
 	});
-	const author = { kind: "person", person: r.by.person, name: r.by.name } as const;
+	const author = { kind: "agent", session: ids.session("other"), name: "Other" } as const;
 	await control(session as SessionId, (held, ctx) =>
 		held.send({ text: "Old question", author, requestId: "old", whenBusy: "steer" }, ctx),
 	);

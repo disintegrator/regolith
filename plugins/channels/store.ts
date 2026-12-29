@@ -295,7 +295,6 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (run === "other") return true;
 					const { channel, root } = run;
 					let { posted } = run;
-					// `addMessage` reads what this transaction wrote before it.
 					for (const { entry, post } of posts) {
 						if (entry <= posted) continue;
 						await addMessage(tx, tables, { channel, root, ...post });
@@ -405,7 +404,9 @@ async function addMessage(
 			.orderBy((row) => row.n, "desc"),
 		1,
 	);
-	const n = (last.items[0]?.n ?? 0) + 1;
+	let n = (last.items[0]?.n ?? 0) + 1;
+	// A query doesn't see what its own transaction wrote, a `get` does: an answer and a line may come together.
+	while ((await tx.get(messages, { channel, n })) !== undefined) n++;
 	const never = 0 as EpochMs;
 	tx.put(messages, {
 		channel,
