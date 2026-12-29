@@ -124,24 +124,27 @@ It is written in `tables.ts`, `settings.ts` and `handles.ts`; this says what it 
 
 Editors make one. Start from `plugins/trialroom/contract.ts`. A tick and a method can't share a name, so the posting tick is `write`.
 
-| Tick     | Who                                         | Gives                                                |
-| -------- | ------------------------------------------- | ---------------------------------------------------- |
-| `read`   | people from Viewer, agents from Participant | the messages, runs and buttons                       |
-| `write`  | people and agents from Participant          | `read`, `post`, `press`, `retry`, `offer`, `declare` |
-| `manage` | people from Editor                          | `write`, `configure`                                 |
+| Tick     | Who                                         | Gives                                                   |
+| -------- | ------------------------------------------- | ------------------------------------------------------- |
+| `read`   | people from Viewer, agents from Participant | the messages, runs and buttons                          |
+| `write`  | people and agents from Participant          | `read`, `post`, `press`, `tryAgain`, `offer`, `declare` |
+| `manage` | people from Editor                          | `write`, `configure`                                    |
 
-Only a person may call `press` or `retry`, and only the agents of the run's session `offer` or `declare`. Each method checks that.
+Only a person may call `press` or `tryAgain`, and only the agents of the run's session `offer` or `declare`. Each method checks that.
 
 - `post({ root, parts, audience })` answers the message's `n`. A person's post always has the audience `everyone`.
-- `retry({ root })`: tries `could-not-start` again. Only the person who wrote the message may, since it goes out in their name.
+- `tryAgain({ root })`: tries `could-not-start` again. Only the person who wrote the message may, since it goes out in their name. Pi Roam keeps the name `retry` for itself.
 - `press({ n, action })`, `offer({ root, buttons })` and `declare({ root, running, waitingFor })`: section 8.
-- `configure({ settings })`: section 3.
+- `configure({ answers, cap })`: changes the settings given (section 3), the cap from 1 to 100.
+- Until a slice serves them, `press`, `offer` and `declare` aren't there.
 
 - `more({ to })` asks a list for its next page, or for as many as it takes to have message `to`.
 - A post of more than 30,000 bytes is refused: a page of a list carries whole messages.
 - An agent's post keeps the audience it says. Its word limits come with the tool, in slice 4.
 
 **Lists.** The top level is a `listOf` member, newest first and paged; its pages are the caller's, on every screen of theirs. An open thread is an object of our own, `Thread`, by workspace, channel, root and screen, admitted live by the caller's Read on the channel where they see it (`givesTo`). It has the thread's first message apart from the replies, and none for a thread that isn't there.
+
+**Runs beside messages.** The kind has a second list, `runs`, newest thread first. Page for page it holds the run of every top-level message loaded, since a run's thread is one of those messages; `more` loads both. An open `Thread` has its own `run`. Pi Roam joins no rows where one side may be missing, so a message's row can't carry its run.
 
 ### `handle`
 
@@ -173,6 +176,10 @@ The composer keeps a refused message, with the reason above it. Use "you may not
 | Global, no project named         | Name one project to start work in.                                                             |
 | Global, before slice 6           | Work can't be started from a Global channel yet.                                               |
 | Another handle in a run's thread | This thread belongs to @builder. Start a new thread for @reviewer.                             |
+| Its own handle, before slice 3   | This work can't be continued from here yet. Open its session to go on.                         |
+| Its own handle, never started    | This work hasn't started. Try it again on its card.                                            |
+| Somebody else's try again        | Only Anna can try this again: it goes out in their name.                                       |
+| Try again, started meanwhile     | This work has started already.                                                                 |
 | No Send on the session           | You may not send to this session's agent.                                                      |
 | The session is archived          | This session is archived. Restore it to go on.                                                 |
 | The session is gone              | This session is gone. Start a new thread.                                                      |
@@ -183,32 +190,41 @@ The composer keeps a refused message, with the reason above it. Use "you may not
 
 A person's message that mentions a handle starts a run: a top-level message, or a reply in a thread that has no run yet. The run then belongs to that thread, and its card sits on the thread's first message. What was said in the thread before goes along as the digest (section 7), so people can talk first and then write "ok @builder, do it". **An agent's post never starts a run, whatever it mentions.**
 
+A thread has one run. In a thread that has one, a reply without a handle is talk among people, and one that names another handle is refused. Naming the run's own handle is slice 3's follow-up; until then it is refused.
+
 ### In the person's own call
 
-1. **Refuse** what section 4 lists.
-2. **Record** the message and its run, standing `starting`, in one transaction. Count the cap in that transaction: runs that are `starting`, `working` or `needs-you`.
-3. **Make the session** through the caller's own `Workspace` (`withTicks(place, "make")`, then `makeWorkspace`), named after the message, with the handle's model. With no folder given, it starts in the project's. A Participant has no `makeWorkspace` at all. **Never make it as the server: Pi Roam then refuses nobody.** See `plugins/trialbridge/sessions.ts`, but drop its `as: "server"` branch.
-4. **Add the instructions**: `makeThing(InstructionsKind)` in the new session, as the person, before the first message. Later changes to the handle don't reach this copy.
-5. **Store** the session in the run and the message in the outbox, then return. The card and its link are there.
+1. **Refuse** what section 4 lists. Everything is looked up **where the channel lives**, not where it is seen from: a Global channel opened from a project is still Global. A handle is known by its id alone; its name comes from the server, also in the stored message, since the page wrote the mention's label.
+2. **Record** the message and its run, standing `starting`, in one transaction. In it the cap is counted (runs that are `starting`, `working` or `needs-you`) and it is decided whether the thread has a run already: of two people at once the second is refused, and their message isn't stored.
+3. **Make the session** through the caller's own `Workspace` (`withTicks(place, "make")`, then `makeWorkspace`), named after the message, with the handle's model. With no folder given, it starts in the project's. A Participant has no `makeWorkspace` at all. **Never make it as the server: Pi Roam then refuses nobody.**
+4. **Store the session** in the run, with its row in `facts`, which has its worker followed. Before anything else, so that no session is made that no card knows.
+5. **Add the instructions**: `makeThing(InstructionsKind)` in the new session, as the person, before the first message. Later changes to the handle don't reach this copy.
+6. **Put the message in the outbox**, then return.
 
-Check for a model before step 2: without one the session is made and then fails with `no_model`. Which server call answers that is still to be found. Until it is, skip the check: the run then fails with `no_model`, and its card and its notice say so.
+**From step 2 on the post answers the message's number**, whatever becomes of the work. A rejected call would leave the words in the composer, and the person would send them again. The steps run to their end also when the person goes away. Every way out that leaves no message on its way sets `could-not-start` with a reason: `refused` when Pi Roam refused, else `interrupted`.
+
+**The model** is checked before step 2, as the server: the handle's own or that of `nearestDefaults(place)`, by `listOffers` on `SessionModels { workspace, agents: "new" }`. Both are public, and both work. The check waits 3 seconds at most and then lets the person start: at worst the run fails with `no_model`, and its card says so.
+
+**Try again** goes through one transaction, `could-not-start` to `starting`, so two presses start one thing, and it counts against the cap. Then come all the checks again, since roles, handle and models may have changed. It uses the session the run has, if any, and adds the instructions only if they aren't there.
 
 ### As the server
 
-6. **Deliver** with `SessionControl.send`: the person as author, taken from their signed-in call and kept in the outbox; the plugin's entry kind, with the words and the message's place as data; `<channel>:<n>` as `requestId`. Hold the person's `SessionAccess` through the delivery, and stop if Send goes. Retry freely: the id places it once. If it can't be delivered at kick-off, the card says `could-not-start` with the reason.
-7. **Follow** `Workspace.activity` of every session whose run isn't settled, and the facts its worker tells. Facts that show work open a settled run again.
-8. **Settle** after the quiet period: read the answers (section 6), post the newest one that is the channel's, and attach the offered buttons.
-9. **Fail or stop**: post one line in the thread saying what happened and why, in plain words. Wait the same quiet period first, so a message just being placed doesn't cause a false line.
+7. **Deliver** what waits in the outbox, also what an earlier server left, with `SessionControl.send`: the person as author, taken from their signed-in call; the plugin's entry kind, with the words and the message's place as data; `<channel>:<n>` as `requestId`, which places it once. The person's `SessionAccess` is held through the delivery, and it stops if Send goes. A try takes 90 seconds at most, since it waits for the worker to start, and two more follow after 1 and 5 seconds. A refusal isn't tried again. If it can't be delivered at kick-off, the run is `could-not-start`: `no-send`, `archived` or `unreachable`.
+8. **Follow** `Workspace.activity` of the session and the facts its worker tells. **Each time a worker tells anything, its run is worked out anew**, whatever it stood at: a run that fails at once may tell only its end, and a settled one may go on. `could-not-start` stays until the message is found in the transcript, since a try that timed out may have placed it.
+9. **Settle** after the quiet period: read the answers (section 6), post the newest one that is the channel's, and attach the offered buttons. Slice 3; until then settling shows on the card alone.
+10.   **Fail or stop**: post one line in the thread saying what happened and why, in plain words. Wait the same quiet period first, so a message just being placed doesn't cause a false line. Slice 3, as step 9.
 
 Post an answer or a notice in the same transaction that changes the run's standing and `posted`, so that a restart never posts it twice.
 
+**Writes to a run only change one that is still there**, and what goes with it is written in the same transaction: a channel deleted during a kick-off gets no rows back. A standing is written only by the newest facts told.
+
 ### The worker part
 
-The **server** serves `SessionFacts { session }`, and that session's worker calls `tell`. Its `followed` state keeps other sessions' workers silent. The last facts survive a sleeping worker and a restart. See `own.ts`, `watching.ts` and `worker.ts` in `plugins/trialbridge/`. Don't turn it round: that keeps the worker awake.
+The **server** serves `SessionFacts { session }`, and that session's worker calls `tell`. Its `followed` state keeps other sessions' workers silent. The last facts survive a sleeping worker and a restart. Don't turn it round: that keeps the worker awake.
 
 ### The standing
 
-Start from `standOf` in `plugins/trialbridge/standing.ts`. Take the first line that fits:
+The rule is `standOf` in `standing.ts`. Take the first line that fits:
 
 1. No facts told yet: **working**.
 2. A request is open and `active` is false: **needs you**. This covers a question and a parked tool call alike.
@@ -217,14 +233,17 @@ Start from `standOf` in `plugins/trialbridge/standing.ts`. Take the first line t
 5. The facts are older than `answeredAt`: **working**.
 6. Otherwise quiet: **settled** after `QUIET_MS`, 3000. The longest false quiet measured was 26 ms.
 
-**Two corrections**
+The worker tells of requests only as `active` or the wake changes. So while any it told of is open, the server holds `RequestOutcomeOf` for each and counts those still open. That wakes no worker.
 
-- **The message not yet taken up.** The trial's first line answers "working" whenever `asked` is set, and no test exercised it. Move that check to lines 3 and 6: when either fits and `asked` is set, read the entries and look for the message. If it is there, clear `asked`. If not, line 6 gives working. Untried. Fallback: the trial's first line, cleared by the same read.
-- **A Stop with a message waiting.** If line 3 fits and the message isn't in the entries, the card says stopped or failed, with "One message is waiting. It goes with your next one." It must not say working.
+**The message not yet taken up** (`asked`). Tried, and it holds. When line 3 or 6 fits and `asked` is set, the entries are read for the message, a page of 100 at a time back to `settledUpTo`. If it is there, `asked` is cleared. If it isn't, the quiet period is given to it, and then the run stands as the line says, with "One message is waiting. It goes with your next one." It never says working for ever: someone may have made another conversation the main one.
+
+**An archived session** can be held by nobody, so its run would stand at working for ever. It is `stopped`, reason `archived`, and goes on by itself when its worker tells something after a restore. One that is gone altogether is `gone`.
+
+**What a working run adds** to its card, the number of open questions and the time a wake is set for, is kept in `reason`, which a working run doesn't need: a column of its own would cost a version. Pi Roam's reasons (`model_error`, `no_model`, `aborted`) are kept as they come; ours are `REASONS` in `contract.ts`.
 
 ### A dead worker
 
-Nothing restarted a worker killed during a run in 20 seconds of watching. While a run is `working` with no request open, look every 10 seconds (our choice, not measured) whether its worker exists, with `state()` of `WorkerRunners` from `/v1/server`. If it doesn't, call the session once; reading its entries is enough. That revived it in about 0.2 seconds.
+Nothing else restarts a worker killed during a run. While a run is `working`, look every 10 seconds (our choice, not measured) whether its worker is there, with `state()` of `WorkerRunners`; `starting`, `running` and `stopping` count, `failed` doesn't. If it isn't, call the session once; reading one entry is enough. If the worker then stands at `failed`, so does the run, reason `worker`. At the server's start the first look is at once, for a run whose worker's last word was lost with the server before.
 
 ### The card
 
@@ -273,16 +292,15 @@ A person's reply in a run's thread that mentions the run's handle goes through t
 **The digest.** Before the person's words goes what was said in the thread since `heardUpTo`:
 
 - at most the newest 100 messages, with the number left out;
-- only from people who may send to that session (the server may ask `SessionAccess` about anyone);
-- escaped, so no message can pass for a block.
+- only from people who may send to that session (the server may ask `SessionAccess` about anyone; no answer within 5 seconds counts as no). Agents' posts and the plugin's lines are left out, and counted with those left out;
+- names and words escaped, so no message can pass for a block.
 
 Raise `heardUpTo` only after the delivery succeeded.
 
 A reply that can't be delivered after all, because the session was archived meanwhile or Send was taken away, gets one line in the thread that says so, as a notice.
 
-**Two texts.** The transcript draws the person's words and the message's chip from the entry's data. The agent reads the `text` of the send: a block, then the digest, then the person's words. The block says:
+**Two texts.** The transcript draws the person's words and the message's chip from the entry's data. The agent reads the `text` of the send (`agent-text.ts`): a block, then the digest, then the person's words. The block says only what is true. In slice 2 that is where the message comes from; from the slice that makes it so, also:
 
-- which channel and thread this comes from;
 - that its last message, once everything is done, goes to that thread, and should open with a paragraph that stands by itself;
 - how to offer buttons, and how to declare what still runs or is waited for.
 
@@ -355,11 +373,11 @@ Our people source adds only those the built-in list misses: people there through
 
 ## 10. Housekeeping
 
-**At server start**
+**At server start** (`keeper.ts`, `mailroom.ts`)
 
-- Compute every unsettled run's standing again, and check its worker.
+- Compute the standing of every run at `working` or `needs-you` again, and check its worker.
 - Deliver what is in the outbox.
-- Turn a run that is `starting` without a session into `could-not-start`.
+- Turn a run that is `starting` with nothing in the outbox, with a session or without, into `could-not-start`.
 - Publish each channel's summary again if it differs from the store.
 
 **When things go**
@@ -473,10 +491,14 @@ Untried. The message names one project with Pi Roam's workspace mention, and the
 - A guest of one session gets no "Channels" group; the thread pane is their way in. Someone with a role on the channel alone can't open its sessions.
 - At a phone's width, Enter adds a line, and after a second mention the next word lands before the added space, as in Pi Roam's session composer.
 
+**Who reads what**
+
+- What is said in a thread that starts work goes into its session, which everyone in the project can open by default, also someone the channel's roles shut out. The session's name comes from the message.
+
 **Never tried**
 
 - A crash between making a session and recording it. It may leave a session no card knows.
-- A request that expires or is withdrawn while the worker sleeps. The card could keep saying needs you.
+- A request that expires or is withdrawn while the worker sleeps. The server now asks for its outcome, so the card should follow.
 - A real model's timings, a real phone, and many cards at once.
 
 ## 13. Where to start from
