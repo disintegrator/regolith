@@ -25,7 +25,7 @@ import {
 import { pluginRepository } from "../../../shared/testing.ts";
 import { ChannelKind, HandleKind, MessageEntry } from "../contract.ts";
 import { ChannelStore } from "../store.ts";
-import { dotted, FIELD, GROUP, is, isNot, message } from "./page.ts";
+import { dotted, FIELD, GROUP, inView, is, isNot, message } from "./page.ts";
 import { world } from "./world.ts";
 
 let page: OpenedPage | undefined;
@@ -276,6 +276,40 @@ it("gives the page no word of an answer that is posted as a link", async () => {
 	// It is the session's to show.
 	await browser.click("[data-answer-link]");
 	await browser.wait(`document.body.innerText.includes("Swordfish.")`);
+	assert.deepEqual(browser.errors, []);
+});
+
+it("sends what a button says once it is confirmed: to the thread's session, or as a new thread that opens", async () => {
+	const { page, browser, at, by, project, channel, makeModels, makeHandle, asServer } = await opened();
+	const model = modelOf(await makeModels(project, [ASKS, "I asked.", "Fixed.", "Shipped."]));
+	await makeHandle("builder", project, { model });
+	const reviewer = await makeHandle("reviewer", project, { model: modelOf(await makeModels(project, ["Fine."])) });
+	await page.open(at());
+	await ask(browser, "builder", "fix it");
+	await browser.wait(`${standing(1)} === "needs-you"`);
+	await asServer(async (ctx) => {
+		const store = await ctx.get(ChannelStore, {});
+		const { items } = await store.runs.one.page({ channel, root: 1 }, 1, ctx);
+		const own = { label: "Ship it", text: "Ship it now.", handle: "", handleName: "" };
+		const other = { label: "Review", text: "Review it.", handle: reviewer, handleName: "reviewer" };
+		assert.ok(await store.offer({ session: items[0]!.session!, offered: [own, other] }, ctx));
+	});
+	await answerFirst(page.server, by);
+	await page.open(at("/-/1/1"));
+	const press = async (id: string) => {
+		await browser.click(`${message(2)} [data-action="${id}"] button`);
+		await browser.click(`[data-action-question="${id}"] [data-things-confirm-go]`);
+	};
+	const said = (n: number) => `(document.querySelector('${message(n)}')?.innerText ?? "")`;
+	await press("2");
+	await browser.wait(`${said(3)}.includes("Review it.") && location.pathname.endsWith("/-/3/3")`);
+	await browser.wait(`${said(4)}.includes("Fine.")`);
+	await browser.back();
+	await browser.wait(`${said(2)}.includes("${by.name} pressed this")`);
+	await press("1");
+	await browser.wait(`${said(5)}.includes("Ship it now.") && ${said(5)}.includes("with a button")`);
+	await browser.wait(`${said(6)}.includes("Shipped.")`);
+	assert.equal(await browser.evaluate(inView(6)), true);
 	assert.deepEqual(browser.errors, []);
 });
 

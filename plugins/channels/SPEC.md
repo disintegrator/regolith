@@ -343,7 +343,7 @@ The tools and buttons are untried; there is no fallback. A session's agents did 
 
 **A press**
 
-1. The page shows what will be sent and to whom, and asks once (Pi Roam's `ConfirmPopover`).
+1. The page shows what will be sent and to whom, and asks once (Pi Roam's `ConfirmSheet`, with `danger={false}`: its `ConfirmPopover` has red alone, for acts that take something away).
 2. The server marks the button `used` in one transaction. Only the first press counts.
 3. It then does what the person's own message with that text would do, in their name and with the same checks.
 4. If it is refused, the button is `open` again and the person reads why.
@@ -379,7 +379,7 @@ An open thread always shows its first message. Between it and the replies loaded
 
 **The buttons under an answer** (`offered-actions.tsx`), in the order they were offered:
 
-- A press asks first with `ConfirmPopover`: whom it goes to, that it goes out in the reader's name, and every word of the text. Label, text and what is declared are plain text, never Markdown or chips. A long text scrolls, and it is seen that it goes on.
+- A press asks first with `ConfirmSheet`: whom it goes to, that it goes out in the reader's name, and every word of the text. Label, text and what is declared are plain text, never Markdown or chips. A long text scrolls, and it is seen that it goes on.
 - Afterwards the reader is taken to where it went: the end of the thread, or the new thread it began. The focus goes to what became of the button.
 - A refusal stays in the question, also when somebody else pressed or the button expired meanwhile. A used button names who pressed it; those that expired share one line that says why.
 - A button that would only be refused can't be pressed, and a line says that more rights are needed. For the thread's own handle that takes Send on the session and work that takes replies; for another handle, the right to make a session there; and for both, the right to post.

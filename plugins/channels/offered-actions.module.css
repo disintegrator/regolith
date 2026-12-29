@@ -70,12 +70,6 @@
 	font: var(--semantic-typography-ui-tertiary);
 }
 
-.asked {
-	display: flex;
-	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-small);
-}
-
 /*
  * What goes out, word for word. That a long one goes on is seen three ways: its last line is cut in half, a shadow lies
  * on the edge there is more behind, and the scrollbar stays where the system shows one.
@@ -96,7 +90,8 @@
 		linear-gradient(var(--paper) 70%, transparent) top / 100% calc(2 * var(--edge)) no-repeat local,
 		linear-gradient(transparent, var(--paper) 60%) bottom / 100% calc(2 * var(--edge)) no-repeat local,
 		linear-gradient(var(--shade), transparent) top / 100% var(--edge) no-repeat scroll,
-		linear-gradient(transparent, var(--shade)) bottom / 100% var(--edge) no-repeat scroll;
+		linear-gradient(transparent, var(--shade)) bottom / 100% var(--edge) no-repeat scroll,
+		var(--paper);
 	color: var(--semantic-color-text-primary);
 	font: var(--semantic-typography-ui-secondary);
 	white-space: pre-wrap;

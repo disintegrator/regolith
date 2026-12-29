@@ -68,6 +68,11 @@ it("asks with every word that goes out, sends once, and says who pressed it", as
 	await page.screen.findByText("Send this to @builder's session?");
 	assert.equal(document.querySelector("[data-action-words]")!.textContent, TEXT, "as it was written, no Markdown");
 	assert.deepEqual(pressed, [], "not before it is confirmed");
+	await page.user.click(await button(page, "Cancel"));
+	await waitFor(() => assert.ok(question() === null));
+	await waitFor(() => assert.equal(document.activeElement?.textContent, "Do 1"));
+	await page.user.keyboard("{Enter}");
+	await page.screen.findByText("Send this to @builder's session?");
 	await page.user.click(await button(page, "Send"));
 	await waitFor(() => assert.ok(question() === null));
 	assert.deepEqual(pressed, [[4, "1"]]);
