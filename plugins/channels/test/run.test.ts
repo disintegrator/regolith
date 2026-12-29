@@ -37,7 +37,7 @@ afterEach(async () => {
 /** The plugin with a short quiet: a test needn't sit out the three seconds before work counts as settled. */
 const QUICK = await pluginRepository("channels");
 const pace = join(QUICK, "plugins/channels/pace.ts");
-await writeFile(pace, (await readFile(pace, "utf8")).replace(/QUIET_MS = \d+/, "QUIET_MS = 150"));
+await writeFile(pace, (await readFile(pace, "utf8")).replace(/QUIET_MS = \d+/, "QUIET_MS = 300"));
 
 /** The page of `as`, or the owner's. */
 async function opened(

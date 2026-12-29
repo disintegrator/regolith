@@ -5,6 +5,7 @@ import { it } from "node:test";
 import {
 	BACKGROUND_CONTEXT,
 	type Context,
+	type EpochMs,
 	forbidden,
 	type PersonId,
 	type SessionId,
@@ -15,7 +16,7 @@ import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import * as Effect from "effect/Effect";
 import { fromRoam, runRoam } from "../../../shared/roam.ts";
-import { type Author, type HandleId, HandleKind, HandleMention } from "../contract.ts";
+import { type Author, type HandleId, HandleKind, HandleMention, type RunCard, type Standing } from "../contract.ts";
 import { ChannelLog, say } from "../posting.ts";
 import { handlesIn, Kickoff, sessionName } from "../starting.ts";
 
@@ -31,8 +32,15 @@ const call = <A>(done: () => A) =>
 		return done();
 	});
 
-/** Posts a message that names the handle, each step of its start noted, `at` run as the step of that name is taken. */
-async function posted(at: Partial<Record<string, () => void>>, ctx: Context = BACKGROUND_CONTEXT) {
+/**
+ * Posts a message that names the handle, each step of its start noted, `at` run as the step of that name is taken: in
+ * the thread that has `run`, or at the top level.
+ */
+async function posted(
+	at: Partial<Record<string, () => void>>,
+	ctx: Context = BACKGROUND_CONTEXT,
+	run: RunCard | null = null,
+) {
 	const steps: string[] = [];
 	const step = (name: string) =>
 		call(() => {
@@ -40,7 +48,7 @@ async function posted(at: Partial<Record<string, () => void>>, ctx: Context = BA
 			steps.push(name);
 		});
 	const kickoff = Kickoff.of({
-		run: () => Effect.succeed(null),
+		run: () => Effect.succeed(run),
 		named: () => Effect.succeed("builder"),
 		ready: () =>
 			Effect.succeed({ handle: HANDLE, name: "builder", brief: { instructions: "Hi", model: null }, cap: 5 }),
@@ -55,7 +63,7 @@ async function posted(at: Partial<Record<string, () => void>>, ctx: Context = BA
 	});
 	const log = ChannelLog.of({ add: () => Effect.die("add"), seen: () => step("seen"), publish: step("publish") });
 	const answer = await runRoam(
-		say(ANN, { root: 0, parts: [BUILDER, " go"], audience: "everyone" }).pipe(
+		say(ANN, { root: run?.root ?? 0, parts: [BUILDER, " go"], audience: "everyone" }).pipe(
 			Effect.provideService(ChannelLog, log),
 			Effect.provideService(Kickoff, kickoff),
 		),
@@ -87,6 +95,27 @@ it("answers the message's number when the work can't start, and the run says why
 	});
 	assert.deepEqual([broken.answer, broken.steps], [7, [...TOLD, "make", "link", "could not start 7: interrupted"]]);
 	assert.equal(reported.mock.callCount(), 1);
+});
+
+it("sends the author of a reply where the work goes on: the card, or a new thread once the session is gone", async () => {
+	const run = (standing: Standing): RunCard => ({
+		root: 3,
+		session: null,
+		handle: { handle: HANDLE, name: "builder" },
+		startedWith: 3,
+		startedBy: { person: "p1" as PersonId, name: "Ann" },
+		standing,
+		since: 0 as EpochMs,
+		reason: "",
+		questions: 0,
+		wakesAt: null,
+		waiting: false,
+	});
+	const unstarted = await posted({}, BACKGROUND_CONTEXT, run("could-not-start"));
+	assert.match(JSON.stringify(unstarted.answer), /tryFromCard/);
+	const gone = await posted({}, BACKGROUND_CONTEXT, run("gone"));
+	assert.match(JSON.stringify(gone.answer), /sessionGone/);
+	assert.deepEqual([...unstarted.steps, ...gone.steps], [], "nothing is stored");
 });
 
 it("names a handle by its id alone, once however often, and nothing by a subject that is none", () => {
