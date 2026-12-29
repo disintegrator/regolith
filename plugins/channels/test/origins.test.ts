@@ -77,6 +77,14 @@ it("a person is told of the sessions whose channel they may read, and of no othe
 	await told(r.by, async (once) => {
 		const [origin] = (await once([ours, theirs, global])).filter(({ session }) => session === ours);
 		assert.deepEqual(origin, { session: ours, channel: here, root: 1 });
+		// One that is removed goes at once, an archived one as the list changes next.
+		const [archived, removed] = [await started(here, r.project), await started(here, r.project)];
+		await once([ours, theirs, global, archived, removed]);
+		await until(things.madePending, (pending) => pending.length === 0, within("the sessions made", context));
+		await things.setArchived({ parent: r.project, workspace: archived, archived: true }, context);
+		await things.removeWorkspace({ workspace: removed }, context);
+		await once([ours, theirs, global]);
+		await things.setArchived({ parent: r.project, workspace: archived, archived: false }, context);
 	});
 	await told(guest, async (once) => {
 		await once([theirs]);

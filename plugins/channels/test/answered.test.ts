@@ -64,9 +64,10 @@ const soon = async (is: () => Promise<boolean>, what: string) => {
 };
 
 describe("an answer", () => {
-	it("is posted once, by the handle's agent, and a restart posts it no more", async () => {
-		await ownServer();
-		const root = await room.post([r.at(await r.handle("builder", ["Done.", "To the owner."])), " go"]);
+	it("is posted once, by the handle's agent, also through a restart, which delivers what was on its way", async () => {
+		await ownServer({ idleMs: 200 });
+		const builder = await r.handle("builder", ["Done.", "Again."]);
+		const root = await room.post([r.at(builder), " go"]);
 		assert.deepEqual(await told(root, 1), ["Done."]);
 		const { session } = await room.standing(root, "settled");
 		const [answer] = await room.replies(root);
@@ -78,12 +79,14 @@ describe("an answer", () => {
 			conversation: conversationKey(last.conversationId),
 			entry: last.id,
 		});
+		await soon(async () => (await r.server().workers(context))[session!] === undefined, "the worker sleeps");
+		// Its worker takes longer to start than the server to end.
+		await room.post([r.at(builder), " and"], { root });
+		const waiting = await r.asServer(async (ctx) => (await ctx.get(ChannelStore, {})).waiting.all.page({}, 10, ctx));
+		assert.equal(waiting.items.length, 1);
 		await r.restart();
-		await r.type(session!, "Anything else?");
-		// Looked at once more, since it answered: so quickly that its card may never say that it works.
-		const run = () => r.asServer(async (ctx) => (await ctx.get(ChannelStore, {})).runOf({ session: session! }, ctx));
-		await soon(async () => (await run())!.settledUpTo > last.id, "the run to be looked at");
-		assert.deepEqual(await told(root, 1), ["Done."]);
+		assert.deepEqual(await told(root, 2), ["Done.", "Again."]);
+		assert.equal((await read(session!)).length, 2);
 	});
 
 	it("of a helper's result comes although someone wrote in the session, and the ones on the way are skipped", async () => {
@@ -309,21 +312,5 @@ describe("follow-ups", () => {
 		const card = await room.standing(root, "settled");
 		assert.equal(card.waiting, false);
 		assert.equal((await read(session!)).length, 1);
-	});
-
-	it("left on their way are delivered after a restart", async () => {
-		await ownServer({ idleMs: 200 });
-		const builder = await r.handle("builder", ["Done.", "Again."]);
-		const root = await room.post([r.at(builder), " go"]);
-		await told(root, 1);
-		const { session } = await room.standing(root, "settled");
-		await soon(async () => (await r.server().workers(context))[session!] === undefined, "the worker sleeps");
-		// Its worker takes longer to start than the server to end.
-		await room.post([r.at(builder), " and"], { root });
-		const waiting = await r.asServer(async (ctx) => (await ctx.get(ChannelStore, {})).waiting.all.page({}, 10, ctx));
-		assert.equal(waiting.items.length, 1);
-		await r.restart();
-		assert.deepEqual(await told(root, 2), ["Done.", "Again."]);
-		assert.equal((await read(session!)).length, 2);
 	});
 });

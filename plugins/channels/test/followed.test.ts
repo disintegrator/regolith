@@ -150,7 +150,7 @@ it("an open channel starts no worker, and reading a settled session has it read 
 	assert.equal(await told(), before, "a worker that only started tells nothing new");
 });
 
-it("a server that starts again leaves no run at its start, and goes on with a question that is open", async () => {
+it("a server that starts again leaves no run at its start or at work that is over, and goes on with a question", async () => {
 	await ownServer();
 	const root = await started([ASKS, "I asked.", "Shipped."]);
 	await room.standing(root, "needs-you");
@@ -175,17 +175,9 @@ it("a server that starts again leaves no run at its start, and goes on with a qu
 			ctx,
 		);
 	});
-	await r.restart();
-	assert.equal((await room.standing(root + 1, "could-not-start")).reason, "interrupted");
-	await needsYou(1);
-	await answered("Yes");
-	await room.standing(root, "settled");
-});
-
-it("a server that starts again settles a run whose worker's last word was lost with the one before", async () => {
-	await ownServer();
-	const root = await started(["Fixed."]);
-	const { session } = await room.standing(root, "settled");
+	// A run whose worker's last word was lost with the server.
+	const over = await started(["Fixed."]);
+	const { session } = await room.standing(over, "settled");
 	await r.asServer(async (ctx) => {
 		// As the store stood before that word: the session is idle, and nothing starts its worker by itself.
 		const store = await ctx.get(ChannelStore, {});
@@ -194,8 +186,12 @@ it("a server that starts again settles a run whose worker's last word was lost w
 		const [facts] = (await store.facts.of.page({ session: session! }, 1, ctx)).items;
 		await store.stand({ session: session!, standing: "working", reason: "0 0", told: facts!.told }, ctx);
 	});
-	await room.standing(root, "working");
+	await room.standing(over, "working");
 	await r.restart();
+	await room.standing(over, "settled");
+	assert.equal((await room.standing(root + 1, "could-not-start")).reason, "interrupted");
+	await needsYou(1);
+	await answered("Yes");
 	await room.standing(root, "settled");
 });
 

@@ -571,6 +571,10 @@ The message names one project with Pi Roam's workspace mention, and the session 
 
 - A follow-up that can't be delivered after all has already taken the buttons and the declaration that stood before it.
 
+**The menu of a session's row**
+
+- The list behind "Open channel thread" is late in three cases, and never gives too much: a guest's new role on a session, an archived session and a moved one show at its next change.
+
 **A Global channel**
 
 - A message there that names a project tells everyone in this Pi its name.

@@ -190,11 +190,12 @@ describe("in a Global channel", () => {
 	/** The project `workspace` as a page mentions it. */
 	const place = (workspace: WorkspaceId, label = "Webshop"): SendPart =>
 		mentionPart(WorkspaceMention, { workspace }, label);
+	/** A model every project has. */
+	const model = async (answers: readonly string[] = ["Fixed."]) =>
+		({ provider: await r.makeModels(r.pi, answers), model: ids.model("faux-1"), thinking: "off" }) as const;
 	/** A handle in Global whose model answers with `answers`. */
-	const everywhere = async (answers: readonly string[]) => {
-		const provider = await r.makeModels(r.pi, answers);
-		return r.makeHandle("builder", r.pi, { model: { provider, model: ids.model("faux-1"), thinking: "off" } });
-	};
+	const everywhere = async (answers: readonly string[]) =>
+		r.makeHandle("builder", r.pi, { model: await model(answers) });
 	/** An Editor of the project alone: what is Global they see through it. */
 	const editor = () => person(r.server(), { name: "Ann", in: [r.project] }, context);
 
@@ -279,18 +280,41 @@ describe("in a Global channel", () => {
 		const { channel, standing: stands } = await r.room("everyone", r.pi);
 		const builder = await everywhere(["Fixed."]);
 		const by = { person: r.by.person, name: r.by.name };
-		await r.asServer(async (ctx) => {
-			const store = await ctx.get(ChannelStore, {});
-			const author = { kind: "person", ...by } as const;
-			const parts = [r.at(builder), " go ", place(r.project)];
-			const message = { channel, root: 0, author, kind: "said", parts, audience: "everyone", answer: null } as const;
-			const beginning = { handle: builder, handleName: "builder", startedBy: by, cap: 5 };
-			await store.begin({ message: { ...message, parts }, beginning }, ctx);
-			await store.couldNotStart({ channel, root: 1, reason: "interrupted" }, ctx);
-		});
-		await r.as(r.by, async (ctx) => withTicks(await r.held(ctx, channel), "write")!.tryAgain({ root: 1 }, ctx));
-		const { session } = await stands(1, "settled");
+		/** Work of `parts` whose start was cut off, once it had `session`; its thread. */
+		const cutOff = (session?: SessionId) =>
+			r.asServer(async (ctx) => {
+				const store = await ctx.get(ChannelStore, {});
+				const author = { kind: "person", ...by } as const;
+				const parts = [r.at(builder), " go ", place(r.project)];
+				const message = { channel, root: 0, author, kind: "said", audience: "everyone", answer: null } as const;
+				const beginning = { handle: builder, handleName: "builder", startedBy: by, cap: 5 };
+				const begun = await store.begin({ message: { ...message, parts }, beginning }, ctx);
+				const root = begun.kind === "begun" ? begun.n : 0;
+				if (session !== undefined) await store.link({ channel, root, session }, ctx);
+				await store.couldNotStart({ channel, root, reason: "interrupted" }, ctx);
+				return root;
+			});
+		const tryAgain = (root: number) =>
+			r.as(r.by, async (ctx) => withTicks(await r.held(ctx, channel), "write")!.tryAgain({ root }, ctx));
+		const first = await cutOff();
+		await tryAgain(first);
+		const { session } = await stands(first, "settled");
 		assert.ok((await sessions()).includes(session! as never));
+		// The session it has is used, wherever it was moved.
+		const had = await r.as(r.by, async (ctx) => {
+			const held = withTicks(await ctx.get(Workspace, { workspace: r.project }), "make")!;
+			const input = { model: await model() };
+			return (await held.makeWorkspace({ kind: SessionWorkspace.name, name: "go", input }, ctx))
+				.workspace as SessionId;
+		});
+		const things = await thingsStore(r.server().host, context);
+		await until(things.madePending, (pending) => pending.length === 0, within("the session made", context));
+		const second = await cutOff(had);
+		await things.moveWorkspace({ parent: r.project, workspace: had, to: await r.makeProject("Bank") }, context);
+		const there = await sessions();
+		await tryAgain(second);
+		assert.equal((await stands(second, "settled")).session, had);
+		assert.deepEqual(await sessions(), there, "and no other one is made");
 	});
 });
 
