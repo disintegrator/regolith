@@ -52,6 +52,18 @@ Write plugins in Effect. Where this differs from Effect's guide, this wins:
   plugin's own folder, `shared/` and `effect` aren't found.
 - So a component test of a plugin whose server or worker uses either lies in `page-tests/<name>/`, not in the plugin,
   and names its server in a line at its head: `page-tests/channels/channel.test.tsx` is the model.
+- Tests are fast, and a slow one is a fault to look into, in the test or in the product. Raising a limit is never the
+  fix. What one takes here: a pure test, a few milliseconds; a server test (`kindServer`), under half a second; a
+  component, under 2 seconds; the whole app, 2 to 5. A machine twice overloaded makes that about three times as long.
+- Limits sit close to that: `package.json`'s scripts give a test 15 seconds and a component 10. Don't give a test a
+  longer one of its own.
+- Wait for the state itself, never for a fixed time, and name the wait (`within("the row", ctx)`; `browser.wait` names
+  itself): at the test's limit it says what didn't come. A wait that names nothing, such as a loop of your own, gets a
+  limit of a few seconds and a message.
+- While working on one test, run its file alone with a short limit, `--test-timeout=5000`. A component test ignores that
+  flag: Pi Roam gives each case 2 minutes, unless `PI_ROAM_CASE_MS=5000` stands before the command. Neither ends a file
+  that hangs outside a test, so put `timeout 60` before `node`, as `test:page` does.
+- A test that hangs is stopped and looked into, never run again with the same limit to see whether it passes.
 - `effect` is in `dependencies`, since plugins bundle it. Add other `@effect/*` packages at the same version.
 - oxlint runs through `effect-tsgo`, which has the Effect rules; plain `oxlint` can't read `.oxlintrc.json`. Before
   raising `oxlint`, `oxlint-tsgolint` or `typescript`, check that `@effect/tsgo` supports the version (its README).
