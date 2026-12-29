@@ -12,7 +12,7 @@ import { kickoff } from "./kickoff.ts";
 import { loadMore, serveThread } from "./lists.ts";
 import { serveMailroom } from "./mailroom.ts";
 import { ChannelLog, say } from "./posting.ts";
-import { SettingsOf } from "./settings.ts";
+import { serveSettings, SettingsOf } from "./settings.ts";
 import { Kickoff, tryAgain } from "./starting.ts";
 import { ChannelStore, serveStore } from "./store.ts";
 
@@ -21,6 +21,7 @@ export default defineFacet((host) => {
 	serveChannelRow(host);
 	serveThread(host);
 	serveHandles(host);
+	serveSettings(host);
 	serveKeeper(host);
 	serveMailroom(host);
 	serveSessionFacts(host);

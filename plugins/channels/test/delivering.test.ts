@@ -27,6 +27,7 @@ const LETTER: Letter = {
 		{ n: 3, name: "", words: "From an agent", person: null },
 	],
 	earlier: 5,
+	form: "folded",
 };
 const down = Effect.fail(new RoamError({ cause: new Error("down") }));
 

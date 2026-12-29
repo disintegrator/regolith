@@ -17,7 +17,6 @@ import {
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { drawnInput } from "@earendil-works/pi-roam/v1/harness";
 import { RequestOutcomeOf, ServerRuntime, Things, WorkerRunners } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentConversation, type SessionSummary } from "@earendil-works/pi-roam/v1/sessions";
@@ -28,12 +27,14 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { fromRoam, RoamContext, type RoamError, runRoam } from "../../shared/roam.ts";
 import { valuesOf } from "../../shared/watching.ts";
+import { counts, isMessage } from "./answers.ts";
 import { ChannelRow } from "./channel-row.ts";
-import { MessageEntry, type MessageSpot } from "./contract.ts";
 import { follow, Followed, type Sight, type Worker } from "./following.ts";
 import { SessionFacts } from "./own.ts";
 import { channelsPlugin } from "./plugin.ts";
+import { formIn } from "./settings.ts";
 import { ChannelStore } from "./store.ts";
+import { told } from "./telling.ts";
 
 type PlaceHeld = Reference<typeof Workspace>;
 type FactsHeld = Reference<typeof SessionFacts>["facts"];
@@ -156,11 +157,11 @@ const sessionSeen = Effect.fnUntraced(function* (
 			(activity) => activity.summary as SessionSummary | null,
 		);
 		const known = Stream.zipLatest(summary, valuesOf(facts)).pipe(
-			Stream.flatMap(([now, told]) =>
+			Stream.flatMap(([now, facts]) =>
 				// Its worker may still tell something as it ends.
 				now === null || place.state.value.kind === "failed"
 					? Stream.empty
-					: Stream.succeed<Sight>({ kind: "known", known: { summary: now, facts: told } }),
+					: Stream.succeed<Sight>({ kind: "known", known: { summary: now, facts } }),
 			),
 		);
 		const lost = valuesOf(place.state).pipe(
@@ -204,32 +205,44 @@ const sessionSeen = Effect.fnUntraced(function* (
 					);
 				}),
 			),
-		hasTaken: Effect.fnUntraced(function* ({ channel, settledUpTo }, n) {
+		heard: Effect.fnUntraced(function* ({ channel, settledUpTo }) {
+			const heard: EntryRecord[] = [];
 			for (let before = 0; ;) {
 				const { items, more } = yield* page(before, 100);
-				if (items.some((entry) => isMessage(entry, { channel, n }))) return true;
+				const from =
+					settledUpTo < 0
+						? items.findIndex((entry) => isMessage(entry, { channel, n: -settledUpTo }))
+						: items.findIndex(({ id }) => id > settledUpTo);
 				const oldest = items[0]?.id ?? 0;
-				if (!more || oldest <= settledUpTo) return false;
+				if (from >= 0) heard.unshift(...items.slice(from).filter(counts));
+				else if (settledUpTo < 0) heard.unshift(...items.filter(counts));
+				if (settledUpTo < 0 ? from >= 0 : from !== 0) return heard;
+				// The message to begin with isn't there yet.
+				if (!more) return settledUpTo < 0 ? [] : heard;
 				before = oldest;
 			}
 		}),
-		takenUp: (n) => Effect.asVoid(fromRoam((ctx) => store.takenUp({ session, n }, ctx))),
 		started: ({ channel, root: thread, startedWith }) =>
 			Effect.asVoid(fromRoam((ctx) => store.delivered({ channel, root: thread, n: startedWith }, ctx))),
-		stand: Effect.fnUntraced(function* (standing, reason, told) {
-			const written = yield* fromRoam((ctx) => store.stand({ session, standing, reason, told }, ctx));
+		stand: Effect.fnUntraced(function* (standing, reason, upTo) {
+			const written = yield* fromRoam((ctx) => store.stand({ session, standing, reason, told: upTo }, ctx));
 			if (written) yield* published;
 			return written;
 		}),
+		conclude: Effect.fnUntraced(function* (now, { tell, ...end }) {
+			const form = yield* formIn(root, things, now.channel);
+			const posts = tell.map((telling) => ({
+				entry: telling.entry,
+				post: told(telling, { session, handle: now.handleName, form }),
+			}));
+			const written = yield* fromRoam((ctx) => store.conclude({ session, ...end, posts }, ctx));
+			if (written) yield* published;
+			return written;
+		}),
+		takeAsTold: ({ answeredUpTo, newest }) =>
+			Effect.asVoid(fromRoam((ctx) => store.takeAsTold({ session, answeredUpTo, newest }, ctx))),
 		shut: fromRoam((ctx) => store.shut({ session }, ctx)).pipe(Effect.andThen(published)),
 		worker: Effect.sync(() => workerOf(session)),
 		wake: Effect.asVoid(page(0, 1)),
 	});
 });
-
-/** Whether `entry` is the channel's message `n`: only this plugin writes the kind. */
-function isMessage(entry: EntryRecord, { channel, n }: Pick<MessageSpot, "channel" | "n">): boolean {
-	if (entry.kind !== MessageEntry.kind) return false;
-	const spot = drawnInput(entry)?.data as MessageSpot | undefined;
-	return spot?.channel === channel && spot.n === n;
-}

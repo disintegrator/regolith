@@ -70,8 +70,8 @@ It is written in `tables.ts`, `settings.ts` and `handles.ts`; this says what it 
 - `n`: rises from 1 in each channel.
 - `root`: `0` for a top-level message, else the `n` of its thread's first message. Threads are one level deep.
 - `author`: a person (`person`, `name` as it was), an agent (`session`, its handle's name as it was, `""` without one), or the plugin.
-- `kind`: `said`, `answer` or `notice`.
-- `parts`: the composer's parts, or an answer's Markdown as one text part. A part is a text or `{ kind: "mention", type, subject, label }`. Empty for an answer posted as a link alone.
+- `kind`: `said`, `answer`, `cut-answer` (an answer that goes on in its session, for the page `answer` with `cut`) or `notice`.
+- `parts`: the composer's parts, or an answer's Markdown as one text part. A part is a text or `{ kind: "mention", type, subject, label }`. Empty for an answer posted as a link alone. For a notice, its codes as texts (`noticeParts`): what happened, the reason, and for a message that didn't arrive its `n` and its author's name.
 - `audience`: `everyone`, `details` or `agents`. On an answer it says how it was posted: `everyone` whole, `details` folded. An answer is exempt from the limits of section 8.
 - `at`, `editedAt`, `deletedAt`.
 - `answer`: `{ session, conversation, entry }`, or none. `conversation` is decimal text, `entry` a number.
@@ -92,8 +92,8 @@ It is written in `tables.ts`, `settings.ts` and `handles.ts`; this says what it 
 - `startedBy` (`{ person, name }`), `startedAt`.
 - `standing`: `starting`, `working`, `needs-you`, `settled`, `failed`, `stopped`, `could-not-start` or `gone`. `reason`, `since`.
 - `asked`: the `n` of the newest channel message sent to the session, `0` once it is taken up.
-- `posted`: the entry of the newest answer posted.
-- `settledUpTo`: the newest entry of the main conversation read when the run last settled, `0` before the first.
+- `posted`: the entry of the newest answer posted, or the newest input or step of the failure or Stop last posted. `0`: nobody looked for either yet; `-1`: somebody did, and there was nothing to post.
+- `settledUpTo`: the newest answer read when the run last settled, `0` before the first. Below `0`: only what follows message `-settledUpTo` is read, on a run that ended before answers were posted and got a follow-up since.
 - `heardUpTo`: the thread's `n` up to which the session was told.
 - `declared`: `{ running, waitingFor }`, what the agent says still runs and what it waits for, `""` for none.
 - `offered`: buttons waiting for the next answer, each `{ label, text, handle, handleName }`.
@@ -101,7 +101,7 @@ It is written in `tables.ts`, `settings.ts` and `handles.ts`; this says what it 
 **`outbox`**, key (`channel`, `n`), indexes `by_session` (`session`, `channel`, `n`) and `by_state` (`state`, `channel`, `n`): a channel message on its way to a session
 
 - `session`, `author` (`{ person, name }`), `whenBusy` (`steer` or `followUp`), `tries`, `error`.
-- `state`: `waiting` or `failed`. A delivered message's row is deleted. A failed kick-off's row stays, for `retry`.
+- `state`: `waiting`, `failed`, or `held`, a follow-up of a run that hasn't started: it becomes `waiting` as the first message is delivered. A delivered message's row is deleted, and so is that of a follow-up that couldn't be. A failed kick-off's row stays, for Try again.
 - The words aren't here: they are the message's `parts`. The digest is built at delivery, from what lies after `heardUpTo` and before `n`; then `heardUpTo` becomes `n`.
 
 **`facts`**, key (`session`): the last facts the worker told
@@ -176,7 +176,7 @@ The composer keeps a refused message, with the reason above it. Use "you may not
 | Global, no project named         | Name one project to start work in.                                                             |
 | Global, before slice 6           | Work can't be started from a Global channel yet.                                               |
 | Another handle in a run's thread | This thread belongs to @builder. Start a new thread for @reviewer.                             |
-| Its own handle, before slice 3   | This work can't be continued from here yet. Open its session to go on.                         |
+| Its own handle, no session yet   | This work is still starting. Send it again in a moment.                                        |
 | Its own handle, never started    | This work hasn't started. Try it again on its card.                                            |
 | Somebody else's try again        | Only Anna can try this again: it goes out in their name.                                       |
 | Try again, started meanwhile     | This work has started already.                                                                 |
@@ -190,7 +190,7 @@ The composer keeps a refused message, with the reason above it. Use "you may not
 
 A person's message that mentions a handle starts a run: a top-level message, or a reply in a thread that has no run yet. The run then belongs to that thread, and its card sits on the thread's first message. What was said in the thread before goes along as the digest (section 7), so people can talk first and then write "ok @builder, do it". **An agent's post never starts a run, whatever it mentions.**
 
-A thread has one run. In a thread that has one, a reply without a handle is talk among people, and one that names another handle is refused. Naming the run's own handle is slice 3's follow-up; until then it is refused.
+A thread has one run. In a thread that has one, a reply without a handle is talk among people, one that names the run's own handle is a follow-up (section 7), and one that names another is refused.
 
 ### In the person's own call
 
@@ -211,10 +211,17 @@ A thread has one run. In a thread that has one, a reply without a handle is talk
 
 7. **Deliver** what waits in the outbox, also what an earlier server left, with `SessionControl.send`: the person as author, taken from their signed-in call; the plugin's entry kind, with the words and the message's place as data; `<channel>:<n>` as `requestId`, which places it once. The person's `SessionAccess` is held through the delivery, and it stops if Send goes. A try takes 90 seconds at most, since it waits for the worker to start, and two more follow after 1 and 5 seconds. A refusal isn't tried again. If it can't be delivered at kick-off, the run is `could-not-start`: `no-send`, `archived` or `unreachable`. An archive takes everyone's Send with it, so when Send is missing the session is asked for first. What became of a message is stored again for about a minute if that fails: unsaid, its run would hold a place under the cap.
 8. **Follow** `Workspace.activity` of the session and the facts its worker tells. **Each time a worker tells anything, its run is worked out anew**, whatever it stood at: a run that fails at once may tell only its end, and a settled one may go on. `could-not-start` stays until the message is found in the transcript, since a try that timed out may have placed it.
-9. **Settle** after the quiet period: read the answers (section 6), post the newest one that is the channel's, and attach the offered buttons. Slice 3; until then settling shows on the card alone.
-10.   **Fail or stop**: post one line in the thread saying what happened and why, in plain words. Wait the same quiet period first, so a message just being placed doesn't cause a false line. Slice 3, as step 9.
+9. **Settle** after the quiet period: read the entries and post what section 6 says. The offered buttons are slice 4's.
+10.   **Fail or stop** after the same quiet period, so that a message just being placed causes no false line: post one line that says what happened and why.
+      - Only when the thread would have got the answer by section 6: what someone only typed in the session fails without a line.
+      - Once for each failure. It is known by the newest input or step of the agent's, compared with `posted`; an entry of another kind, such as a card, makes no new failure.
+      - An answer of the thread's that somebody's newer question overtook is posted before the line, or it would be lost.
+      - A worker that can't run leaves nobody to read the entries: the line is posted if a channel message was asked since the last end (`asked`).
+      - Archived, removed and could-not-start post nothing: the card says it.
 
-Post an answer or a notice in the same transaction that changes the run's standing and `posted`, so that a restart never posts it twice.
+The answer or the line, the standing, `posted` and `settledUpTo` are written in one transaction (`conclude`), so neither a restart nor a second look posts twice. It is written by the newest facts alone, and not at all while a message is on its way to the session: its delivery has the session followed anew.
+
+**A run that ended before answers were posted** has 0 in `posted` and `settledUpTo`. Its session's next sign of life would post an old answer out of the blue. So both are set to what is there, and nothing is posted, before its run is worked out anew.
 
 **Writes to a run only change one that is still there**, and what goes with it is written in the same transaction: a channel deleted during a kick-off gets no rows back. A standing is written only by the newest facts told.
 
@@ -262,46 +269,54 @@ Nothing else restarts a worker killed during a run. While a run is `working`, lo
 
 An answer is a final assistant message of the main conversation. The session exists because of the thread, so the thread gets what its session concludes, with one exception: talk that a person started in the session itself.
 
-At each settling, read the entries since the last one (`settledUpTo`). An input is one of three:
+At each settling, read the entries since the last one (`settledUpTo`), up to the newest answer: what is asked after it belongs to the next stretch. An input is one of three:
 
 - **the channel's**: it has our entry kind;
-- **a person's own**: typed in the session;
+- **a person's own**: anything else by a person, typed in the session or placed there by another plugin's widget, canvas or comment. The author decides, not the entry's kind;
 - **neither**: a subagent's report, an answer to a question, another session's agent, or another plugin's news.
+
+A handoff, a compaction and other entries without an author are no input. An answer is an assistant message with words that ends its run: also one cut off by the model's limit.
 
 Then:
 
 1. If the inputs include a person's own and none of the channel's, the channel gets nothing.
 2. Otherwise leave out every answer that only answers the session's own talk: one whose inputs since the answer before it include a person's own and none of the channel's. Post the newest answer that is left, if it is newer than `posted`. The ones before it, such as "I asked a helper", are skipped.
 
-Either way, move `settledUpTo` to the newest entry read.
+Either way, move `settledUpTo` to the newest answer read. Not to the newest entry: what someone typed as we read would lie before the mark, and its answer would pass for the thread's.
 
-Start from `plugins/trialbridge/answers.ts`, and change three things:
+**A failure or a Stop doesn't move it.** A channel message that failed and is taken up again by "go on" in the session still brings its answer to the thread.
 
-- **The stretch.** It gives each answer to the inputs since the answer before it, and no more. Ours also looks at the whole stretch since the last settling. That keeps a helper's result for the thread when someone wrote in the session meanwhile.
-- **Neither.** It counts another session's agent and another plugin's news as askers. Here they are not.
-- **Paging.** It reads one page of `AgentConversation.entries`, which is 100 entries, oldest first whatever order is asked. Page back to `settledUpTo`.
+The rules are `conclude` in `answers.ts`, pure. `AgentConversation.entries` gives 100 entries a page, oldest first whatever order is asked, so the server pages back to `settledUpTo`. An entry's number rises through the whole session, whichever conversation is the main one.
 
 Don't use `SessionControl.answer`: it gives no entry id, and can't tell where a person wrote.
 
-**What gets posted** follows the channel's setting. The default is `folded` in a project (the first paragraph, the rest folded) and `link` in Global (state and link). With `link`, the answer's words are neither stored in the message nor sent to the page.
+**What gets posted** follows the channel's setting. The default is `folded` in a project (the first paragraph, the rest folded) and `link` in Global (state and link). With `link`, the answer's words are neither stored in the message nor sent to the page. A changed setting holds for the answers posted after it.
+
+**A long answer** is cut to the 30,000 bytes a message may have: after a paragraph, else a line, else a word, and never inside a character. The message says that the rest is in the session.
 
 ## 7. Follow-ups, and what the agent is told
 
 A person's reply in a run's thread that mentions the run's handle goes through the outbox, with `whenBusy: "steer"`. The person needs Send on the session, checked with `SessionAccess`. The composer of a run's thread starts with the handle filled in. Without the handle, a reply is talk among people.
 
+- **Send is checked before anything is stored**, and held through the delivery. An archived session answers "no Send" to everyone, so it is asked for first. While the session is still being made nobody can say who may send there: the call waits for it, 5 seconds at most, and then refuses.
+- **The message, its place in the outbox, `asked` and the run at work again** are one transaction. The author is whoever wrote it, not who started the work.
+- **The handle is known by its id alone.** A follow-up starts nothing, so it goes through when the handle was renamed, disabled or deleted.
+- **The cap never refuses one.** It continues work, and takes no new place.
+- **A run that is starting takes one too**, after its first message and never before (`held`). If the work can't start, it waits for a Try again.
+- **One at a time for each session**, in the order of their numbers, the digest built at its turn: so each is told what the one before was not.
+
 **The digest.** Before the person's words goes what was said in the thread since `heardUpTo`:
 
 - at most the newest 100 messages, with the number left out;
-- only from people who may send to that session (the server may ask `SessionAccess` about anyone; no answer within 5 seconds counts as no). Agents' posts and the plugin's lines are left out, and counted with those left out;
+- only from people who may send to that session (the server may ask `SessionAccess` about anyone; no answer within 5 seconds counts as no). Other agents' posts are left out, and counted with those left out. The session's own answers and the plugin's lines are neither handed over nor counted: they are no news to it;
 - names and words escaped, so no message can pass for a block.
 
 Raise `heardUpTo` only after the delivery succeeded.
 
-A reply that can't be delivered after all, because the session was archived meanwhile or Send was taken away, gets one line in the thread that says so, as a notice.
+A reply that can't be delivered after all, because the session was archived meanwhile or Send was taken away, gets one line in the thread that says so, as a notice. In the same transaction its row goes and `asked` is cleared, and then the run stands as its session does.
 
-**Two texts.** The transcript draws the person's words and the message's chip from the entry's data. The agent reads the `text` of the send (`agent-text.ts`): a block, then the digest, then the person's words. The block says only what is true. In slice 2 that is where the message comes from; from the slice that makes it so, also:
+**Two texts.** The transcript draws the person's words and the message's chip from the entry's data. The agent reads the `text` of the send (`agent-text.ts`): a block, then the digest, then the person's words. The block says only what is true: where the message comes from, and that the agent's last message, once everything is done, goes to that thread and should open with a paragraph that stands by itself. Where the channel gives a link, it says that instead. From the slice that makes it so, also:
 
-- that its last message, once everything is done, goes to that thread, and should open with a paragraph that stands by itself;
 - how to offer buttons, and how to declare what still runs or is waited for.
 
 An input with an entry kind of our own takes no mentions. A document mentioned in a channel message therefore reaches the agent as its `@name` only.
@@ -501,6 +516,8 @@ Untried. The message names one project with Pi Roam's workspace mention, and the
 
 - An answer to an agent that wrote unasked can reach the thread.
 - So can the result of work that someone started by typing in the session, when it comes back from another session after a settling.
+- After a failure or a Stop, the next thing answered in the session goes to the thread, even if it has nothing to do with it.
+- The result of work handed to another session is lost to the thread if it comes back in a stretch in which someone only typed in the session.
 
 **The page**
 
@@ -510,6 +527,7 @@ Untried. The message names one project with Pi Roam's workspace mention, and the
 
 **Who reads what**
 
+- An answer can be read by everyone who can read the channel, also someone its session shuts out. `link` is the setting for that.
 - What is said in a thread that starts work goes into its session, which everyone in the project can open by default, also someone the channel's roles shut out. The session's name comes from the message.
 
 **Never tried**

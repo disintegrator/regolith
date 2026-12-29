@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import type { RoamError } from "../../shared/roam.ts";
 import { agentText, type Said } from "./agent-text.ts";
 import type { ChannelId, MessageSpot, Reason } from "./contract.ts";
+import type { Form } from "./settings.ts";
 import { ACCESS_MS, AGAIN_MS, DELIVERY_MS } from "./pace.ts";
 
 /** A message of the thread, as the digest reads it: `person` null for an agent's or the plugin's. */
@@ -27,6 +28,8 @@ export type Letter = {
 	readonly before: readonly InThread[];
 	/** How many more there are. */
 	readonly earlier: number;
+	/** How the channel gives the answer. */
+	readonly form: Form;
 };
 
 /** How often what became of a letter is stored again when that failed: for about a minute. */
@@ -81,7 +84,7 @@ const once = Effect.fnUntraced(function* (letter: Letter) {
 	if (!(yield* mail.maySend(session, author.person))) return yield* mayNot;
 	const said = yield* heard(letter);
 	const leftOut = letter.earlier + letter.before.length - said.length;
-	const text = agentText({ channel: letter.channelName, root, n, words, before: said, leftOut });
+	const text = agentText({ channel: letter.channelName, root, n, words, before: said, leftOut, form: letter.form });
 	// Send taken away while it is on its way stops it.
 	yield* Effect.raceFirst(
 		mail.send(letter, text, { channel, root, n }),

@@ -9,6 +9,7 @@ import { type AnswerSpot, type Audience, type Author, MESSAGE_BYTES_MAX, type Me
 import { messages } from "./messages.ts";
 import { background, reported } from "./reported.ts";
 import { handlesIn, start } from "./starting.ts";
+import { bytesOf } from "./telling.ts";
 
 export type NewMessage = {
 	/** 0: at the top level. */
@@ -77,8 +78,3 @@ const told = Effect.fnUntraced(function* (log: ChannelLog["Service"], n: number,
 	if (byPerson) yield* reported("the author's mark after a post", log.seen(n));
 	yield* reported("the channel's row after a post", log.publish);
 });
-
-/** The size of `parts` as they are sent to a page. */
-function bytesOf(parts: readonly SendPart[]): number {
-	return Buffer.byteLength(JSON.stringify(parts));
-}

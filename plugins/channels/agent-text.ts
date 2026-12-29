@@ -2,6 +2,7 @@
 // words. English, as every prompt.
 import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import * as Predicate from "effect/Predicate";
+import type { Form } from "./settings.ts";
 
 /** A message of the thread, by a person who may send to the session. */
 export type Said = { readonly n: number; readonly name: string; readonly words: string };
@@ -14,6 +15,7 @@ export type ForAgent = {
 	/** What was said in the thread before, oldest first, and how many messages of it are left out. */
 	readonly before: readonly Said[];
 	readonly leftOut: number;
+	readonly form: Form;
 };
 
 /** What a message says, as plain words: a mention is `@` and its label. */
@@ -21,7 +23,7 @@ export function wordsOf(parts: readonly SendPart[]): string {
 	return parts.map((part) => (Predicate.isString(part) ? part : `@${part.label}`)).join("");
 }
 
-export function agentText({ channel, root, n, words, before, leftOut }: ForAgent): string {
+export function agentText({ channel, root, n, words, before, leftOut, form }: ForAgent): string {
 	const at = `channel="${escaped(channel)}" thread="${root}" message="${n}"`;
 	const thread =
 		before.length === 0 && leftOut === 0
@@ -36,6 +38,9 @@ export function agentText({ channel, root, n, words, before, leftOut }: ForAgent
 	return [
 		`<from-channel ${at}>`,
 		"The message below was written in a thread of this channel, not in this session.",
+		form === "link"
+			? "Once everything is done, that thread gets a link to your last message here, without its words."
+			: "Your last message here, once everything is done, is posted in that thread. Open it with a paragraph that stands by itself.",
 		...(thread.length === 0
 			? []
 			: [

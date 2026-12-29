@@ -59,7 +59,9 @@ async function posted(
 		link: () => step("link"),
 		instruct: () => step("instruct"),
 		queue: () => step("queue"),
-		isArchived: () => Effect.succeed(false),
+		followUp: () => step("follow up").pipe(Effect.as(8)),
+		maySend: () => Effect.succeed(at["no send"] === undefined),
+		isArchived: () => Effect.succeed(at["archived"] !== undefined),
 		couldNotStart: (root, reason) => Effect.asVoid(step(`could not start ${root}: ${reason}`)),
 	});
 	const log = ChannelLog.of({ add: () => Effect.die("add"), seen: () => step("seen"), publish: step("publish") });
@@ -105,25 +107,38 @@ it("answers the message's number when the work can't start, and the run says why
 	assert.deepEqual(unseen.steps, [...TOLD, "could not start 7: refused"], "a look that fails keeps it from nothing");
 });
 
-it("sends the author of a reply where the work goes on: the card, or a new thread once the session is gone", async () => {
-	const run = (standing: Standing): RunCard => ({
-		root: 3,
-		session: null,
-		handle: { handle: HANDLE, name: "builder" },
-		startedWith: 3,
-		startedBy: { person: "p1" as PersonId, name: "Ann" },
-		standing,
-		since: 0 as EpochMs,
-		reason: "",
-		questions: 0,
-		wakesAt: null,
-		waiting: false,
-	});
-	const unstarted = await posted({}, BACKGROUND_CONTEXT, run("could-not-start"));
-	assert.match(JSON.stringify(unstarted.answer), /tryFromCard/);
-	const gone = await posted({}, BACKGROUND_CONTEXT, run("gone"));
-	assert.match(JSON.stringify(gone.answer), /sessionGone/);
-	assert.deepEqual([...unstarted.steps, ...gone.steps], [], "nothing is stored");
+const run = (standing: Standing, session = "s1" as SessionId | null): RunCard => ({
+	root: 3,
+	session,
+	handle: { handle: HANDLE, name: "builder" },
+	startedWith: 3,
+	startedBy: { person: "p1" as PersonId, name: "Ann" },
+	standing,
+	since: 0 as EpochMs,
+	reason: "",
+	questions: 0,
+	wakesAt: null,
+	waiting: false,
+});
+
+it("a reply that names the run's handle goes to its session, whether that works, rests or starts", async () => {
+	for (const standing of ["starting", "working", "settled", "failed", "stopped"] as const) {
+		const { steps, answer } = await posted({}, BACKGROUND_CONTEXT, run(standing));
+		assert.deepEqual([steps, answer], [["follow up", "seen", "publish"], 8], standing);
+	}
+});
+
+it("a reply that can't reach its session is refused by what is in its way, and stored nowhere", async () => {
+	const refusals = {
+		tryFromCard: await posted({}, BACKGROUND_CONTEXT, run("could-not-start")),
+		sessionGone: await posted({}, BACKGROUND_CONTEXT, run("gone")),
+		mayNotSend: await posted({ "no send": () => {} }, BACKGROUND_CONTEXT, run("settled")),
+		sessionArchived: await posted({ "no send": () => {}, archived: () => {} }, BACKGROUND_CONTEXT, run("stopped")),
+	};
+	for (const [key, { steps, answer }] of Object.entries(refusals)) {
+		assert.match(JSON.stringify(answer), new RegExp(key));
+		assert.deepEqual(steps, [], key);
+	}
 });
 
 it("names a handle by its id alone, once however often, and nothing by a subject that is none", () => {

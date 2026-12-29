@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
+import type { EntryRecord } from "@earendil-works/pi-roam/v1/web";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
@@ -12,6 +13,7 @@ import type { ChannelId } from "../contract.ts";
 import { follow, Followed, type Sight, type Worker } from "../following.ts";
 import { LOOK_MS, QUIET_MS } from "../pace.ts";
 import type { FollowedRun } from "../run-rows.ts";
+import { answer, message, typed } from "./entries.ts";
 
 type Summary = Extract<Sight, { kind: "known" }>["known"]["summary"];
 type Facts = NonNullable<Extract<Sight, { kind: "known" }>["known"]["facts"]>;
@@ -39,6 +41,9 @@ async function followed(
 			standing: FollowedRun["standing"];
 			wakes: number;
 			newer: boolean;
+			posted: number;
+			said: readonly EntryRecord[];
+			told: string[];
 		};
 	}) => Effect.Effect<void>,
 ) {
@@ -50,6 +55,9 @@ async function followed(
 		standing: "working" as FollowedRun["standing"],
 		wakes: 0,
 		newer: false,
+		posted: 0,
+		said: [message(1), answer(2, "Done.")] as readonly EntryRecord[],
+		told: [] as string[],
 	};
 	await Effect.runPromise(
 		Effect.gen(function* () {
@@ -58,16 +66,30 @@ async function followed(
 				channel: "c" as ChannelId,
 				root: 1,
 				standing: state.standing,
+				reason: "",
 				startedWith: 1,
 				asked: state.asked,
+				posted: state.posted,
 				settledUpTo: 0,
+				handleName: "builder",
 			}));
 			const session = Followed.of({
 				run,
 				sights: Stream.fromQueue(sights),
 				open: (requests) => Stream.succeed(requests.length),
-				hasTaken: () => Effect.sync(() => state.taken),
-				takenUp: () => Effect.sync(() => void (state.asked = 0)),
+				heard: () => Effect.sync(() => (state.taken ? state.said : [])),
+				takeAsTold: ({ newest }) => Effect.sync(() => void (state.posted = newest)),
+				conclude: (_run, { standing, reason, tell, takenUp }) =>
+					Effect.sync(() => {
+						if (state.newer) return false;
+						if (takenUp !== 0) state.asked = 0;
+						written.push(
+							`${standing}${reason === "" ? "" : ` ${reason}`}${state.asked === 0 ? "" : " (waiting)"}`,
+						);
+						for (const each of tell)
+							state.told.push("text" in each ? each.text : `${each.notice.about} ${each.entry}`);
+						return true;
+					}),
 				started: () => Effect.sync(() => void (state.standing = "working")),
 				stand: (standing, reason) =>
 					Effect.sync(() => {
@@ -153,12 +175,15 @@ describe("a message the agent hasn't taken up", () => {
 			}),
 		));
 
-	it("is looked for no more once it is found, and a Stop is said at once", () =>
+	it("is looked for no more once it is found, and a Stop is said once it was quiet", () =>
 		followed(
-			Effect.fnUntraced(function* ({ see, written, state }) {
+			Effect.fnUntraced(function* ({ see, wait, written, state }) {
+				state.said = [message(1)];
 				yield* see(known(STOPPED));
-				assert.deepEqual(written, ["stopped aborted"]);
-				assert.equal(state.asked, 0);
+				yield* wait(QUIET_MS - 1);
+				assert.deepEqual([written, state.told], [[], []]);
+				yield* wait(1);
+				assert.deepEqual([written, state.asked, state.told], [["stopped aborted"], 0, ["stopped 1"]]);
 			}),
 		));
 });
@@ -216,6 +241,40 @@ describe("a worker that is not there while the run is at work", () => {
 				state.worker = "failed";
 				yield* wait(LOOK_MS);
 				assert.deepEqual([written.at(-1), state.wakes, yield* ended], ["failed worker (waiting)", 1, true]);
+				assert.deepEqual(state.told, ["failed 1"]);
+			}),
+		));
+});
+
+describe("a thread", () => {
+	it("is told nothing of a worker that can't run, if it asked for nothing", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, wait, state }) {
+				Object.assign(state, { asked: 0, worker: "failed" });
+				yield* see(known(BUSY, { active: true }));
+				yield* wait(LOOK_MS);
+				assert.deepEqual(state.told, []);
+			}),
+		));
+
+	it("gets the answer it asked for before the line of what failed after it", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, wait, state }) {
+				state.said = [message(1), answer(2, "Done."), message(3, 2)];
+				yield* see(known({ ...IDLE, run: "failed", reason: "model_error" }));
+				yield* wait(QUIET_MS);
+				assert.deepEqual(state.told, ["Done.", "failed 3"]);
+			}),
+		));
+
+	it("isn't told of a run that ended before anyone looked for its answer, also when someone types there", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, wait, state }) {
+				Object.assign(state, { standing: "settled", said: [message(1), answer(2, "Old."), typed(3)] });
+				yield* see(known(BUSY, { active: true }));
+				assert.equal(state.posted, 3);
+				yield* wait(QUIET_MS);
+				assert.deepEqual(state.told, []);
 			}),
 		));
 });

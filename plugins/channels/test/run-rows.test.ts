@@ -8,7 +8,7 @@ import { ids, type KindServer, kindServer } from "@earendil-works/pi-roam/v1/tes
 import { type ChannelId, ChannelKind, PAGE } from "../contract.ts";
 import { channelsPlugin } from "../plugin.ts";
 import channelsServer from "../server.ts";
-import { ChannelStore } from "../store.ts";
+import { ChannelStore, lineOf } from "../store.ts";
 
 const ANN = { person: "p1" as PersonId, name: "Ann" };
 const SESSION = ids.session("01900000-0000-7000-8000-000000000001");
@@ -108,7 +108,8 @@ it("a message the agent hasn't read waits on the card once the run is over, and 
 		await held.delivered({ channel, root: 1, n: 1 }, ctx);
 	});
 	assert.deepEqual([await waits("working"), await waits("settled"), await waits("stopped")], [false, true, true]);
-	await store((held, ctx) => held.takenUp({ session: SESSION, n: 1 }, ctx));
+	const end = { session: SESSION, standing: "stopped", reason: "", told: 0, answeredUpTo: 0, posts: [] } as const;
+	await store((held, ctx) => held.conclude({ ...end, posts: [], takenUp: 1 }, ctx));
 	assert.equal((await cards())[0]?.waiting, false);
 });
 
@@ -154,10 +155,88 @@ it("the thread handed over is its newest hundred messages, and how many more the
 	const letter = await store(async (held, ctx) => {
 		await held.link({ channel, root: 1, session: SESSION }, ctx);
 		await held.queue({ channel, root: 1, n: 106, whenBusy: "followUp" }, ctx);
-		return held.letter({ channel, n: 106 }, ctx);
+		return held.letter({ session: SESSION }, ctx);
 	});
 	assert.deepEqual(
 		[letter?.before.length, letter?.before[0]?.n, letter?.before.at(-1)?.n, letter?.earlier],
 		[100, 6, 105, 5],
 	);
+});
+
+const running = () =>
+	store(async (held, ctx) => {
+		await held.link({ channel, root: 1, session: SESSION }, ctx);
+		await held.queue({ channel, root: 1, n: 1, whenBusy: "followUp" }, ctx);
+		await held.delivered({ channel, root: 1, n: 1 }, ctx);
+	});
+const line = (entry: number) => ({ entry, post: lineOf({ about: "failed", reason: "model_error" }) });
+const end = {
+	session: SESSION,
+	standing: "failed",
+	reason: "model_error",
+	told: 0,
+	answeredUpTo: 0,
+	takenUp: 0,
+} as const;
+const conclude = (over: Partial<Parameters<Store["conclude"]>[0]>) =>
+	store((held, ctx) => held.conclude({ ...end, posts: [], ...over }, ctx));
+const replies = () => store(async (held, ctx) => (await held.replies.of.page({ channel, root: 1 }, 100, ctx)).items);
+const followUp = () => store((held, ctx) => held.followUp(message(1), ctx));
+const next = () => store(async (held, ctx) => (await held.letter({ session: SESSION }, ctx))?.n);
+
+it("what a session said is told once, however often and by how many it is seen", async () => {
+	await begin();
+	await running();
+	await Promise.all([conclude({ posts: [line(5)] }), conclude({ posts: [line(5)] })]);
+	await conclude({ posts: [line(5), line(9)] });
+	assert.equal((await replies()).length, 2);
+	const run = await store((held, ctx) => held.runOf({ session: SESSION }, ctx));
+	assert.deepEqual([run?.posted, run?.settledUpTo], [9, 0]);
+});
+
+it("nothing is told by old facts, while a message is on its way, or to a channel that is gone", async () => {
+	await begin();
+	await running();
+	assert.equal(await conclude({ told: 7, posts: [line(5)] }), false);
+	await followUp();
+	assert.equal(await conclude({ posts: [line(5)] }), true);
+	assert.deepEqual([(await replies()).map(({ kind }) => kind), (await cards())[0]?.standing], [["said"], "working"]);
+	await store((held, ctx) => held.clear({ channel }, ctx));
+	await conclude({ posts: [line(5)] });
+	assert.equal((await replies()).length, 0);
+});
+
+it("a follow-up to a run that starts waits for the message that starts it, also through another try", async () => {
+	await begin();
+	await store((held, ctx) => held.link({ channel, root: 1, session: SESSION }, ctx));
+	assert.deepEqual([await followUp(), await followUp(), await next()], [2, 3, undefined]);
+	await store((held, ctx) => held.couldNotStart({ channel, root: 1, reason: "interrupted" }, ctx));
+	assert.deepEqual([await next(), await followUp()], [undefined, "not-started"]);
+	await store((held, ctx) => held.beginAgain({ channel, root: 1, cap: 5 }, ctx));
+	await store((held, ctx) => held.queue({ channel, root: 1, n: 1, whenBusy: "followUp" }, ctx));
+	for (const n of [1, 2, 3]) {
+		assert.equal(await next(), n);
+		await store((held, ctx) => held.delivered({ channel, root: 1, n }, ctx));
+	}
+	assert.equal(await next(), undefined);
+});
+
+it("a follow-up takes no place under the cap, and has a run at work again", async () => {
+	await begin();
+	await running();
+	await conclude({});
+	await begin();
+	assert.equal((await begin(0, 1)).kind, "not");
+	assert.equal(typeof (await followUp()), "number");
+	assert.equal((await cards()).find(({ root }) => root === 1)?.standing, "working");
+});
+
+it("the thread handed over holds neither the session's own answers nor the plugin's lines, and counts none", async () => {
+	await begin();
+	await running();
+	await conclude({ posts: [line(5)] });
+	await store((held, ctx) => held.add(message(1), ctx));
+	await followUp();
+	const letter = await store((held, ctx) => held.letter({ session: SESSION }, ctx));
+	assert.deepEqual([letter?.before.map(({ n }) => n), letter?.earlier], [[3], 0]);
 });

@@ -8,6 +8,7 @@ import {
 	type PiRoamPrincipal,
 	type SessionId,
 	until,
+	uuidv7,
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
@@ -24,7 +25,15 @@ import {
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import type { EntryRecord } from "@earendil-works/pi-roam/v1/web";
 import { pluginRepository } from "../../../shared/testing.ts";
-import { type ChannelId, ChannelKind, type HandleId, HandleMention, type RunCard } from "../contract.ts";
+import {
+	type ChannelId,
+	ChannelKind,
+	type HandleId,
+	HandleMention,
+	type Message,
+	type RunCard,
+	Thread,
+} from "../contract.ts";
 import { world } from "./world.ts";
 
 const REPOSITORY = await pluginRepository("channels");
@@ -116,10 +125,29 @@ export async function runs({ idleMs = 60_000, plugins = [] as readonly string[] 
 				},
 			};
 		};
-		return { channel, post, run, standing, record };
+		/** The replies of thread `root` as a page gets them, oldest first, once `done`. */
+		const replies = (
+			root: number,
+			done: (rows: readonly Message[]) => boolean = () => true,
+			what = "the replies",
+		): Promise<Message[]> =>
+			as(by, async (ctx) => {
+				const thread = await ctx.get(Thread, { workspace: w.project, channel, root, screen: "test" });
+				return (await until(thread.replies, ({ rows }) => done(rows), within(what, ctx))).rows.toReversed();
+			});
+		return { channel, post, run, standing, record, replies };
 	};
 	/** A channel of a test's own on the file's server. */
 	const room = async (name = "room", place = w.project) => inside(await w.makeChannel(name, place));
+	/** Writes in `session` itself, as a person does in its composer. */
+	const type = (session: SessionId, words: string, who: PiRoamPrincipal = by) =>
+		as(who, async (ctx) => {
+			const place = await ctx.get(Workspace, { workspace: session });
+			const { summary } = await until(place.activity!, (now) => now.summary !== null, within("a summary", ctx));
+			const { main } = summary as SessionSummary;
+			const feed = withTicks(await ctx.get(AgentConversation, { session, conversation: main }), "send")!;
+			await feed.submit({ parts: [words], whenBusy: "steer", requestId: uuidv7() }, ctx);
+		});
 	/** The entries of `session`'s main conversation, oldest first. */
 	const entries = (session: SessionId): Promise<EntryRecord[]> =>
 		asServer(async (ctx) => {
@@ -139,6 +167,7 @@ export async function runs({ idleMs = 60_000, plugins = [] as readonly string[] 
 		at,
 		room,
 		entries,
+		type,
 		server: () => server,
 		restart: async () => {
 			server = await server.restart(context);

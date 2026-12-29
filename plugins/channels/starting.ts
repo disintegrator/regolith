@@ -5,18 +5,26 @@
 // answers the message's number, whatever becomes of the work: the card says it, and a rejected call would have its author
 // send the message again. It is also done to its end when the caller goes away: a run left between two steps would hold
 // a place under the channel's cap.
-import { BACKGROUND_CONTEXT, isChordError, reportError, type SessionId } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT,
+	isChordError,
+	type PersonId,
+	reportError,
+	type SessionId,
+} from "@earendil-works/pi-roam/v1";
 import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
 import { denial, refusal, type RoamError } from "../../shared/roam.ts";
 import { type Author, type Brief, type HandleId, HandleMention, type Reason, type RunCard } from "./contract.ts";
 import { messages } from "./messages.ts";
 import type { NewMessage } from "./posting.ts";
-import type { NotBegun } from "./run-rows.ts";
+import { ACCESS_MS } from "./pace.ts";
+import type { NotBegun, NotTaken } from "./run-rows.ts";
 import { background, reported } from "./reported.ts";
 
 type Person = Extract<Author, { kind: "person" }>;
@@ -45,6 +53,10 @@ export class Kickoff extends Context.Service<
 		instruct(session: SessionId, ready: Ready): Effect.Effect<void, RoamError>;
 		/** Puts message `n` on its way to the session. */
 		queue(root: number, n: number): Effect.Effect<void, RoamError>;
+		/** Stores a follow-up and puts it on its way at once; answers its number, or why the run takes none. */
+		followUp(message: NewMessage): Effect.Effect<number | NotTaken, RoamError>;
+		/** Whether `person` may send to the session's agent; no answer in time counts as no. */
+		maySend(session: SessionId, person: PersonId): Effect.Effect<boolean, RoamError>;
 		isArchived(session: SessionId): Effect.Effect<boolean, RoamError>;
 		couldNotStart(root: number, reason: Reason): Effect.Effect<void, RoamError>;
 	}
@@ -62,22 +74,59 @@ export function handlesIn(parts: readonly SendPart[]): HandleId[] {
 	return [...found];
 }
 
-/** What a person's reply in a thread that has a run is refused for, when it names a handle. */
-const refuseReply = Effect.fnUntraced(function* (run: RunCard, handle: HandleId) {
+/** Has `message`, a reply in the thread of `run` that names `handle`, go to the run's session; answers its number. */
+const goOn = Effect.fnUntraced(function* (
+	run: RunCard,
+	message: NewMessage,
+	by: Person,
+	handle: HandleId,
+	stored: (n: number) => Effect.Effect<void>,
+) {
+	const kickoff = yield* Kickoff;
 	if (run.handle.handle !== handle) {
-		const name = yield* (yield* Kickoff).named(handle);
+		const name = yield* kickoff.named(handle);
 		return yield* refusal("channels: another handle's thread", {
 			message: messages.message("otherHandle", run.handle.name, name),
 		});
 	}
-	const words =
-		run.standing === "gone"
-			? messages.message("sessionGone")
-			: run.standing === "could-not-start"
-				? messages.message("tryFromCard")
-				: messages.message("stillStarting");
-	return yield* refusal("channels: this thread has a run", { message: words });
+	if (run.standing === "gone") return yield* sessionGone;
+	if (run.standing === "could-not-start") return yield* neverStarted;
+	const session = run.session ?? (yield* made(run.root));
+	if (!(yield* kickoff.maySend(session, by.person))) {
+		// An archive takes everyone's Send with it.
+		if (yield* kickoff.isArchived(session))
+			return yield* refusal("channels: an archived session", { message: messages.message("sessionArchived") });
+		return yield* denial("channels: no Send on this session", { message: messages.message("mayNotSend") });
+	}
+	return yield* Effect.gen(function* () {
+		// By the name the run has: the handle may be renamed, disabled or gone since.
+		const parts = labelled(message.parts, { handle, name: run.handle.name });
+		const n = yield* kickoff.followUp({ ...message, parts });
+		if (n === "gone") return yield* sessionGone;
+		if (n === "not-started") return yield* neverStarted;
+		yield* stored(n);
+		return n;
+	}).pipe(background);
 });
+
+const sessionGone = Effect.fail(refusal("channels: the session is gone", { message: messages.message("sessionGone") }));
+const neverStarted = Effect.fail(
+	refusal("channels: the work could not start", { message: messages.message("tryFromCard") }),
+);
+
+/** The session of thread `root`'s run, which is being made: who may send there is known only then. */
+const made = Effect.fnUntraced(function* (root: number) {
+	const kickoff = yield* Kickoff;
+	const look = kickoff.run(root).pipe(Effect.repeat({ schedule: Schedule.spaced(100), until: isMade }));
+	const run = yield* Effect.timeoutOption(look, ACCESS_MS);
+	const now = Option.getOrNull(run);
+	if (now?.standing === "could-not-start") return yield* neverStarted;
+	if (now?.session == null)
+		return yield* refusal("channels: still starting", { message: messages.message("stillStarting") });
+	return now.session;
+});
+
+const isMade = (run: RunCard | null) => run === null || run.session !== null || run.standing !== "starting";
 
 /** Stores `message`, which names `handle`, with the run it begins; answers its number. */
 export const start = Effect.fnUntraced(function* (
@@ -88,7 +137,7 @@ export const start = Effect.fnUntraced(function* (
 ) {
 	const kickoff = yield* Kickoff;
 	const run = message.root === 0 ? null : yield* kickoff.run(message.root);
-	if (run !== null) return yield* refuseReply(run, handle);
+	if (run !== null) return yield* goOn(run, message, by, handle, stored);
 	const ready = yield* kickoff.ready(handle);
 	return yield* Effect.gen(function* () {
 		const n = yield* kickoff.begin({ ...message, parts: labelled(message.parts, ready) }, by, ready);
@@ -98,7 +147,7 @@ export const start = Effect.fnUntraced(function* (
 		if (n === "has-run") {
 			// Somebody else's message was first.
 			const theirs = yield* kickoff.run(message.root);
-			return yield* theirs === null ? full(ready.cap) : refuseReply(theirs, handle);
+			return yield* theirs === null ? full(ready.cap) : goOn(theirs, message, by, handle, stored);
 		}
 		yield* stored(n);
 		yield* setOut(message.root === 0 ? n : message.root, n, null, ready, message.parts);
@@ -107,7 +156,7 @@ export const start = Effect.fnUntraced(function* (
 });
 
 /** `parts` with the handle called by its name now: the page wrote its label, which the thread and the agent read. */
-const labelled = (parts: readonly SendPart[], { handle, name }: Ready): readonly SendPart[] =>
+const labelled = (parts: readonly SendPart[], { handle, name }: Pick<Ready, "handle" | "name">): readonly SendPart[] =>
 	parts.map((part) => (Predicate.isString(part) || handlesIn([part])[0] !== handle ? part : { ...part, label: name }));
 
 /** Tries the run of thread `root` again, for `by`. */

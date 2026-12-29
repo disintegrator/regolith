@@ -21,9 +21,11 @@ import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { denial, fromRoam, refusal, type RoamError } from "../../shared/roam.ts";
+import { maySend } from "./access.ts";
 import { type ChannelId, type HandleId, HandleKind, type Settings } from "./contract.ts";
 import { handleHere } from "./handles.ts";
 import { messages } from "./messages.ts";
+import { ACCESS_MS } from "./pace.ts";
 import { Kickoff } from "./starting.ts";
 import type { ChannelStore } from "./store.ts";
 
@@ -172,6 +174,13 @@ export function kickoff(
 			);
 		}),
 		queue: (root, n) => done((call) => store.queue({ channel, root, n, whenBusy: "followUp" }, call)),
+		followUp: ({ parts, ...message }) =>
+			fromRoam((call) => store.followUp({ ...message, channel, parts: [...parts] }, call)),
+		maySend: (session, person) =>
+			maySend(host, session, person).pipe(
+				Effect.timeoutOption(ACCESS_MS),
+				Effect.map(Option.getOrElse(() => false)),
+			),
 		isArchived: (session) =>
 			fromRoam((call) => things.archivedOf({ workspaces: [session] }, call)).pipe(
 				Effect.map(([found]) => found?.archived === true),

@@ -127,45 +127,104 @@ export async function queue(
 ): Promise<void> {
 	const run = await tx.get(runs, { channel, root });
 	if (run === undefined || run.session === "") return;
-	tx.update(runs, { channel, root }, { asked: n });
-	tx.put(outbox, {
-		channel,
-		n,
-		session: run.session,
-		author: run.startedBy,
-		whenBusy,
-		state: "waiting",
-		tries: 0,
-		error: "",
-	});
+	// Follow-ups may have come while the session was made.
+	tx.update(runs, { channel, root }, { asked: Math.max(run.asked, n) });
+	putLetter(tx, outbox, { channel, n, session: run.session, author: run.startedBy, whenBusy, state: "waiting" });
+}
+
+/**
+ * `waiting`: to be delivered now. `held`: a follow-up of a run that hasn't started, which goes after the message that
+ * starts it. `failed`: the message that was to start a run that could not start.
+ */
+type LetterState = "waiting" | "held" | "failed";
+
+function putLetter(
+	tx: Tx,
+	outbox: Tables["outbox"],
+	letter: Pick<RowOf<ColumnsOf<typeof Outbox>>, "channel" | "n" | "session" | "author" | "whenBusy"> & {
+		readonly state: LetterState;
+	},
+): void {
+	tx.put(outbox, { ...letter, tries: 0, error: "" });
+}
+
+/** The letters of `session` in `state`, in the order of their messages. */
+async function lettersOf(tx: Tx, { outbox }: Tables, session: SessionId, state: LetterState) {
+	const found: RowOf<ColumnsOf<typeof Outbox>>[] = [];
+	// by_session
+	for await (const letter of tx.rows(
+		outbox,
+		query(Outbox).where((row) => eq(row.session, session)),
+	))
+		if (letter.state === state) found.push(letter);
+	return found;
+}
+
+/** Why a follow-up isn't stored: its session is gone, or the work never started. */
+export const NotTaken = oneOf("gone", "not-started");
+export type NotTaken = Static<typeof NotTaken>;
+
+/**
+ * Has message `n`, just stored by `author` in the run's thread, go to its session. The run is at work from here on: its
+ * card would else say that a message waits that is on its way.
+ */
+export function followUp(
+	tx: Tx,
+	{ runs, outbox }: Tables,
+	run: RunRow,
+	{ n, author }: { n: number; author: { person: string; name: string } },
+): void {
+	const { channel, root, session, standing } = run;
+	const starting = standing === "starting";
+	// Of a run that ended before answers were posted: what its session said before this message is old.
+	const from = isUntold(run) || run.settledUpTo < 0 ? { settledUpTo: -n } : {};
+	putLetter(tx, outbox, { channel, n, session, author, whenBusy: "steer", state: starting ? "held" : "waiting" });
+	const over = standing === "settled" || standing === "failed" || standing === "stopped";
+	const again = over
+		? { standing: "working", reason: reasonOf({ questions: 0, wakesAt: null }), since: epochNow() }
+		: {};
+	tx.update(runs, { channel, root }, { asked: n, ...again, ...from });
 }
 
 /** Message `n` is in front of the agent, with the thread before it. */
 export async function delivered(
 	tx: Tx,
-	{ runs, outbox }: Tables,
+	tables: Tables,
 	{ channel, root, n }: { channel: ChannelId; root: number; n: number },
 ): Promise<void> {
+	const { runs, outbox } = tables;
 	const run = await tx.get(runs, { channel, root });
+	// One that could not start has: the try that failed to say so had placed the message.
+	const waited = run?.standing === "starting" || run?.standing === "could-not-start";
+	const held = run !== undefined && waited ? await lettersOf(tx, tables, run.session, "held") : [];
 	tx.delete(outbox, { channel, n });
 	if (run === undefined) return;
-	// One that could not start has: the try that failed to say so had placed the message.
-	const waited = run.standing === "starting" || run.standing === "could-not-start";
+	for (const letter of held) tx.update(outbox, { channel, n: letter.n }, { state: "waiting" });
 	const started = waited ? { standing: "working", reason: "", since: epochNow() } : {};
 	tx.update(runs, { channel, root }, { heardUpTo: Math.max(run.heardUpTo, n), ...started });
 }
 
-/** Message `n` could not be delivered: a run it was to start could not start. */
+/**
+ * Message `n` could not be delivered. A run it was to start could not start, and says so on its card. A follow-up is
+ * asked of nobody any more; answers its author, for the thread to be told.
+ */
 export async function notDelivered(
 	tx: Tx,
 	{ runs, outbox }: Tables,
 	{ channel, root, n, reason }: { channel: ChannelId; root: number; n: number; reason: string },
-): Promise<void> {
+): Promise<string | undefined> {
 	const run = await tx.get(runs, { channel, root });
-	const row = await tx.get(outbox, { channel, n });
-	if (row !== undefined) tx.update(outbox, { channel, n }, { state: "failed", error: reason });
-	if (run?.standing === "starting" && run.startedWith === n)
-		tx.update(runs, { channel, root }, { standing: "could-not-start", reason, since: epochNow() });
+	const letter = await tx.get(outbox, { channel, n });
+	if (run === undefined || letter === undefined) return undefined;
+	if (run.startedWith === n) {
+		tx.update(outbox, { channel, n }, { state: "failed", error: reason });
+		if (run.standing === "starting")
+			tx.update(runs, { channel, root }, { standing: "could-not-start", reason, since: epochNow() });
+		return undefined;
+	}
+	tx.delete(outbox, { channel, n });
+	if (run.asked === n) tx.update(runs, { channel, root }, { asked: 0 });
+	return letter.author.name;
 }
 
 /** The run could not start, unless it did meanwhile. */
@@ -195,9 +254,14 @@ export const FollowedRun = obj({
 	channel: str<ChannelId>(),
 	root: int(),
 	standing: str<Standing>(),
+	reason: str(),
 	startedWith: int(),
 	asked: int(),
+	/** The entry its thread was told of last; 0: nobody looked for any yet; -1: somebody did, and found none. */
+	posted: int(),
+	/** The newest answer read; below 0: only what follows message `-settledUpTo` is read. */
 	settledUpTo: int(),
+	handleName: str(),
 });
 export type FollowedRun = Static<typeof FollowedRun>;
 
@@ -214,31 +278,60 @@ export async function runOf(tx: Tx, { runs }: Tables, session: SessionId): Promi
 }
 
 /** Where a session's run stands, as what is known of the session says, by the `told`th facts of its worker. */
-export type Stood = {
-	readonly session: SessionId;
-	readonly standing: Standing;
-	readonly reason: string;
-	readonly told: number;
-};
+export const Stood = obj({ session: str<SessionId>(), standing: str<Standing>(), reason: str(), told: int() });
+export type Stood = Static<typeof Stood>;
 
 /**
- * Writes where the run stands; false: its worker told something newer meanwhile, and nothing was written. One that has
- * not started, or whose session is gone, stands as it does whatever the session says.
+ * The run of `session`, if the `told`th facts of its worker may say where it stands. `newer`: its worker told something
+ * since. `other`: something else says it: it hasn't started, its session is gone, or a message is on its way, whose
+ * delivery has the session followed anew.
  */
-export async function stand(tx: Tx, tables: Tables, { session, standing, reason, told }: Stood): Promise<boolean> {
+export async function runToStand(
+	tx: Tx,
+	tables: Tables,
+	{ session, told }: Pick<Stood, "session" | "told">,
+): Promise<RunRow | "newer" | "other"> {
 	const run = await runOf(tx, tables, session);
-	if (
-		run === undefined ||
-		run.standing === "starting" ||
-		run.standing === "could-not-start" ||
-		run.standing === "gone"
-	)
-		return true;
-	if (((await tx.get(tables.facts, { session }))?.told ?? 0) !== told) return false;
-	if (run.standing === standing && run.reason === reason) return true;
-	const since = run.standing === standing ? run.since : epochNow();
-	tx.update(tables.runs, { channel: run.channel, root: run.root }, { standing, reason, since });
+	const { standing } = run ?? {};
+	if (run === undefined || standing === "starting" || standing === "could-not-start" || standing === "gone")
+		return "other";
+	if ((await lettersOf(tx, tables, session, "waiting")).length > 0) return "other";
+	return ((await tx.get(tables.facts, { session }))?.told ?? 0) === told ? run : "newer";
+}
+
+/** Writes where the run stands; false: there are newer facts, and nothing was written. */
+export async function stand(tx: Tx, tables: Tables, stood: Stood): Promise<boolean> {
+	const run = await runToStand(tx, tables, stood);
+	if (run === "newer") return false;
+	if (run !== "other") tx.update(tables.runs, { channel: run.channel, root: run.root }, standsNow(run, stood));
 	return true;
+}
+
+/** What the row says as the run stands as `stood`: since when is as it was, where the standing is. */
+export function standsNow(run: RunRow, { standing, reason }: Pick<Stood, "standing" | "reason">) {
+	return { standing, reason, since: run.standing === standing ? run.since : epochNow() };
+}
+
+/** Whether a run came to its end and nobody looked yet what its session said: it did before answers were posted. */
+export function isUntold(run: Pick<RunRow, "standing" | "reason" | "posted" | "settledUpTo">): boolean {
+	const { standing, reason, posted, settledUpTo } = run;
+	// An archive stops a run in its midst.
+	const over = standing === "settled" || standing === "failed" || (standing === "stopped" && reason !== "archived");
+	return over && posted === 0 && settledUpTo === 0;
+}
+
+/**
+ * Takes what a session has said so far as told to its thread. For a run that came to its end before answers were
+ * posted: the next look at it would post an old one out of the blue.
+ */
+export async function takeAsTold(
+	tx: Tx,
+	tables: Tables,
+	{ session, answeredUpTo, newest }: { session: SessionId; answeredUpTo: number; newest: number },
+): Promise<void> {
+	const run = await runOf(tx, tables, session);
+	if (run === undefined || !isUntold(run)) return;
+	tx.update(tables.runs, { channel: run.channel, root: run.root }, { posted: newest, settledUpTo: answeredUpTo });
 }
 
 /** The session is archived: its run stands still, whatever its worker told last. */
@@ -247,16 +340,6 @@ export async function shut(tx: Tx, tables: Tables, session: SessionId): Promise<
 	if (run?.standing !== "working" && run?.standing !== "needs-you") return;
 	const { channel, root } = run;
 	tx.update(tables.runs, { channel, root }, { standing: "stopped", reason: "archived", since: epochNow() });
-}
-
-/** The agent has taken up message `n`: nothing is asked of it that it hasn't read. */
-export async function takenUp(
-	tx: Tx,
-	tables: Tables,
-	{ session, n }: { session: SessionId; n: number },
-): Promise<void> {
-	const run = await runOf(tx, tables, session);
-	if (run?.asked === n) tx.update(tables.runs, { channel: run.channel, root: run.root }, { asked: 0 });
 }
 
 /** Keeps what the session's worker told; the session was started by no channel: nothing. */
@@ -342,6 +425,8 @@ const InThread = obj({ n: int(), author: Author, parts: arr(SendPart) });
 
 /** A message on its way, with the thread before it that its session hasn't heard. */
 export const Waiting = obj({
+	channel: str<ChannelId>(),
+	n: int(),
 	root: int(),
 	session: str<SessionId>(),
 	author: obj({ person: str<PersonId>(), name: str() }),
@@ -353,21 +438,27 @@ export const Waiting = obj({
 });
 export type Waiting = Static<typeof Waiting>;
 
-/** Message `n` on its way; null: it isn't any more. */
-export async function waiting(
-	tx: Tx,
-	{ messages, runs, outbox }: Tables,
-	{ channel, n }: { channel: ChannelId; n: number },
-): Promise<Waiting | null> {
-	const row = await tx.get(outbox, { channel, n });
+/** The first message on its way to `session`; null: there is none. One at a time, for each says what the next needn't. */
+export async function firstWaiting(tx: Tx, tables: Tables, session: SessionId): Promise<Waiting | null> {
+	const { messages, runs } = tables;
+	const [row] = await lettersOf(tx, tables, session, "waiting");
+	if (row === undefined) return null;
+	const { channel, n } = row;
 	const message = await tx.get(messages, { channel, n });
-	if (row?.state !== "waiting" || message === undefined) return null;
+	if (message === undefined) return null;
 	const root = message.root === 0 ? n : message.root;
 	const run = await tx.get(runs, { channel, root });
 	if (run === undefined) return null;
 	// by_root, from its end; the thread's first message is not under itself.
 	const unheard = query(Messages).where((each) =>
-		and(eq(each.channel, channel), eq(each.root, root), gt(each.n, run.heardUpTo), lt(each.n, n)),
+		// The session's own answers and the plugin's lines are no news to it.
+		and(
+			eq(each.channel, channel),
+			eq(each.root, root),
+			gt(each.n, run.heardUpTo),
+			lt(each.n, n),
+			eq(each.kind, "said"),
+		),
 	);
 	const newest = (
 		await tx.page(
@@ -382,6 +473,8 @@ export async function waiting(
 	let count = first === undefined ? 0 : 1;
 	for await (const _each of tx.rows(messages, unheard)) count++;
 	return {
+		channel,
+		n,
 		root,
 		session: row.session,
 		// Stored by this plugin alone, checked by the contract as it was posted.

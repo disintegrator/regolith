@@ -50,21 +50,26 @@ import {
 	cardOf,
 	couldNotStart,
 	delivered,
+	firstWaiting,
 	FollowedRun,
+	followUp,
 	forget,
 	interrupted,
 	isFull,
 	linkSession,
 	notDelivered,
+	NotTaken,
 	putRun,
 	queue,
 	runOf,
+	runToStand,
 	shut,
 	stand,
-	takenUp,
+	standsNow,
+	Stood,
+	takeAsTold,
 	tell,
 	Waiting,
-	waiting,
 } from "./run-rows.ts";
 import { Actions, Facts, type MessageRow, Messages, Outbox, Runs } from "./tables.ts";
 
@@ -84,6 +89,27 @@ export const NewMessage = obj({
 	audience: Audience,
 	answer: nullable(AnswerSpot),
 });
+
+/** What a thread is told of its session: an answer, or a line of the plugin's own. */
+const Told = obj({
+	author: Author,
+	kind: StoredKind,
+	parts: arr(SendPart),
+	audience: Audience,
+	answer: nullable(AnswerSpot),
+});
+export type Told = Static<typeof Told>;
+
+/** `notice` as a line of the plugin's in a thread. */
+export function lineOf(notice: Notice): Told {
+	return {
+		author: { kind: "plugin" },
+		kind: "notice",
+		parts: noticeParts(notice),
+		audience: "everyone",
+		answer: null,
+	};
+}
 
 /** The newest message that counts as unread: its number and time, 0 for none. */
 const Newest = obj({ n: int(), at: EpochMs });
@@ -113,19 +139,39 @@ export const ChannelStore = channelsPlugin.local("store", {
 		queue: method(obj({ ...RUN, n: int(), whenBusy: oneOf("steer", "followUp") })),
 		couldNotStart: method(obj({ ...RUN, reason: str() })),
 		/** The messages on their way, live. */
-		waiting: queries(obj({ channel: ChannelId, n: int() }), { all: obj({}) }),
-		letter: method(obj({ channel: ChannelId, n: int() }), nullable(Waiting)),
+		waiting: queries(obj({ channel: ChannelId, n: int(), session: SessionId }), { all: obj({}) }),
+		letter: method(obj({ session: SessionId }), nullable(Waiting)),
 		delivered: method(obj({ ...RUN, n: int() })),
+		/** Message `n` could not be delivered, for one of `REASONS`: the card says it, or a line in the thread. */
 		notDelivered: method(obj({ ...RUN, n: int(), reason: str() })),
+		/** Adds a person's follow-up and has it go to the run's session; or says why the run takes none. */
+		followUp: method(NewMessage, union([int(), NotTaken])),
 		/** The run of a session, for following it; null: no channel started the session. */
 		runOf: method(obj({ session: SessionId }), nullable(FollowedRun)),
 		/** The sessions whose runs are at work, or wait for a person. */
 		atWork: method(obj({}), arr(SessionId)),
 		/** Writes where a run stands; false: its worker told something newer meanwhile, and nothing was written. */
-		stand: method(obj({ session: SessionId, standing: Standing, reason: str(), told: int() }), bool()),
+		stand: method(Stood, bool()),
 		/** Writes that a run stopped, since its session is archived. */
 		shut: method(obj({ session: SessionId })),
-		takenUp: method(obj({ session: SessionId, n: int() })),
+		/**
+		 * Writes how a run came to its end and tells its thread, all at once: each of `posts` whose entry is newer than the
+		 * newest one told, in order. `answeredUpTo` 0: it did not settle. `takenUp`: the message the agent was found to
+		 * have read; 0: none. False: there are newer facts, and nothing was written.
+		 */
+		conclude: method(
+			obj({
+				session: SessionId,
+				standing: Standing,
+				reason: str(),
+				told: int(),
+				answeredUpTo: int(),
+				takenUp: int(),
+				posts: arr(obj({ entry: int(), post: Told })),
+			}),
+			bool(),
+		),
+		takeAsTold: method(obj({ session: SessionId, answeredUpTo: int(), newest: int() })),
 		/** What a session's worker told last. */
 		facts: queries(ToldFacts, { of: obj({ session: SessionId }) }),
 		tell: method(obj({ session: SessionId, incarnation: str(), now: WorkerFacts })),
@@ -187,19 +233,47 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			couldNotStart: (run, ctx) => self.tx((tx) => couldNotStart(tx, tables, run), ctx).then(none),
 			waiting: self.queries(
 				tables.outbox,
-				{ map: ({ channel, n }) => ({ channel, n }), reads: ["channel", "n"] },
+				{ map: ({ channel, n, session }) => ({ channel, n, session }), reads: ["channel", "n", "session"] },
 				// by_state
 				{ all: (_args: Record<string, never>) => query(Outbox).where((row) => eq(row.state, "waiting")) },
 			),
-			letter: (message, ctx) => self.tx((tx) => waiting(tx, tables, message), ctx),
+			letter: ({ session }, ctx) => self.tx((tx) => firstWaiting(tx, tables, session), ctx),
 			delivered: (message, ctx) => self.tx((tx) => delivered(tx, tables, message), ctx).then(none),
-			notDelivered: (message, ctx) => self.tx((tx) => notDelivered(tx, tables, message), ctx).then(none),
+			notDelivered: (message, ctx) =>
+				self.tx(async (tx) => {
+					const { channel, root, n, reason } = message;
+					const name = await notDelivered(tx, tables, message);
+					if (name === undefined) return null;
+					await addMessage(tx, tables, { channel, root, ...lineOf({ about: "undelivered", reason, n, name }) });
+					return null;
+				}, ctx),
+			followUp: (message, ctx) =>
+				self.tx(async (tx) => {
+					const { channel, root, author } = message;
+					const run = await tx.get(tables.runs, { channel, root });
+					if (run === undefined || run.standing === "gone" || author.kind !== "person") return "gone";
+					if (run.standing === "could-not-start") return "not-started";
+					const n = await addMessage(tx, tables, message);
+					if (n === 0) return "gone";
+					followUp(tx, tables, run, { n, author: { person: author.person, name: author.name } });
+					return n;
+				}, ctx),
 			runOf: ({ session }, ctx) =>
 				self.tx(async (tx) => {
 					const run = await runOf(tx, tables, session);
 					if (run === undefined) return null;
-					const { channel, root, standing, startedWith, asked, settledUpTo } = run;
-					return { channel, root, standing: standing as Standing, startedWith, asked, settledUpTo };
+					const { channel, root, standing, reason, startedWith, asked, posted, settledUpTo, handleName } = run;
+					return {
+						channel,
+						root,
+						standing: standing as Standing,
+						reason,
+						startedWith,
+						asked,
+						posted,
+						settledUpTo,
+						handleName,
+					};
 				}, ctx),
 			atWork: async (_args, ctx) => {
 				const found: SessionId[] = [];
@@ -214,7 +288,32 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			},
 			stand: (stood, ctx) => self.tx((tx) => stand(tx, tables, stood), ctx),
 			shut: ({ session }, ctx) => self.tx((tx) => shut(tx, tables, session), ctx).then(none),
-			takenUp: (message, ctx) => self.tx((tx) => takenUp(tx, tables, message), ctx).then(none),
+			conclude: ({ answeredUpTo, takenUp, posts, ...stood }, ctx) =>
+				self.tx(async (tx) => {
+					const run = await runToStand(tx, tables, stood);
+					if (run === "newer") return false;
+					if (run === "other") return true;
+					const { channel, root } = run;
+					let { posted } = run;
+					// `addMessage` reads what this transaction wrote before it.
+					for (const { entry, post } of posts) {
+						if (entry <= posted) continue;
+						await addMessage(tx, tables, { channel, root, ...post });
+						posted = entry;
+					}
+					tx.update(
+						tables.runs,
+						{ channel, root },
+						{
+							...standsNow(run, stood),
+							posted: posted === 0 ? -1 : posted,
+							settledUpTo: answeredUpTo === 0 ? run.settledUpTo : answeredUpTo,
+							asked: run.asked === takenUp ? 0 : run.asked,
+						},
+					);
+					return true;
+				}, ctx),
+			takeAsTold: (told, ctx) => self.tx((tx) => takeAsTold(tx, tables, told), ctx).then(none),
 			facts: self.queries(
 				tables.facts,
 				{ map: toldFacts, reads: ["active", "wakeAt", "open", "at", "incarnation", "told"] },

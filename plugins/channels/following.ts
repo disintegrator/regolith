@@ -3,16 +3,32 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import type { EntryRecord } from "@earendil-works/pi-roam/v1/web";
 import type { RoamError } from "../../shared/roam.ts";
+import { conclude, type Conclusion, placed } from "./answers.ts";
 import { LOOK_MS, QUIET_MS } from "./pace.ts";
-import { type FollowedRun, reasonOf } from "./run-rows.ts";
+import { type FollowedRun, isUntold, reasonOf } from "./run-rows.ts";
 import { type Known, standOf } from "./standing.ts";
+import type { Telling } from "./telling.ts";
 
 /** What there is of a session's worker: `none` while it sleeps or after it died, `failed` when it can't run. */
 export type Worker = "alive" | "none" | "failed";
 
 /** What the server sees of the session: what is known of it, or that nobody can hold it any more. */
 export type Sight = { readonly kind: "known"; readonly known: Known } | { readonly kind: "archived" };
+
+/** How a run came to its end. */
+export type End = {
+	readonly standing: "settled" | "failed" | "stopped";
+	readonly reason: string;
+	readonly told: number;
+	/** What its thread is told, in order; what it was told already is left out. */
+	readonly tell: readonly Telling[];
+	/** The newest answer read; 0: it did not settle, or gave none. */
+	readonly answeredUpTo: number;
+	/** The message that was asked last, if the agent has read it, else 0. */
+	readonly takenUp: number;
+};
 
 export class Followed extends Context.Service<
 	Followed,
@@ -22,13 +38,19 @@ export class Followed extends Context.Service<
 		readonly sights: Stream.Stream<Sight, RoamError>;
 		/** How many of `requests` are open to people now, then each change. */
 		open(requests: readonly string[]): Stream.Stream<number, RoamError>;
-		/** Whether message `n` is in the transcript. It wakes the worker. */
-		hasTaken(run: FollowedRun, n: number): Effect.Effect<boolean, RoamError>;
-		takenUp(n: number): Effect.Effect<void, RoamError>;
+		/**
+		 * The inputs and the agent's messages of the main conversation that the run hasn't come to an end with, oldest
+		 * first. It wakes the worker.
+		 */
+		heard(run: FollowedRun): Effect.Effect<readonly EntryRecord[], RoamError>;
 		/** The message that starts the run is there after all. */
 		started(run: FollowedRun): Effect.Effect<void, RoamError>;
 		/** Writes where the run stands by the `told`th facts; false: there are newer ones, and nothing was written. */
 		stand(standing: FollowedRun["standing"], reason: string, told: number): Effect.Effect<boolean, RoamError>;
+		/** Writes how the run came to its end and tells its thread, at once; false as `stand`. */
+		conclude(run: FollowedRun, end: End): Effect.Effect<boolean, RoamError>;
+		/** Takes all that was said so far as told, for a run that ended before answers were posted. */
+		takeAsTold(said: Pick<Conclusion, "answeredUpTo" | "newest">): Effect.Effect<void, RoamError>;
 		/** Writes that the run stopped, since its session is archived, whatever its worker told. */
 		readonly shut: Effect.Effect<void, RoamError>;
 		readonly worker: Effect.Effect<Worker>;
@@ -67,11 +89,13 @@ const react = Effect.fnUntraced(function* (known: Known, open: number, lookNow: 
 	const session = yield* Followed;
 	const run = yield* session.run;
 	if (run === null || run.standing === "gone") return true;
+	// Before it goes on, which would look like a run whose end is still to be told.
+	if (isUntold(run)) yield* session.takeAsTold(conclude(yield* session.heard(run)));
 	const told = known.facts?.told ?? 0;
 	if (run.standing === "starting") return true; // Delivering its message has it followed.
 	if (run.standing === "could-not-start") {
 		// The try that failed to answer may have placed the message.
-		if (told === 0 || !(yield* session.hasTaken(run, run.startedWith))) return true;
+		if (told === 0 || !placed(yield* session.heard(run), { channel: run.channel, n: run.startedWith })) return true;
 		yield* session.started(run);
 	}
 	const stand = standOf(known, open);
@@ -84,23 +108,54 @@ const react = Effect.fnUntraced(function* (known: Known, open: number, lookNow: 
 			return yield* lookAfter(told, lookNow);
 		case "failed":
 		case "stopped":
-			// Of a run that ended before the newest message was sent, or with it: the message is on its way, or waits.
-			if (!(yield* nothingAsked(run))) yield* Effect.sleep(QUIET_MS).pipe(Effect.andThen(nothingAsked(run)));
-			return yield* session.stand(stand, known.summary.reason ?? "", told);
+			// Of a run that ended before the newest message was sent, or with it: that may be about to go on.
+			yield* Effect.sleep(QUIET_MS);
+			return yield* over(stand, known.summary.reason ?? "", told);
 		case "quiet":
 			yield* Effect.sleep(QUIET_MS);
-			yield* nothingAsked(run);
-			return yield* session.stand("settled", "", told);
+			return yield* over("settled", "", told);
 	}
 });
 
-/** Whether the agent has read all that was asked of it. What it hasn't, the card says is waiting. */
-const nothingAsked = Effect.fnUntraced(function* (run: FollowedRun) {
-	if (run.asked === 0) return true;
+/** Writes the run's end and tells its thread of it. What the agent hasn't read, the card says is waiting. */
+const over = Effect.fnUntraced(function* (standing: End["standing"], reason: string, told: number) {
 	const session = yield* Followed;
-	if (!(yield* session.hasTaken(run, run.asked))) return false;
-	yield* session.takenUp(run.asked);
-	return true;
+	const run = yield* session.run;
+	if (run === null) return true;
+	const entries = yield* session.heard(run);
+	const { answer, beforeLine, line, answeredUpTo, newest } = conclude(entries);
+	const settled = standing === "settled";
+	const first = settled ? answer : beforeLine;
+	return yield* session.conclude(run, {
+		standing,
+		reason,
+		told,
+		tell: [
+			...(first === null ? [] : [first]),
+			...(settled || !line ? [] : [{ entry: newest, notice: { about: standing, reason } }]),
+		],
+		// One that failed or stopped may be told to go on in the session: the answer is still the thread's then.
+		answeredUpTo: settled ? answeredUpTo : 0,
+		takenUp: run.asked !== 0 && placed(entries, { channel: run.channel, n: run.asked }) ? run.asked : 0,
+	});
+});
+
+/** The run failed since its session has no worker that runs. */
+const workerless = Effect.fnUntraced(function* (told: number) {
+	const session = yield* Followed;
+	const run = yield* session.run;
+	if (run === null) return true;
+	// Without a worker nobody can read the transcript: whether the thread asked is all there is to go by.
+	const tell: Telling[] =
+		run.asked === 0 ? [] : [{ entry: Math.max(run.posted, 0) + 1, notice: { about: "failed", reason: "worker" } }];
+	return yield* session.conclude(run, {
+		standing: "failed",
+		reason: "worker",
+		told,
+		tell,
+		answeredUpTo: 0,
+		takenUp: 0,
+	});
 });
 
 /** Looks now and then whether the session still has a worker: one that was killed at work is started by nobody else. */
@@ -110,7 +165,7 @@ const lookAfter = Effect.fnUntraced(function* (told: number, now: boolean) {
 	for (;;) {
 		if ((yield* session.worker) !== "alive") {
 			yield* Effect.ignore(session.wake);
-			if ((yield* session.worker) === "failed" && (yield* session.stand("failed", "worker", told))) return true;
+			if ((yield* session.worker) === "failed" && (yield* workerless(told))) return true;
 		}
 		yield* Effect.sleep(LOOK_MS);
 	}
