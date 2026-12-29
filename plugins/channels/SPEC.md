@@ -252,7 +252,7 @@ Nothing else restarts a worker killed during a run. While a run is `working`, lo
 - **The standing, the reason and the handle's name come from the run**, and only the session's name from `useWorkspace(session, ["info"])`. That starts no worker, and it is never stored. `SessionMark` isn't used: it draws nothing when idle, and the run says it all.
 - **Under the standing**, a line for each thing: how many questions are open, when it goes on, why it failed or stopped, and that a message is waiting.
 - **When it goes on:** a wake less than a minute away is Pi trying a request again, "It will try again." A later one is a time the agent waits for, "It waits until 22:19."
-- **Why:** `reason` is one of the plugin's own codes (`REASONS`) or Pi Roam's code for a failed answer, which `useFailureWords` puts into words. For one it doesn't know, "Its session says why."
+- **Why:** `reason` is one of the plugin's own codes (`REASONS`) or Pi Roam's code for a failed answer, which `useFailureWords` puts into words. **It is read by the standing:** `interrupted` is ours on a run that could not start, and Pi Roam's on a failed one, cut off while the model answered. `worker` is ours on a failed run alone, `archived` on one that stopped or could not start. For a failed run's code that nobody knows, "Its session says why."
 - **An archived session** is a stopped run with that reason. A removed one is gone: no link.
 - **Try again** shows on a run that could not start, to the author of its message alone: it goes out in their name.
 - **A reader without a role on the session** sees "Its session is not available to you.", and no name.

@@ -84,14 +84,22 @@ const ICONS: Readonly<Record<Standing, ReactNode>> = {
 	gone: <CloseIcon />,
 };
 
-const REASON_WORDS = {
-	interrupted: "whyInterrupted",
-	refused: "whyRefused",
-	"no-send": "whyNoSend",
-	unreachable: "whyUnreachable",
-	archived: "whyArchived",
-	worker: "whyWorker",
-} as const satisfies Record<Reason, string>;
+/**
+ * The words of the plugin's own reasons, by the standing they are given for: Pi Roam has codes of the same name, such as
+ * `interrupted` for a run cut off while the model answered.
+ */
+const REASON_WORDS: Readonly<Partial<Record<Standing, Readonly<Partial<Record<Reason, OurWords>>>>>> = {
+	"could-not-start": {
+		interrupted: "whyInterrupted",
+		refused: "whyRefused",
+		"no-send": "whyNoSend",
+		unreachable: "whyUnreachable",
+		archived: "whyArchived",
+	},
+	failed: { worker: "whyWorker" },
+	stopped: { archived: "whyArchived" },
+};
+type OurWords = "whyInterrupted" | "whyRefused" | "whyNoSend" | "whyUnreachable" | "whyArchived" | "whyWorker";
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
@@ -99,7 +107,8 @@ const DAY_MS = 86_400_000;
 /** What the card says under its standing, a line for each thing. */
 function useDetails({ standing, reason, questions, wakesAt, waiting }: Run): readonly string[] {
 	const { t } = useMessages(messages);
-	const ours = REASONS.find((each) => each === reason);
+	const known = REASONS.find((each) => each === reason);
+	const ours = known === undefined ? undefined : REASON_WORDS[standing]?.[known];
 	const failure = useFailureWords(ours === undefined && standing === "failed" ? { reason } : undefined);
 	const lines: string[] = [];
 	if (questions > 0) lines.push(t("runQuestions", questions));
@@ -115,7 +124,7 @@ function useDetails({ standing, reason, questions, wakesAt, waiting }: Run): rea
 					),
 		);
 	}
-	if (ours !== undefined) lines.push(t(REASON_WORDS[ours]));
+	if (ours !== undefined) lines.push(t(ours));
 	else if (standing === "failed") lines.push(failure ?? t("runFailedWhy"));
 	if (waiting) lines.push(t("runWaiting"));
 	return lines;

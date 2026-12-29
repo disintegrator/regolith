@@ -72,6 +72,23 @@ it("says where the work stands, and why", async () => {
 	assert.deepEqual(await words(page, { standing: "gone" }), ["The session is gone"]);
 });
 
+it("reads a reason by its standing: a run cut off at work is not one that never started", async () => {
+	const page = await componentPage({ facets: FACETS });
+	assert.deepEqual(await words(page, { standing: "failed", reason: "interrupted" }), [
+		"Failed",
+		"Interrupted while the model answered",
+	]);
+	assert.deepEqual(await words(page, { standing: "failed", reason: "worker" }), [
+		"Failed",
+		"The session can't run: its process doesn't start.",
+	]);
+	assert.deepEqual(await words(page, { standing: "stopped", reason: "interrupted" }), ["Stopped"]);
+	assert.deepEqual(await words(page, { standing: "could-not-start", reason: "archived" }), [
+		"Couldn't start",
+		"The session is archived.",
+	]);
+});
+
 it("offers another try to the author of the message alone", async () => {
 	const page = await componentPage({ facets: FACETS });
 	const tried: number[] = [];
