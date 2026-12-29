@@ -52,6 +52,16 @@ export type AnswerSpot = Static<typeof AnswerSpot>;
 export const MessageKind = oneOf("said", "answer", "notice");
 export type MessageKind = Static<typeof MessageKind>;
 
+/**
+ * What a line of the plugin's own says, in codes: the page has the words. `failed` and `stopped`: the thread's work did,
+ * for a reason as `RunCard`'s. `undelivered`: message `n` of `name` did not reach the session, for one of `REASONS`.
+ */
+export const Notice = union([
+	obj({ about: oneOf("failed", "stopped"), reason: str() }),
+	obj({ about: lit("undelivered"), reason: str(), n: int({ min: 1 }), name: str() }),
+]);
+export type Notice = Static<typeof Notice>;
+
 const MESSAGE = {
 	/** Its number in the channel, from 1, rising. */
 	n: int({ min: 1 }),
@@ -59,11 +69,17 @@ const MESSAGE = {
 	root: int({ min: 0 }),
 	author: Author,
 	kind: MessageKind,
-	/** The composer's parts. None: an answer given as a link alone. */
+	/** The composer's parts, or an answer's Markdown as one text. None: an answer given as a link alone, or a notice. */
 	parts: arr(SendPart),
+	/** Of an answer: `details` when it is folded, its first paragraph shown; `everyone` when it is given whole. */
 	audience: Audience,
 	at: EpochMs,
+	/** Where an answer is in its session; null for every other message. */
 	answer: nullable(AnswerSpot),
+	/** Whether an answer goes on in its session: it was too long for the channel. */
+	cut: bool(),
+	/** What a notice says; null for every other message. */
+	notice: nullable(Notice),
 };
 
 export const Message = obj(MESSAGE);
@@ -114,6 +130,11 @@ export const RunCard = obj({
 	waiting: bool(),
 });
 export type RunCard = Static<typeof RunCard>;
+
+/** Whether a reply that names the run's own handle reaches its session, for those who may send there. */
+export function takesReplies({ standing, reason }: Pick<RunCard, "standing" | "reason">): boolean {
+	return standing !== "could-not-start" && standing !== "gone" && !(standing === "stopped" && reason === "archived");
+}
 
 /**
  * The plugin's own reasons. A run could not start: the server or the call making it ended in between (`interrupted`), Pi

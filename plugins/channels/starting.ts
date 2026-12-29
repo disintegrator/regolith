@@ -75,7 +75,7 @@ const refuseReply = Effect.fnUntraced(function* (run: RunCard, handle: HandleId)
 			? messages.message("sessionGone")
 			: run.standing === "could-not-start"
 				? messages.message("tryFromCard")
-				: messages.message("continueInSession");
+				: messages.message("stillStarting");
 	return yield* refusal("channels: this thread has a run", { message: words });
 });
 

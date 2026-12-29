@@ -206,7 +206,7 @@ it("in a thread that has a run, a handle is refused, and words without one are t
 	const root = await post([r.at(builder), " go"]);
 	await stands(root, "settled");
 	await stored(channel, () => post([r.at(reviewer), " look"], { root }), "invalid", "otherHandle");
-	await stored(channel, () => post([r.at(builder), " and that"], { root }), "invalid", "continueInSession");
+	await stored(channel, () => post([r.at(builder), " and that"], { root }), "invalid", "stillStarting");
 	assert.equal(await post(["Thanks!"], { root }), root + 1);
 });
 

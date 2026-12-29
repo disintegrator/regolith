@@ -11,6 +11,7 @@ import {
 	type FacetHost,
 	gt,
 	int,
+	lit,
 	method,
 	nullable,
 	obj,
@@ -24,6 +25,7 @@ import {
 	type StoreSelf,
 	str,
 	type Tx,
+	union,
 } from "@earendil-works/pi-roam/v1";
 import { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -33,6 +35,7 @@ import {
 	ChannelId,
 	Message,
 	MessageKind,
+	type Notice,
 	RunCard,
 	Standing,
 	TopMessage,
@@ -68,11 +71,15 @@ import { Actions, Facts, type MessageRow, Messages, Outbox, Runs } from "./table
 /** The audiences whose messages count as unread. */
 const COUNTED = ["everyone", "details"] satisfies Audience[];
 
+/** A message's kind as it is kept: an answer that goes on in its session is one of its own. */
+export const StoredKind = union([MessageKind, lit("cut-answer")]);
+
 export const NewMessage = obj({
 	channel: ChannelId,
 	root: int(),
 	author: Author,
-	kind: MessageKind,
+	kind: StoredKind,
+	/** Of a notice: its codes, in the order `noticeParts` puts them. */
 	parts: arr(SendPart),
 	audience: Audience,
 	answer: nullable(AnswerSpot),
@@ -355,9 +362,24 @@ function inThread(channel: ChannelId, root: number) {
 		.orderBy((row) => row.n, "desc");
 }
 
-/** A stored message as the contract has it: `add` alone writes one, checked by the contract's own schemas. */
-function shown({ n, root, author, kind, parts, audience, at, answer }: Pick<MessageRow, (typeof SHOWN)[number]>) {
-	return { n, root, author, kind, parts, audience, at, answer } as Message;
+/** `notice` as the parts of a message: a column of its own would need a new version of the table. */
+export function noticeParts(notice: Notice): string[] {
+	const { about, reason } = notice;
+	return about === "undelivered" ? [about, reason, String(notice.n), notice.name] : [about, reason];
+}
+
+function noticeIn([about, reason, n, name]: readonly unknown[]): Notice {
+	// Written by `noticeParts` alone.
+	return (about === "undelivered" ? { about, reason, n: Number(n), name } : { about, reason }) as Notice;
+}
+
+/** A stored message as the contract has it: this plugin alone writes one, checked by the contract's own schemas. */
+function shown(row: Pick<MessageRow, (typeof SHOWN)[number]>) {
+	const { n, root, author, audience, at, answer } = row;
+	const cut = row.kind === "cut-answer";
+	const notice = row.kind === "notice" ? noticeIn(row.parts) : null;
+	const [kind, parts] = [cut ? "answer" : row.kind, notice === null ? row.parts : []];
+	return { n, root, author, kind, parts, audience, at, answer, cut, notice } as Message;
 }
 
 function shownAtTop(row: Pick<MessageRow, (typeof SHOWN)[number] | "replies">): TopMessage {
