@@ -18,6 +18,7 @@ import {
 	AddIcon,
 	AddThing,
 	ErrorLine,
+	InboxIcon,
 	Menu,
 	useAction,
 	useHeldEach,
@@ -78,14 +79,27 @@ const ChannelItem = memo(function ChannelItem({ row, model }: { readonly row: Ra
 	);
 });
 
-/** The end of a channel's row, in the group and wherever else the sidebar lists it: which one it is, and its dot. */
+/** The end of a channel's row, in the group and wherever else the sidebar lists it: which one it is, what waits, and its dot. */
 export function ChannelRowEnd({ row }: { readonly row: RailRow }) {
 	const reading = useReading(row.kind === "thing" ? row.thing : "");
 	const which = row.kind === "thing" ? row.kindTitle : undefined;
 	return (
 		<span className={styles.end}>
 			{which === undefined ? null : <span className={styles.which}>{which}</span>}
+			{reading === undefined || reading.needsYou === 0 ? null : <NeedsYou count={reading.needsYou} />}
 			{reading !== undefined && isUnread(reading) ? <SessionMark status="unread" /> : null}
+		</span>
+	);
+}
+
+/** Sessions of the channel wait for a person: a number, where what is unread is a dot. */
+function NeedsYou({ count }: { readonly count: number }) {
+	const { t } = useMessages(messages);
+	const words = t("waitsForPeople", count);
+	return (
+		<span aria-label={words} className={styles.needsYou} data-needs-you={count} role="img" title={words}>
+			<InboxIcon />
+			{count}
 		</span>
 	);
 }

@@ -1,0 +1,170 @@
+// The card of a thread's work, on the thread's first message: where the work stands, and the way into its session. The
+// standing is the run's. The session's name is read from the session itself, so whoever may not open it learns none, and
+// no worker starts for it.
+import { Button } from "@earendil-works/elanor-react";
+import type { Context, SessionId } from "@earendil-works/pi-roam/v1";
+import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
+import {
+	CloseIcon,
+	ErrorIcon,
+	ErrorLine,
+	InboxIcon,
+	StopCircleIcon,
+	TaskAltIcon,
+	useAction,
+	useLinks,
+	useMe,
+	useMessages,
+	useWorkspace,
+	WarningIcon,
+} from "@earendil-works/pi-roam/v1/web";
+import { useFailureWords } from "@earendil-works/pi-roam/v1/web/sessions";
+import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
+import { memo, type ReactNode, useId } from "react";
+import { type Reason, REASONS, type RunCard as Run, type Standing } from "./contract.ts";
+import { msUntil } from "./message-time.ts";
+import { messages } from "./messages.ts";
+import styles from "./run-card.module.css";
+
+/** Tries the run of thread `root` again. */
+export type Retry = (root: number, ctx: Context) => Promise<unknown>;
+
+export const RunCard = memo(function RunCard({
+	run,
+	retry,
+}: {
+	readonly run: Run;
+	readonly retry?: Retry | undefined;
+}) {
+	const { t } = useMessages(messages);
+	const heading = useId();
+	const { standing, session } = run;
+	const details = useDetails(run);
+	return (
+		<section aria-labelledby={heading} className={styles.card} data-run={standing}>
+			<div className={styles.line}>
+				<span aria-hidden="true" className={styles.icon}>
+					{ICONS[standing]}
+				</span>
+				<span className={styles.standing} id={heading} role="status">
+					{t(WORDS[standing])}
+				</span>
+				<span className={styles.handle}>{`@${run.handle.name}`}</span>
+			</div>
+			{details.map((line) => (
+				<p className={styles.detail} key={line}>
+					{line}
+				</p>
+			))}
+			{session === null || standing === "gone" ? null : <SessionLink session={session} />}
+			{standing === "could-not-start" && retry !== undefined ? <TryAgain retry={retry} run={run} /> : null}
+		</section>
+	);
+});
+
+const WORDS = {
+	starting: "runStarting",
+	working: "runWorking",
+	"needs-you": "runNeedsYou",
+	settled: "runSettled",
+	failed: "runFailed",
+	stopped: "runStopped",
+	"could-not-start": "runCouldNotStart",
+	gone: "runGone",
+} as const satisfies Record<Standing, string>;
+
+const ICONS: Readonly<Record<Standing, ReactNode>> = {
+	starting: <WorkingMark working />,
+	working: <WorkingMark working />,
+	"needs-you": <InboxIcon />,
+	settled: <TaskAltIcon />,
+	failed: <ErrorIcon />,
+	stopped: <StopCircleIcon />,
+	"could-not-start": <WarningIcon />,
+	gone: <CloseIcon />,
+};
+
+const REASON_WORDS = {
+	interrupted: "whyInterrupted",
+	refused: "whyRefused",
+	"no-send": "whyNoSend",
+	unreachable: "whyUnreachable",
+	archived: "whyArchived",
+	worker: "whyWorker",
+} as const satisfies Record<Reason, string>;
+
+const MINUTE_MS = 60_000;
+const DAY_MS = 86_400_000;
+
+/** What the card says under its standing, a line for each thing. */
+function useDetails({ standing, reason, questions, wakesAt, waiting }: Run): readonly string[] {
+	const { t } = useMessages(messages);
+	const ours = REASONS.find((each) => each === reason);
+	const failure = useFailureWords(ours === undefined && standing === "failed" ? { reason } : undefined);
+	const lines: string[] = [];
+	if (questions > 0) lines.push(t("runQuestions", questions));
+	if (wakesAt !== null && standing === "working") {
+		// A wake that is near is Pi trying a request again; one further off, the agent waiting for a time.
+		const left = msUntil(wakesAt);
+		lines.push(
+			left < MINUTE_MS
+				? t("runRetries")
+				: t(
+						left < DAY_MS ? "runWaitsUntil" : left < 7 * DAY_MS ? "runWaitsUntilDay" : "runWaitsUntilDate",
+						wakesAt,
+					),
+		);
+	}
+	if (ours !== undefined) lines.push(t(REASON_WORDS[ours]));
+	else if (standing === "failed") lines.push(failure ?? t("runFailedWhy"));
+	if (waiting) lines.push(t("runWaiting"));
+	return lines;
+}
+
+const INFO = ["info"] as const;
+
+/** The session by its name, a link to it; for who has no role there, that it isn't available. */
+function SessionLink({ session }: { readonly session: SessionId }) {
+	const { t } = useMessages(messages);
+	const links = useLinks();
+	const held = useWorkspace(session, INFO);
+	if (held.kind === "loading") return <p className={styles.detail} data-run-session="loading" />;
+	if (held.kind === "failed") return <ErrorLine text={held.error} />;
+	if (held.kind === "unavailable")
+		return (
+			<p className={styles.detail} data-run-session="unavailable">
+				{t("sessionUnavailable")}
+			</p>
+		);
+	return (
+		<a
+			className={styles.session}
+			data-run-session="ready"
+			href={links.href({ kind: "workspace", workspace: session }, { kind: "app", app: CodingApp })}
+		>
+			{held.held.data.info.name || t("openSession")}
+		</a>
+	);
+}
+
+/** For the author of the message that started it: it goes out in their name. */
+function TryAgain({ run, retry }: { readonly run: Run; readonly retry: Retry }) {
+	const { t } = useMessages(messages);
+	const me = useMe();
+	const action = useAction();
+	if (me?.kind !== "person" || me.person !== run.startedBy.person) return null;
+	return (
+		<>
+			<Button
+				data-run-retry=""
+				density="compact"
+				hierarchy="secondary"
+				onClick={() => void action.run((ctx) => retry(run.root, ctx))}
+				pending={action.pending}
+			>
+				{t("retry")}
+			</Button>
+			<ErrorLine text={action.error} />
+		</>
+	);
+}

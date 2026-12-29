@@ -6,9 +6,10 @@ import { PersonInitial } from "@earendil-works/pi-roam/v1/web/chrome";
 import { type MessageSender, SenderLine } from "@earendil-works/pi-roam/v1/web/transcript";
 import { memo, useMemo } from "react";
 import styles from "./channel.module.css";
-import type { Author, Message, TopMessage } from "./contract.ts";
+import type { Author, Message, RunCard as Run, TopMessage } from "./contract.ts";
 import { useMessageTime } from "./message-time.ts";
 import { messages } from "./messages.ts";
+import { type Retry, RunCard } from "./run-card.tsx";
 import { Said } from "./said.tsx";
 
 /** A message's key in its list. */
@@ -39,6 +40,8 @@ export const MessageRow = memo(function MessageRow({
 	shown,
 	replies,
 	onOpen,
+	run,
+	retry,
 }: {
 	readonly message: Message | TopMessage;
 	readonly workspace: WorkspaceId;
@@ -47,6 +50,9 @@ export const MessageRow = memo(function MessageRow({
 	/** How many replies its thread has; left out: it isn't said, and nothing opens the thread. */
 	readonly replies?: number | undefined;
 	readonly onOpen?: ((n: number) => void) | undefined;
+	/** The work of the thread this message is the first of. */
+	readonly run?: Run | undefined;
+	readonly retry?: Retry | undefined;
 }) {
 	const { t } = useMessages(messages);
 	const time = useMessageTime()(message.at);
@@ -75,6 +81,7 @@ export const MessageRow = memo(function MessageRow({
 					)}
 				</div>
 				<Said parts={message.parts} where={where} />
+				{run === undefined ? null : <RunCard retry={retry} run={run} />}
 				{replies === undefined || replies === 0 || onOpen === undefined ? null : (
 					<Button
 						aria-label={t("repliesTo", replies, name)}

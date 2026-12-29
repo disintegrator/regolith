@@ -4,6 +4,6 @@
 	"version": "0.1.0",
 	"title": "Channels",
 	"icon": "forum",
-	"requires": ["pi.chrome", "pi.coding", "pi.mentions", "pi.sessions", "pi.transcript"],
+	"requires": ["pi.chrome", "pi.coding", "pi.mentions", "pi.prompt", "pi.providers", "pi.sessions", "pi.transcript"],
 	"description": "Channels in a project or in Global, where people and agents talk in threads and hand work to sessions."
 }

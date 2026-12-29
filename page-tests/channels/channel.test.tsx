@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT, ChordError, contribute, defineFacet, MyMarks } from "@earendil-works/pi-roam/v1";
 import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
-import { navigate, PageConnection } from "@earendil-works/pi-roam/v1/web";
+import { navigate, PageConnection, ThingPart } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { ChannelKind, ChannelView, PAGE, ReadUpTo } from "../../plugins/channels/contract.ts";
 import facet from "../../plugins/channels/web.tsx";
@@ -126,4 +126,19 @@ it("writes a mark the connection took down with it again once it is back, and sa
 	await page.loaded();
 	connection.set("connected");
 	await waitFor(() => assert.deepEqual(marked(page), [2, 2]));
+});
+
+it("lets an Editor set how many sessions may work at once, and shows it to others", async () => {
+	const page = await componentPage({ facets: FACETS });
+	const channel = await page.make(ChannelKind, { name: "general" });
+	page.render(<ThingPart part="Settings" thing={channel} workspace={page.team} />);
+	const cap = () => document.querySelector("[data-channel-cap]")?.textContent ?? "";
+	await waitFor(() => assert.match(cap(), /5$/));
+	await page.user.click(document.querySelector("[data-channel-cap] button, button[data-channel-cap]")!);
+	await page.user.click(await page.screen.findByRole("menuitemradio", { name: "10" }));
+	await waitFor(() => assert.match(cap(), /10$/));
+	await page.setRole("participant");
+	await page.loaded();
+	assert.match(cap(), /10$/);
+	assert.ok(document.querySelector("[data-channel-cap] button, button[data-channel-cap]") === null);
 });

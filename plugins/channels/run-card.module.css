@@ -1,0 +1,75 @@
+/* A thread's work on its first message. */
+.card {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	box-sizing: border-box;
+	inline-size: fit-content;
+	min-inline-size: min(16rem, 100%);
+	max-inline-size: 100%;
+	margin-block: var(--semantic-dimension-space-gap-small);
+	padding-block: var(--semantic-dimension-space-padding-small);
+	padding-inline: var(--semantic-dimension-space-padding-medium);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+/* It asks for the reader: the one card that stands out. */
+.card[data-run="needs-you"] {
+	border-color: var(--semantic-color-border-information);
+}
+
+.line {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	max-inline-size: 100%;
+	min-block-size: var(--semantic-dimension-size-small);
+}
+
+.icon {
+	display: inline-flex;
+	flex: none;
+	color: var(--semantic-color-icon-secondary);
+}
+
+.icon > svg {
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.card[data-run="needs-you"] .icon {
+	color: var(--semantic-color-icon-information);
+}
+
+.card:is([data-run="failed"], [data-run="could-not-start"]) .icon {
+	color: var(--semantic-color-icon-negative);
+}
+
+.standing {
+	flex: none;
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+.handle {
+	overflow: hidden;
+	min-inline-size: 0;
+	color: var(--semantic-color-text-secondary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.detail {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.session {
+	max-inline-size: 100%;
+	color: var(--semantic-color-text-link, var(--semantic-color-text-information));
+	overflow-wrap: anywhere;
+}

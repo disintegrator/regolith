@@ -5,15 +5,22 @@ import * as Predicate from "effect/Predicate";
 import { useCallback, useSyncExternalStore } from "react";
 import { ReadUpTo } from "./contract.ts";
 
-/** What a list's row says of a channel: its newest message that counts, and how far the reader has read (0: not at all). */
-export type Reading = { readonly newest: number; readonly readUpTo: number };
+/**
+ * What a list's row says of a channel: its newest message that counts, how far the reader has read (0: not at all), and
+ * how many of its sessions wait for a person.
+ */
+export type Reading = { readonly newest: number; readonly readUpTo: number; readonly needsYou: number };
 
 export function readingOf({ summary, marks }: Pick<SelectionRow, "summary" | "marks">): Reading {
-	return { newest: numberIn(summary?.["newest"]), readUpTo: numberIn(marks[ReadUpTo.name]) };
+	return {
+		newest: numberIn(summary?.["newest"]),
+		readUpTo: numberIn(marks[ReadUpTo.name]),
+		needsYou: numberIn(summary?.["needsYou"]),
+	};
 }
 
 /** A channel never opened has no mark, so all it holds is unread; an empty one has nothing to read. */
-export function isUnread({ newest, readUpTo }: Reading): boolean {
+export function isUnread({ newest, readUpTo }: Pick<Reading, "newest" | "readUpTo">): boolean {
 	return newest > readUpTo;
 }
 
@@ -41,7 +48,10 @@ export function useReading(channel: string): Reading | undefined {
  * How far the reader has read once they saw the end of one thread: to its newest message, if every message they hadn't
  * seen is in it. Otherwise the channel stays unread (0): the rest is still to be read.
  */
-export function readByThread({ newest, readUpTo }: Reading, numbers: readonly number[]): number {
+export function readByThread(
+	{ newest, readUpTo }: Pick<Reading, "newest" | "readUpTo">,
+	numbers: readonly number[],
+): number {
 	// A channel's numbers have no gaps, so counting is enough.
 	const seen = numbers.filter((n) => n > readUpTo && n <= newest);
 	return seen.length === newest - readUpTo ? newest : 0;

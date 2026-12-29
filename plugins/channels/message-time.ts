@@ -30,3 +30,7 @@ export function useMessageTime(): (at: number) => { readonly label: string; read
 function dayStart(date: Date): number {
 	return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 }
+
+export function msUntil(at: number): number {
+	return at - Date.now();
+}

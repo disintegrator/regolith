@@ -1,16 +1,16 @@
 // The handles a channel's composer offers after `@`: those of its place and of the places above it. Their mention is
 // Pi Roam's own of a thing, but not its source of them, which offers them in every composer.
 import type { FacetSelf } from "@earendil-works/pi-roam/v1";
-import { rankLabel, type ThingSubject, thingMentionType } from "@earendil-works/pi-roam/v1/mentions";
+import { rankLabel, type ThingSubject } from "@earendil-works/pi-roam/v1/mentions";
 import { SmartToyIcon, type Target, useLocate, useNames, useThings } from "@earendil-works/pi-roam/v1/web";
 import { mentionType, type SourceProps } from "@earendil-works/pi-roam/v1/web/mentions";
 import { useContext, useEffect, useMemo } from "react";
-import { HandleKind } from "./contract.ts";
+import { HandleKind, HandleMention } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { type Composing, ComposingContext } from "./people-mention.tsx";
 
 export function registerHandles(self: FacetSelf): void {
-	mentionType(self, thingMentionType(HandleKind), {
+	mentionType(self, HandleMention, {
 		title: messages.message("handles"),
 		icon: SmartToyIcon,
 		source: HandleSource,

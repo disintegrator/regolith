@@ -20,19 +20,20 @@ import {
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import styles from "./channel.module.css";
-import { ChannelKind, type Message, Thread, type TopMessage } from "./contract.ts";
+import { ChannelKind, type Message, type RunCard, Thread, type TopMessage } from "./contract.ts";
 import { useMarkSeen } from "./mark-seen.ts";
 import { MessageList, type MessageListHandle } from "./message-list.tsx";
 import { keyOf, MessageRow, numberOf } from "./message-row.tsx";
 import { messages } from "./messages.ts";
 import { asPeople, ComposingContext } from "./people-mention.tsx";
+import type { Retry } from "./run-card.tsx";
 import type { Spot } from "./spot-route.ts";
 import { readByThread, useReading } from "./unread.ts";
 
 /** The view itself reads nothing: each level holds what it shows, so a link to a thread loads no top level. */
 export const CHANNEL_READ = [] as const;
-const TOP_READ = ["messages"] as const;
-const THREAD_READ = ["first", "replies"] as const;
+const TOP_READ = ["messages", "runs"] as const;
+const THREAD_READ = ["first", "run", "replies"] as const;
 
 /** Files are left out: outside a session the composer keeps them for one the message would start. */
 const SLOTS: readonly ComposerPart["slot"][] = ["suggestions"];
@@ -78,7 +79,7 @@ function TopLevel(props: ViewProps & { readonly onOpen: (n: number) => void }) {
 			) : top.kind === "failed" ? (
 				<Failed error={top.error} />
 			) : (
-				<TopMessages {...props} messages={top.held.data.messages} />
+				<TopMessages {...props} messages={top.held.data.messages} runs={top.held.data.runs.rows} />
 			)}
 		</div>
 	);
@@ -90,7 +91,12 @@ function TopMessages({
 	thing,
 	onOpen,
 	messages: { rows: newestFirst, moreAfter },
-}: ViewProps & { readonly onOpen: (n: number) => void; readonly messages: Rows<TopMessage> }) {
+	runs,
+}: ViewProps & {
+	readonly onOpen: (n: number) => void;
+	readonly messages: Rows<TopMessage>;
+	readonly runs: readonly RunCard[];
+}) {
 	const { t } = useMessages(messages);
 	const rows = useMemo(() => newestFirst.toReversed(), [newestFirst]);
 	const [atEnd, setAtEnd] = useState(false);
@@ -99,11 +105,21 @@ function TopMessages({
 	const newest = Math.max(reading?.newest ?? 0, rows.at(-1)?.n ?? 0);
 	const visible = useVisible();
 	const markError = useMarkSeen(workspace, thing, atEnd && visible ? newest : 0);
+	const runOf = useMemo(() => new Map(runs.map((run) => [run.root, run])), [runs]);
+	const retry = useRetry(held);
 	const renderRow = useCallback(
 		(message: TopMessage) => (
-			<MessageRow message={message} onOpen={onOpen} replies={message.replies} shown={false} workspace={workspace} />
+			<MessageRow
+				message={message}
+				onOpen={onOpen}
+				replies={message.replies}
+				retry={retry}
+				run={runOf.get(message.n)}
+				shown={false}
+				workspace={workspace}
+			/>
 		),
-		[onOpen, workspace],
+		[onOpen, retry, runOf, workspace],
 	);
 	return (
 		<Conversation
@@ -160,7 +176,7 @@ function OpenThread(props: ViewProps & { readonly spot: NonNullable<Spot>; reado
 			body = <Failed error={thread.error} />;
 			break;
 		case "ready": {
-			const { first, replies } = thread.held.data;
+			const { first, run, replies } = thread.held.data;
 			body =
 				first === null ? (
 					<Line>{t("threadGone")}</Line>
@@ -168,6 +184,7 @@ function OpenThread(props: ViewProps & { readonly spot: NonNullable<Spot>; reado
 					<ThreadMessages
 						{...props}
 						first={first}
+						run={run ?? undefined}
 						more={thread.held.plain.more}
 						replies={replies}
 						screen={screen}
@@ -194,12 +211,14 @@ function ThreadMessages({
 	thing,
 	spot,
 	first,
+	run,
 	replies,
 	more,
 	screen,
 }: ViewProps & {
 	readonly spot: NonNullable<Spot>;
 	readonly first: TopMessage;
+	readonly run: RunCard | undefined;
 	readonly replies: Rows<Message>;
 	readonly more: More;
 	readonly screen: string;
@@ -212,6 +231,7 @@ function ThreadMessages({
 	const seen =
 		reading !== undefined && atEnd && visible ? readByThread(reading, [first.n, ...rows.map(({ n }) => n)]) : 0;
 	const markError = useMarkSeen(workspace, thing, seen);
+	const retry = useRetry(held);
 	const renderRow = useCallback(
 		(message: Message) => <MessageRow message={message} shown={message.n === spot.n} workspace={workspace} />,
 		[spot.n, workspace],
@@ -222,7 +242,7 @@ function ThreadMessages({
 	);
 	return (
 		<Conversation
-			above={<MessageRow message={first} shown={false} workspace={workspace} />}
+			above={<MessageRow message={first} retry={retry} run={run} shown={false} workspace={workspace} />}
 			canWrite={held.can.write !== undefined}
 			held={held}
 			label={t("threadMessages")}
@@ -241,6 +261,12 @@ function ThreadMessages({
 			workspace={workspace}
 		/>
 	);
+}
+
+/** Tries a run again; none for a reader who may not post. */
+function useRetry(held: ViewProps["held"]): Retry | undefined {
+	const { write } = held.can;
+	return useMemo(() => write && ((root, ctx) => write.tryAgain({ root }, ctx)), [write]);
 }
 
 type Rows<Row> = { readonly rows: readonly Row[]; readonly moreAfter: boolean };

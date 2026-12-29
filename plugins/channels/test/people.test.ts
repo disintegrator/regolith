@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { setRowFacts, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	DESKTOP,
 	type OpenedPage,
@@ -14,7 +15,7 @@ import {
 	thingsStore,
 	type Viewport,
 } from "@earendil-works/pi-roam/v1/testing";
-import { type ChannelId, HandleKind, MESSAGE_BYTES_MAX } from "../contract.ts";
+import { type ChannelId, ChannelKind, HandleKind, MESSAGE_BYTES_MAX } from "../contract.ts";
 import { ChannelStore } from "../store.ts";
 import { dotted, FIELD, GROUP, inView, is, isNot, message, rowOf } from "./page.ts";
 import { PLUGINS, world } from "./world.ts";
@@ -120,6 +121,26 @@ describe("the Channels group", () => {
 		await browser.wait(is(rowOf(later)));
 		assert.equal(await browser.evaluate("globalThis.dots"), 0);
 		assert.equal(await browser.evaluate(dotted(channel)), false);
+		assert.deepEqual(browser.errors, []);
+	});
+
+	it("says that work waits for a person, in words and beside the unread dot", async () => {
+		const { page, browser, home, give, mia, project, channel, say, asServer } = await asMia();
+		await give(mia, project, "viewer");
+		await say("One");
+		await asServer(async (ctx) =>
+			setRowFacts(
+				await ctx.get(Things, {}),
+				ChannelKind,
+				{ row: channel, summary: { newest: 1, needsYou: 2 } },
+				ctx,
+			),
+		);
+		await page.open(home);
+		await browser.wait(dotted(channel));
+		const mark = `document.querySelector('${rowOf(channel)}').closest("li").querySelector("[data-needs-you]")`;
+		assert.equal(await browser.evaluate(`${mark}.getAttribute("aria-label")`), "2 sessions wait for a person");
+		assert.equal(await browser.evaluate(`${mark}.innerText.trim()`), "2");
 		assert.deepEqual(browser.errors, []);
 	});
 
