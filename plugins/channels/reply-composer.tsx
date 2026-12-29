@@ -16,8 +16,10 @@ import * as Predicate from "effect/Predicate";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styles from "./channel.module.css";
 import { type ChannelId, HandleMention, type RunCard, takesReplies } from "./contract.ts";
+import { useHome } from "./home.ts";
 import { messages } from "./messages.ts";
 import { asPeople, ComposingContext } from "./people-mention.tsx";
+import { asPlaces, placeOf } from "./project-mention.tsx";
 
 /** Files are left out: outside a session the composer keeps them for one the message would start. */
 const SLOTS: readonly ComposerPart["slot"][] = ["suggestions"];
@@ -51,10 +53,15 @@ export function ReplyComposer({
 	const session = run?.session ?? null;
 	const takes = run !== undefined && takesReplies(run);
 	// The same element while nothing in it changes: a new one draws the whole composer again.
+	const isGlobal = useHome(workspace, channel)?.isGlobal === true;
 	const header = useMemo(
 		() =>
-			handle === undefined ? undefined : <ReplyTo {...{ workspace, handle, name, session, takes, sent, clear }} />,
-		[clear, handle, name, sent, session, takes, workspace],
+			handle !== undefined ? (
+				<ReplyTo {...{ workspace, handle, name, session, takes, sent, clear }} />
+			) : isGlobal ? (
+				<StartsIn />
+			) : undefined,
+		[clear, handle, isGlobal, name, sent, session, takes, workspace],
 	);
 	return (
 		<ComposingContext value={composing}>
@@ -64,7 +71,7 @@ export function ReplyComposer({
 				placeholder={placeholder}
 				ref={composer}
 				send={async (parts, _how, ctx) => {
-					await post(asPeople(parts), ctx);
+					await post(asPlaces(asPeople(parts)), ctx);
 					setSent((before) => before + 1);
 					onSent();
 				}}
@@ -77,6 +84,30 @@ export function ReplyComposer({
 
 /** What is written: words, and chips, of which only mentions have a type. */
 type Written = readonly (string | { readonly kind: string; readonly type?: string; readonly subject?: unknown })[];
+
+/**
+ * In a Global channel, once a handle is there: that the work needs one project to start in, and that everyone reads which.
+ * Whether the place named is a project, and one the writer may start work in, the server says.
+ */
+function StartsIn() {
+	const { t } = useMessages(messages);
+	const says = Composer.useValue<MentionChip, string>((value) => {
+		if (!value.some((each) => isHandle(each))) return "";
+		const places = new Map<WorkspaceId, string>();
+		for (const each of value) {
+			const place = Predicate.isString(each) ? undefined : placeOf(each);
+			if (place !== undefined && !Predicate.isString(each)) places.set(place, each.label);
+		}
+		const [only] = places.values();
+		if (only === undefined) return t("globalNeedsProject");
+		return places.size > 1 ? t("globalOneProject") : t("globalStarts", only);
+	});
+	return says === "" ? null : (
+		<p className={styles.reaches} data-starts-in="" role="status">
+			{says}
+		</p>
+	);
+}
 
 type ReplyToProps = {
 	readonly workspace: WorkspaceId;

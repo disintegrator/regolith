@@ -32,9 +32,12 @@ export type Retry = (root: number, ctx: Context) => Promise<unknown>;
 export const RunCard = memo(function RunCard({
 	run,
 	retry,
+	beside,
 }: {
 	readonly run: Run;
 	readonly retry?: Retry | undefined;
+	/** It is shown beside its session, which needs no way to itself. */
+	readonly beside?: boolean | undefined;
 }) {
 	const { t } = useMessages(messages);
 	const heading = useId();
@@ -56,7 +59,7 @@ export const RunCard = memo(function RunCard({
 					{line}
 				</p>
 			))}
-			{session === null || standing === "gone" ? null : <SessionLink session={session} />}
+			{session === null || beside === true || standing === "gone" ? null : <SessionLink session={session} />}
 			{standing === "could-not-start" && retry !== undefined ? <TryAgain retry={retry} run={run} /> : null}
 		</section>
 	);

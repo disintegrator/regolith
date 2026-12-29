@@ -12,7 +12,10 @@ import { HANDLE_READ, HandleMake, HandleSettings } from "./handle-settings.tsx";
 import { registerMessageEntry } from "./message-entry.tsx";
 import { messages } from "./messages.ts";
 import { registerPeople } from "./people-mention.tsx";
+import { registerProjects } from "./project-mention.tsx";
 import { channelsPlugin } from "./plugin.ts";
+import { registerThreadAction } from "./thread-action.tsx";
+import { registerThreadPane } from "./thread-pane.tsx";
 import { spotRoute } from "./spot-route.ts";
 
 export default defineFacet((_host, self) => {
@@ -44,6 +47,8 @@ export default defineFacet((_host, self) => {
 	});
 	registerHandles(self);
 	registerMessageEntry(self);
+	registerThreadPane(self);
+	registerThreadAction(self);
 	self.contribute(CodingRailSections, [
 		// Between Pinned (10) and the tree of projects (50).
 		{ slot: "body", part: channelsPlugin.id("group"), order: 30, component: ChannelsGroup },
@@ -52,5 +57,6 @@ export default defineFacet((_host, self) => {
 	// "New Channel" in a project's own menu.
 	self.contribute(Recommended, [{ place: Project, kinds: [ChannelKind] }]);
 	registerPeople(self);
+	registerProjects(self);
 	self.contribute(Translations, messages.translations);
 });

@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, Request, RequestInbox, sessionOf } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, Request, RequestInbox, until } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
-import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { mentionPart } from "@earendil-works/pi-roam/v1/mentions";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	callAnswer,
 	DESKTOP,
@@ -23,7 +24,7 @@ import {
 	type Viewport,
 } from "@earendil-works/pi-roam/v1/testing";
 import { pluginRepository } from "../../../shared/testing.ts";
-import { ChannelKind, HandleKind, MessageEntry } from "../contract.ts";
+import { ChannelKind, HandleKind, HandleMention } from "../contract.ts";
 import { ChannelStore } from "../store.ts";
 import { dotted, FIELD, GROUP, inView, is, isNot, message } from "./page.ts";
 import { world } from "./world.ts";
@@ -51,56 +52,6 @@ async function opened(
 	const at = (piece = "") => `/at/w/${made.project}/t/${made.channel}${piece}?app=pi.coding.app`;
 	return { page, browser: page.browser, at, ...made };
 }
-
-for (const [name, viewport, colorScheme] of [
-	["desktop-dark", DESKTOP, "dark"],
-	["phone", PHONE, "light"],
-] as const)
-	it(`shows the message in its session as its author wrote it, with a way back to it: ${name}`, async () => {
-		const { page, browser, by, project, channel, makeModels, say, asServer } = await opened(
-			viewport,
-			owner,
-			colorScheme,
-		);
-		const provider = await makeModels(project);
-		const root = await say("fix the label filter");
-		const session = await asServer(async (ctx) => {
-			const model = { provider, model: ids.model("faux-1"), thinking: "off" } as const;
-			const things = await ctx.get(Things, {});
-			const maker = { kind: "person", person: by.person } as const;
-			const made = await makeWorkspace(
-				things,
-				SessionWorkspace,
-				{ workspace: project, name: "Label filter", input: { model }, by: maker },
-				ctx,
-			);
-			const id = sessionOf(made.workspace);
-			await (
-				await ctx.get(SessionControl, { session: id })
-			).send(
-				{
-					text: "[what the agent is told]\nfix the label filter",
-					author: { kind: "person", person: by.person, name: by.name },
-					entry: { kind: MessageEntry.kind, data: { channel, root, n: root, text: "fix the label filter" } },
-					requestId: `${channel}:${root}`,
-				},
-				ctx,
-			);
-			return id;
-		});
-		await page.open(`/at/w/${session}?app=pi.coding.app`);
-		const entry = `[data-channel-entry="${root}"]`;
-		const chip = `${entry} a[data-mention-open]`;
-		await browser.wait(`document.querySelector('${chip}')?.innerText.includes("general")`);
-		const words = await browser.evaluate<string>(`document.querySelector('${entry}').innerText`);
-		assert.match(words, /fix the label filter/);
-		assert.doesNotMatch(words, /what the agent is told/);
-		await browser.settled(chip);
-		await browser.screenshot(`${SHOTS}/entry-${name}.png`);
-		await browser.click(chip);
-		await browser.wait(is(`[data-message-list="thread"] [data-message="${root}"]`));
-		assert.deepEqual(browser.errors, []);
-	});
 
 /** Types a message that names the first handle `name` finds, and sends it. */
 async function ask(browser: OpenedPage["browser"], name: string, words: string) {
@@ -153,6 +104,132 @@ it("shows the work as it goes: starting, working, needs you with a mark on the c
 	await answerFirst(page.server, by);
 	await browser.wait(`${standing(1)} === "settled"`);
 	await browser.wait(isNot(`${GROUP} [data-needs-you]`));
+	assert.deepEqual(browser.errors, []);
+});
+
+/** The menu of a session's row in the sidebar, and whether it offers the session's thread. */
+const THREAD_ACTION = '[data-coding-action="regolith.channels.open-thread"]';
+async function openMenuOf(browser: OpenedPage["browser"], session: string) {
+	const row = `[data-coding-places] [data-coding-row="${session}"]`;
+	await browser.wait(is(row));
+	await browser.evaluate(
+		`document.querySelector('${row}').parentElement.querySelector("[data-coding-more]").setAttribute("data-menu-of", "${session}")`,
+	);
+	await browser.click(`[data-menu-of="${session}"]`);
+	await browser.settled('[role="menu"]');
+}
+
+const LONG = Array.from({ length: 80 }, (_, at) => `Line ${at + 1} of a long answer.`).join("\n\n");
+const PANE = '[data-channel-view="thread"]:not(:has([data-leave-thread]))';
+
+for (const [name, viewport, colorScheme] of [
+	["desktop-dark", DESKTOP, "dark"],
+	["phone", PHONE, "light"],
+] as const)
+	it(`goes from a message to its session, to the thread beside it, and back to both, a press each: ${name}`, async () => {
+		const { page, browser, at, project, channel, makeModels, makeHandle, say } = await opened(
+			viewport,
+			owner,
+			colorScheme,
+		);
+		const model = modelOf(await makeModels(project, ["The filter works.", `Shipped.\n\n${LONG}`]));
+		await makeHandle("builder", project, { model });
+		await page.open(at());
+		await ask(browser, "builder", "fix it");
+		await browser.wait(`document.querySelector('${message(1)}')?.innerText.includes("1 reply")`);
+		await browser.click(`${message(1)} [data-run-session="ready"]`);
+		const entry = '[data-channel-entry="1"]';
+		await browser.wait(`document.querySelector('${entry} [data-to-channel]')?.innerText.includes("general")`);
+		assert.match(await browser.evaluate<string>(`document.querySelector('${entry}').innerText`), /^@builder fix it/);
+		await browser.settled(entry);
+		await browser.screenshot(`${SHOTS}/entry-${name}.png`);
+		await browser.click("[data-thread-beside]");
+		await browser.wait(is(`${PANE} [data-reply-to="session"]`));
+		await browser.reload();
+		await browser.wait(is(`${PANE} [data-reply-to="session"]`));
+		// What is read here isn't seen in the channel.
+		await say("Does it?", { root: 1, as: await person(page.server, { name: "Anna" }, context) });
+		await browser.wait(is(`${PANE} ${message(3)}`));
+		await browser.wait(dotted(channel));
+		await browser.screenshot(`${SHOTS}/pane-${name}.png`);
+		await browser.type(FIELD, "ship it");
+		await browser.click(`${PANE} [data-composer-send]`);
+		await browser.wait(`document.querySelector('${message(5)}')?.innerText.includes("Shipped.")`);
+		assert.ok(await browser.evaluate(dotted(channel)));
+		await browser.click(`${PANE} [data-to-channel]`);
+		await browser.wait(is("[data-leave-thread]"));
+		const address = () => browser.evaluate<string>("location.pathname");
+		assert.ok((await address()).endsWith(`/${project}/t/${channel}/-/1/1`), "in the project, not in the session");
+		// The first answer's link opens the session at it, far above its end.
+		await browser.click(`${message(2)} [data-answer-link]`);
+		await browser.wait(`(() => {
+			const box = document.querySelector('${entry}')?.getBoundingClientRect();
+			return box !== undefined && box.top >= 0 && box.bottom <= innerHeight;
+		})()`);
+		assert.deepEqual(browser.errors, []);
+	});
+
+it("offers a session's thread in the menu of its row, and of no other's, and opens it in the project", async () => {
+	const { page, browser, at, by, project, channel, makeModels, makeHandle, asServer } = await opened();
+	const model = modelOf(await makeModels(project));
+	await makeHandle("builder", project, { model });
+	const other = await asServer(async (ctx) => {
+		const made = {
+			workspace: project,
+			name: "By hand",
+			input: {},
+			by: { kind: "person", person: by.person } as const,
+		};
+		return (await makeWorkspace(await ctx.get(Things, {}), SessionWorkspace, made, ctx)).workspace;
+	});
+	await page.open(at());
+	await ask(browser, "builder", "fix it");
+	await browser.wait(is(`${card(1)} [data-run-session="ready"]`));
+	const session = await browser.evaluate<string>(
+		`new URL(document.querySelector('${card(1)} a').href).pathname.split("/").at(-1)`,
+	);
+	await openMenuOf(browser, other);
+	assert.equal(await browser.evaluate(is(THREAD_ACTION)), false);
+	await browser.escape();
+	await browser.wait(isNot('[role="menu"]'));
+	await openMenuOf(browser, session);
+	await browser.settled(THREAD_ACTION);
+	await browser.screenshot(`${SHOTS}/row-menu.png`);
+	await browser.click(THREAD_ACTION);
+	await browser.wait(`${is("[data-leave-thread]")} && location.pathname.endsWith("/${project}/t/${channel}/-/1/1")`);
+	// One step, although its address was put right.
+	await browser.back();
+	await browser.wait(is('[data-message-list="channel"]'));
+	assert.deepEqual(browser.errors, []);
+});
+
+it("gives a guest of the session alone its thread, through the session, until the role goes", async () => {
+	const { page, browser, by, project, channel, makeModels, makeHandle } = await opened(DESKTOP, (server) =>
+		person(server, { name: "Mia" }, context),
+	);
+	const builder = await makeHandle("builder", project, { model: modelOf(await makeModels(project)) });
+	const session = await (
+		await page.server.client(by, context)
+	).root(async (ctx) => {
+		const held = await ctx.get(ChannelKind.contract, { workspace: project, thing: channel });
+		const named = mentionPart(HandleMention, { workspace: project, thing: builder }, "builder");
+		await held.post!({ root: 0, parts: [named, " fix it"], audience: "everyone" }, ctx);
+		const { rows } = await until(held.runs!, (list) => list.rows[0]?.standing === "settled", ctx);
+		return rows[0]!.session!;
+	}, context);
+	const things = await thingsStore(page.server.host, context);
+	const hand = { kind: "manual" } as const;
+	const guest = { workspace: session, party: { kind: "person", person: page.as.person } } as const;
+	await things.setRole({ ...guest, role: "participant", source: hand, by: hand }, context);
+	await page.open(`/at/w/${session}?app=pi.coding.app`);
+	await browser.click("[data-thread-beside]");
+	await browser.wait(is(`${PANE} [data-reply-to="session"]`));
+	await browser.click(`${PANE} [data-to-channel]`);
+	await browser.wait(`${is("[data-leave-thread]")} && location.pathname.endsWith("/${session}/t/${channel}/-/1/1")`);
+	await browser.back();
+	await browser.wait(is(`${PANE} ${message(1)}`));
+	await things.unsetRole(guest, context);
+	await browser.wait(`!document.body.innerText.includes("fix it")`);
 	assert.deepEqual(browser.errors, []);
 });
 
@@ -312,6 +389,42 @@ it("sends what a button says once it is confirmed: to the thread's session, or a
 	await browser.wait(`${said(6)}.includes("Shipped.")`);
 	assert.equal(await browser.evaluate(`document.body.innerText.includes("Still running")`), false, "it worked again");
 	assert.equal(await browser.evaluate(inView(6)), true);
+	assert.deepEqual(browser.errors, []);
+});
+
+it("starts work from a Global channel once a project is named, and says before sending that it takes one", async () => {
+	const { page, browser, pi, project, makeModels, makeHandle, makeChannel } = await opened();
+	const lobby = await makeChannel("lobby", pi);
+	await makeHandle("builder", pi, { model: modelOf(await makeModels(pi, ["Swordfish."])) });
+	await makeHandle("builder-of-the-shop", project);
+	await page.open(`/at/w/${project}/t/${lobby}?app=pi.coding.app`);
+	await browser.wait(is(FIELD));
+	await browser.type(FIELD, "@builder");
+	const handles = `[...document.querySelectorAll('[data-suggestion-group="${HandleKind.name}"] [role="option"]')]`;
+	await browser.wait(`${handles}.length > 0 && ${isNot('[data-suggestion-group="people"]')}`);
+	assert.equal(await browser.evaluate(`${handles}.length`), 1, "the project's own handle can't be used here");
+	await browser.enter();
+	const said = (words: string) =>
+		`document.querySelector("[data-composer]").innerText.includes(${JSON.stringify(words)})`;
+	await browser.wait(said("Name the project to work in as well"));
+	await browser.type(FIELD, "fix the footer in ");
+	await browser.click("[data-composer-send]");
+	await browser.wait(said("Name one project to start work in."));
+	await browser.settled('[data-notice="negative"]');
+	await browser.screenshot(`${SHOTS}/global-refused.png`);
+	await browser.type(FIELD, "@Webshop");
+	await browser.wait(is('[data-suggestion-group="regolith.channels.project"] [role="option"]'));
+	await browser.settled("[data-suggestions]");
+	await browser.enter();
+	await browser.wait(said("Starts work in Webshop. Everyone in this Pi can read that name here."));
+	await browser.settled("[data-composer]");
+	await browser.screenshot(`${SHOTS}/global-named.png`);
+	await browser.click("[data-composer-send]");
+	await browser.wait(`document.querySelector('${message(1)}')?.innerText.includes("1 reply")`);
+	await browser.click(`${message(1)} [data-open-thread]`);
+	await browser.wait(is('[data-answer="link"] [data-answer-link]'));
+	assert.equal(await browser.evaluate(`document.body.innerText.includes("Swordfish")`), false);
+	await browser.screenshot(`${SHOTS}/global-thread.png`);
 	assert.deepEqual(browser.errors, []);
 });
 

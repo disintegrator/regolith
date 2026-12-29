@@ -417,6 +417,8 @@ Use `Composer` with `slots: ["suggestions"]` and a draft key per channel and thr
 
 Our people source adds only those the built-in list misses: people there through a group, and people with a role on the channel alone. What it inserts is sent as Pi Roam's own mention of a person, so no mention type of ours is stored for it.
 
+**In a Global channel** the composer offers only the handles that live in Global, and after `@` the projects the writer may start work in ("Start work in", `project-mention.tsx`): Pi Roam's own list looks from the place the channel is seen from, and leaves that place out. What it inserts is sent as Pi Roam's own mention of a place. Once a handle is there, a line over the field says that a project has to be named too, or that it is one too many, or where the work starts, and that everyone in the Pi can read the name. Whether the place is a project the writer may start work in, the server says.
+
 **In a thread with work** (`reply-composer.tsx`) the field starts with the run's handle, by the id and the name the run has, so also for one that was renamed or deleted since. It is filled in again after each reply that was taken.
 
 - Only an empty field is touched. A draft stays as it is, and a handle taken out stays out until the next send.
@@ -433,9 +435,15 @@ Our people source adds only those the built-in list misses: people there through
 
 - **To a message:** `links.href({ kind: "thing", workspace, thing }, { kind: "app", app: CodingApp, piece })`. Naming only the view leaves the Coding app.
 - **To an answer's entry:** `TranscriptEntryLink`, only if `useComponent(TranscriptEntryLink)` finds it.
-- **From the transcript:** our entry draws `<MessageMention>` of our mention type. Inside a session its `open` must use `workspace: session` (`where.session`); otherwise a guest of that session gets "Not available".
-- **The thread pane:** `sidePart` with the piece `<channel>/<root>/<n>` and `opens: "open"`. It holds the channel through the session. Open it with `useSessionSide()?.open(...)` from a button beside the chip.
-- **The session row's menu:** "Open channel thread" through `CodingRailActions`, over one hold for the page (`pageHold`) of **`Origins`** (`origins.ts`): the newest 500 sessions that channels started, each with its channel and thread, for this reader alone and live. Decided on the server:
+- **From the transcript:** our entry (`message-entry.tsx`) draws the author's words, a chip with the channel's name, and "Show thread". For who can't reach the channel from this session, and while that isn't known, there is neither: a chip that leads nowhere is worse than none.
+- **Where a channel opens from a session** (`useWayIn`): where it lives, or at the place the session is in, if the reader has a role there; else through the session, as a guest of it alone has to. So a member's sidebar and Back are as from anywhere else. The channel's view corrects an address through a session the same way, in place: Back finds no step for it.
+- **The thread pane** (`thread-pane.tsx`): `sidePart` with the piece `<channel>/<root>/<n>` and `opens: "open"`, so it isn't in the "+" menu. It is the channel's own thread (`open-thread.tsx`), held through the session, with the same checks. What differs:
+   - Nothing read there is marked as read. One's own post raises the mark, as everywhere.
+   - Its head leads into the channel at that thread. Its card has no link: the reader is in that session.
+   - A press that begins another thread changes nothing here, for that one is another session's. The head then has a link to it.
+   - It shares its draft with the thread in the channel. Only the composer that sent fills the handle in again.
+   - Once the right to read the channel goes, it says "Not available", and the words go from the page.
+- **The session row's menu** (`thread-action.tsx`): "Open channel thread", opened through the session, through `CodingRailActions`, over one hold for the page (`pageHold`) of **`Origins`** (`origins.ts`): the newest 500 sessions that channels started, each with its channel and thread, for this reader alone and live. Decided on the server:
    - Only sessions whose channel the reader may read **from that session**, which holds for a member, a guest of the session and a Global channel alike. That there is none and that they may not is the same to them: it isn't in the list.
    - The place a session lies in is asked first, for all of its sessions, and followed. Only where that gives nothing is each session asked, once at every change, and followed where the reader is a guest of one. So a right taken away shows at once; a guest's new one with the next change of the list.
    - Archived and removed sessions are left out as the list is next worked out.

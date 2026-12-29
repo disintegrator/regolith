@@ -1,5 +1,6 @@
-// Where a channel lives, on the page: it may be seen from a session or a place below.
+// Where a channel lives and where to open it, on the page: it may be seen from a session or a place below.
 import type { ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { locatedThing, type Target, useLocate } from "@earendil-works/pi-roam/v1/web";
 import { useMemo } from "react";
 
@@ -13,4 +14,23 @@ export function useHome(
 	if (at.kind !== "ready") return undefined;
 	const home = locatedThing(at)?.from ?? workspace;
 	return { workspace: home, isGlobal: at.path[0]?.workspace === home };
+}
+
+/** The way into a channel that is seen from `workspace`: where to open it, and its name. */
+export type WayIn = { readonly workspace: WorkspaceId; readonly name: string };
+
+/**
+ * Out of a session, a channel is opened where it lives, or at the place the session is in; for who has no role at either,
+ * a guest of the session alone, through the session. Null: the reader can't read it from here.
+ */
+export function useWayIn(workspace: WorkspaceId, thing: ThingId): WayIn | null | undefined {
+	const target = useMemo<Target>(() => ({ kind: "thing", workspace, thing }), [workspace, thing]);
+	const at = useLocate(target);
+	if (at.kind === "loading") return undefined;
+	const row = at.kind === "ready" ? locatedThing(at) : undefined;
+	if (at.kind !== "ready" || row === undefined || !row.letIn || row.hidden) return null;
+	const out = at.path.at(-1)?.kind === SessionWorkspace.name;
+	const home = at.path.find((place) => place.workspace === row.from);
+	const place = out ? [home, at.path.at(-2)].find((each) => each?.present === true) : undefined;
+	return { workspace: place?.workspace ?? workspace, name: row.name };
 }

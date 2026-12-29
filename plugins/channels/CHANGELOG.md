@@ -11,3 +11,5 @@
 - Replies that name the thread's handle go on with its work.
 - Buttons under an answer, which send a message in the name of whoever presses them.
 - Agents read channels and post in them, for everyone, with details folded, or for each other. They say what still runs or what they wait for once their work has settled.
+- A session shows the thread it came from beside it, and leads back to its channel, from the transcript and from its menu in the sidebar.
+- Work from a Global channel, in the project the message names.

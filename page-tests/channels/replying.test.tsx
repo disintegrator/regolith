@@ -18,7 +18,7 @@ async function sessionIn(page: ComponentPage): Promise<SessionId> {
 }
 
 /** Draws the composer of a thread whose work is `run`; answers what it posts, each post answered by `answer`. */
-function show(page: ComponentPage, run: Partial<RunCard>, answer: () => Promise<void> = async () => {}) {
+function show(page: ComponentPage, run: Partial<RunCard>, answer: () => Promise<void> = async () => {}, times = 1) {
 	const posts: SendPart[][] = [];
 	const card: RunCard = {
 		root: 1,
@@ -41,15 +41,21 @@ function show(page: ComponentPage, run: Partial<RunCard>, answer: () => Promise<
 	};
 	const channel = "c1" as ChannelId;
 	page.render(
-		<ReplyComposer
-			channel={channel}
-			onSent={() => {}}
-			placeholder="Reply"
-			post={post}
-			root={1}
-			run={card}
-			workspace={page.team}
-		/>,
+		<>
+			{Array.from({ length: times }, (_, at) => (
+				<ReplyComposer
+					channel={channel}
+					// oxlint-disable-next-line react/no-array-index-key -- all are the same.
+					key={at}
+					onSent={() => {}}
+					placeholder="Reply"
+					post={post}
+					root={1}
+					run={card}
+					workspace={page.team}
+				/>
+			))}
+		</>,
 	);
 	return posts;
 }
@@ -133,5 +139,19 @@ it("fills nothing in for a reader who may not send to the session", async () => 
 	assert.equal(written(), "");
 	await page.setRole("participant");
 	await page.screen.findByText(REACHES);
+	assert.equal(written(), "@builder");
+});
+
+it("fills the handle in once where two composers show one thread's draft, as beside a session", async () => {
+	const page = await componentPage({ facets: FACETS });
+	const posts = show(page, { session: await sessionIn(page) }, undefined, 2);
+	await waitFor(() => assert.equal(page.screen.getAllByText(REACHES).length, 2));
+	assert.equal(written(), "@builder");
+	await page.user.click(field());
+	await page.user.keyboard("go on");
+	await send(page);
+	await waitFor(() => assert.equal(posts.length, 1));
+	await waitFor(() => assert.equal(written(), "@builder"));
+	await page.loaded();
 	assert.equal(written(), "@builder");
 });

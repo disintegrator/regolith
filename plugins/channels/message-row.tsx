@@ -46,6 +46,7 @@ export const MessageRow = memo(function MessageRow({
 	run,
 	retry,
 	offered,
+	beside,
 }: {
 	readonly message: Message | TopMessage;
 	readonly workspace: WorkspaceId;
@@ -59,6 +60,8 @@ export const MessageRow = memo(function MessageRow({
 	readonly retry?: Retry | undefined;
 	/** The buttons under it. */
 	readonly offered?: ReactNode;
+	/** It is shown beside the session of that work. */
+	readonly beside?: boolean | undefined;
 }) {
 	const { t } = useMessages(messages);
 	const { author, notice } = message;
@@ -109,7 +112,7 @@ export const MessageRow = memo(function MessageRow({
 					<Said parts={message.parts} where={where} />
 				)}
 				{offered}
-				{run === undefined ? null : <RunCard retry={retry} run={run} />}
+				{run === undefined ? null : <RunCard beside={beside} retry={retry} run={run} />}
 				{replies === undefined || replies === 0 || onOpen === undefined ? null : (
 					<Button
 						aria-label={t("repliesTo", replies, name)}

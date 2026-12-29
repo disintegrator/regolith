@@ -6,7 +6,8 @@ import { type EpochMs, type SessionId, sessionOf } from "@earendil-works/pi-roam
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
-import type { Message, Notice } from "../../plugins/channels/contract.ts";
+import { type ChannelId, ChannelKind, type Message, type Notice } from "../../plugins/channels/contract.ts";
+import { MessageInSession } from "../../plugins/channels/message-entry.tsx";
 import { MessageList } from "../../plugins/channels/message-list.tsx";
 import { keyOf, MessageRow } from "../../plugins/channels/message-row.tsx";
 import facet from "../../plugins/channels/web.tsx";
@@ -150,4 +151,22 @@ it("moves nothing that is being read as an answer unfolds, also at the thread's 
 	await page.screen.findByText("Paragraph 30.");
 	await waitFor(() => assert.ok(Math.abs(last.getBoundingClientRect().top - top) < 1));
 	assert.ok(document.querySelector("[data-message-list]")!.scrollTop < -100, "the rest is below");
+});
+
+it("shows a channel's message in a session without a way to it, for who can't reach the channel from there", async () => {
+	const page = await componentPage({ facets: FACETS });
+	const session = await sessionIn(page);
+	const channel = await page.make(ChannelKind, { name: "general" });
+	const show = (of: ChannelId) => {
+		const entry = { data: { channel: of, root: 1, n: 1, text: "fix the filter" } };
+		page.render(<MessageInSession {...({ entry, session } as unknown as Parameters<typeof MessageInSession>[0])} />);
+	};
+	show(channel);
+	const link = await page.screen.findByRole("link", { name: "general" });
+	assert.match(link.getAttribute("href") ?? "", new RegExp(`/${page.team}/t/${channel}/-/1/1`));
+	show("01900000-0000-7000-8000-000000000009" as ChannelId);
+	await waitFor(() => assert.ok(page.screen.queryByRole("link") === null));
+	await page.loaded();
+	assert.ok(page.screen.queryByRole("link") === null);
+	await page.screen.findByText("fix the filter");
 });

@@ -7,6 +7,7 @@ import { mentionType, type SourceProps } from "@earendil-works/pi-roam/v1/web/me
 import { useContext, useEffect, useMemo } from "react";
 import { HandleKind, HandleMention } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { useHome } from "./home.ts";
 import { type Composing, ComposingContext } from "./people-mention.tsx";
 
 export function registerHandles(self: FacetSelf): void {
@@ -32,6 +33,9 @@ function HandleSource(props: SourceProps<ThingSubject>) {
 function HandlesHere({ query, report, composing }: SourceProps<ThingSubject> & { readonly composing: Composing }) {
 	const { workspace } = composing;
 	const handles = useThings(workspace, { kind: HandleKind });
+	// A Global channel is seen from every project, and takes only the handles that live where it does.
+	const home = useHome(workspace, composing.channel);
+	const only = home?.isGlobal === true ? home.workspace : undefined;
 	const target = useMemo<Target>(() => ({ kind: "workspace", workspace }), [workspace]);
 	const place = useLocate(target);
 	const names = useNames();
@@ -44,6 +48,7 @@ function HandlesHere({ query, report, composing }: SourceProps<ThingSubject> & {
 		const path = place.kind === "ready" ? place.path : [];
 		const items = handles.rows.flatMap((row) => {
 			const score = rankLabel(query, row.name);
+			if (only !== undefined && (row.from ?? workspace) !== only) return [];
 			if (score <= 0 || !row.letIn || row.hidden || row.name === "") return [];
 			const from = path.find((above) => above.workspace === row.from);
 			return [
@@ -58,6 +63,6 @@ function HandlesHere({ query, report, composing }: SourceProps<ThingSubject> & {
 			];
 		});
 		report({ query, items, done: true });
-	}, [handles, names, place, query, report, workspace]);
+	}, [handles, names, only, place, query, report, workspace]);
 	return null;
 }
