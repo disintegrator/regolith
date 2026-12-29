@@ -340,7 +340,7 @@ A message carries no mentions to the agent: a document named in it arrives as it
 - **"Open channel thread"** in a session's menu (`thread-action.tsx`) goes by `Origins` (`origins.ts`), held once for the page: the newest 500 sessions that channels started, for this reader alone and live.
    - Only those whose channel they may read from the session. That there is none and that they may not is the same to them.
    - The place a session lies in is asked for all of its sessions and followed, and so is which sessions lie in it. The sessions themselves are asked only where it gives nothing, and followed only for guests.
-   - 500 sessions are 55 KB, there in 30 ms for one reader. With ten readers a move cost about 14 ms of server time each.
+   - 500 sessions are 55 KB, there in 30 ms for one reader. A session is looked for again only when it came or left, so one that nobody's channel started costs about 1 ms of server time a reader.
 
 ## 10. When things start and go
 

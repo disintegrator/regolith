@@ -66,7 +66,7 @@ const soon = async (is: () => Promise<boolean>, what: string) => {
 describe("an answer", () => {
 	it("is posted once, by the handle's agent, also through a restart, which delivers what was on its way", async () => {
 		await ownServer({ idleMs: 200 });
-		const builder = await r.handle("builder", ["Done.", "Again."]);
+		const builder = await r.handle("builder", ["Done.", "Again.", "To the owner."]);
 		const root = await room.post([r.at(builder), " go"]);
 		assert.deepEqual(await told(root, 1), ["Done."]);
 		const { session } = await room.standing(root, "settled");
@@ -87,6 +87,12 @@ describe("an answer", () => {
 		await r.restart();
 		assert.deepEqual(await told(root, 2), ["Done.", "Again."]);
 		assert.equal((await read(session!)).length, 2);
+		// What someone types there after the restart is the session's own talk all the same.
+		const run = () => r.asServer(async (ctx) => (await ctx.get(ChannelStore, {})).runOf({ session: session! }, ctx));
+		const { settledUpTo } = (await run())!;
+		await r.type(session!, "And I?");
+		await soon(async () => (await run())!.settledUpTo > settledUpTo, "the run to be looked at");
+		assert.deepEqual(await told(root, 2), ["Done.", "Again."]);
 	});
 
 	it("of a helper's result comes although someone wrote in the session, and the ones on the way are skipped", async () => {

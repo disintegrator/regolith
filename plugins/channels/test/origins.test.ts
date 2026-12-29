@@ -4,8 +4,12 @@ import assert from "node:assert/strict";
 import { after, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type SessionId, until, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { type PagePerson, person, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import { ids, type PagePerson, person, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import { type ChannelId, type Origin, Origins } from "../contract.ts";
+import { follow, type Reach } from "../origins.ts";
 import { ChannelStore } from "../store.ts";
 import { runs } from "./runs.ts";
 
@@ -117,4 +121,58 @@ it("a person is told of the sessions whose channel they may read, and of no othe
 		await things.unsetRole({ workspace: r.project, party: roleOf(member, r.project, "viewer").party }, context);
 		await once([]);
 	});
+});
+
+it("a session that comes or goes is looked for only if a channel started it, and no other with it", async () => {
+	const [shop, bank] = [ids.workspace("shop"), ids.workspace("bank")];
+	const channel = "c" as ChannelId;
+	const sessions = ["s1", "s2", "s3"].map((id) => ids.session(id));
+	const [first, second] = sessions as [SessionId, SessionId];
+	const lies = new Map<SessionId, WorkspaceId>(sessions.map((session) => [session, shop]));
+	const looked: SessionId[] = [];
+	const told: (readonly Origin[])[] = [];
+	await Effect.runPromise(
+		Effect.gen(function* () {
+			const inShop = yield* Queue.unbounded<readonly WorkspaceId[]>();
+			const settle = Effect.repeat(Effect.yieldNow, { times: 100 });
+			const reach: Reach = {
+				placeOf: (session) =>
+					Effect.sync(() => {
+						looked.push(session);
+						return lies.get(session) ?? null;
+					}),
+				mayRead: () => Effect.succeed(false),
+				readable: (at) => Stream.concat(Stream.make(at === shop ? [channel] : []), Stream.never),
+				children: (at) => (at === shop ? Stream.fromQueue(inShop) : Stream.never),
+			};
+			const started = Stream.make(sessions.map((session) => ({ session, channel, root: 1 })));
+			yield* Effect.forkChild(follow(Stream.concat(started, Stream.never), reach, (list) => told.push(list)));
+			yield* settle;
+			assert.deepEqual([looked.splice(0), told.at(-1)?.length], [sessions, 3]);
+			const all: WorkspaceId[] = [...sessions];
+			const often = told.length;
+			// What is there, and two that somebody made by hand.
+			yield* Queue.offerAll(inShop, [
+				all,
+				[...all, ids.workspace("x")],
+				[...all, ids.workspace("x"), ids.workspace("y")],
+			]);
+			yield* settle;
+			assert.deepEqual([looked, told.length], [[], often]);
+			lies.set(first, bank);
+			lies.delete(second);
+			yield* Queue.offerAll(inShop, [all.slice(1), all.slice(2)]);
+			yield* settle;
+			assert.deepEqual(looked.splice(0), [first, second]);
+			assert.deepEqual(
+				told.at(-1)?.map(({ session }) => session),
+				sessions.slice(2),
+			);
+			// Restored.
+			lies.set(second, shop);
+			yield* Queue.offer(inShop, all.slice(1));
+			yield* settle;
+			assert.deepEqual([looked, told.at(-1)?.length], [[second], 2]);
+		}),
+	);
 });
