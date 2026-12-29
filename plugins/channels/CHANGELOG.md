@@ -7,3 +7,5 @@
 - Handles: a name with instructions and a model. A message that names one starts a session.
 - A card on the thread says where its session stands and leads to it; the session shows the message, with a way back.
 - A mark on the channels whose sessions wait for a person, and a limit on how many work at once.
+- Answers: what a session concludes comes into its thread, in full, folded or as a link, as the channel's Settings say.
+- Replies that name the thread's handle go on with its work.

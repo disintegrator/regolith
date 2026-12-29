@@ -16,8 +16,15 @@ Channels in a project or in Global, where people and agents talk in threads and 
 - **Start work:** name a handle in a message, such as `@builder fix the label filter`. That starts a session in the
   project, in your name. In a thread, what was said before goes along. You need to be an Editor in the project.
 - **Follow the work:** a card on the thread's first message says whether it is starting, working, needs you, has
-  settled, failed or stopped, and links to its session. What the agent answers is in the session, for now, and so is
-  where you go on with it. If the work couldn't start, the card says why, and its author can try again.
+  settled, failed or stopped, and links to its session. If the work couldn't start, the card says why, and its author
+  can try again.
+- **Read the answer:** once the work settles, its answer comes into the thread, with a link to it in its session. If the
+  work fails or is stopped, a line in the thread says so. What someone only asked in the session itself stays there.
+- **Go on with it:** a reply in the thread starts with the handle. Leave it in, and the reply goes to the session; take
+  it out, and only people read it. The line over the field says which. To send to the session you need the right to send
+  there, as Participants of the project have.
+- **Choose what the thread gets:** a channel's Settings say whether answers are posted in full, with the first paragraph
+  shown and the rest folded, or as a link alone. In Global it is the link unless you choose otherwise.
 - **See what waits for you:** an inbox icon with a number beside a channel says how many of its sessions wait for a
   person.
 - **Limit the work:** a channel's Settings say how many of its sessions may work at once, 5 to begin with.
