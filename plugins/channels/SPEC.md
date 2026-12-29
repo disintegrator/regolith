@@ -360,7 +360,7 @@ A subagent has both, with its session's rights.
 
 **A press** (`pressing.ts`)
 
-1. The page shows what will be sent and to whom, and asks once (Pi Roam's `ConfirmPopover`).
+1. The page shows what will be sent and to whom, and asks once (Pi Roam's `ConfirmSheet`, with `danger={false}`: its `ConfirmPopover` has red alone, for acts that take something away).
 2. The server takes the text by the button's place, never from the page. It makes the person's own message of it, the handle's mention and the words, and posts it **through the code of every post**: in the thread for the run's own handle, else as a new top-level message. The checks and the name are theirs. What looks like a handle in the words is words.
 3. **The button is marked `used` in the transaction that stores the message** and its run or its place in the outbox. So of two presses one counts, and a refusal or a crash leaves neither a used button that did nothing nor two messages.
 4. If it is refused, the button is still `open`, and the person reads why. A handle that was renamed since is such a case.
