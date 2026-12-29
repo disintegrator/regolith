@@ -13,6 +13,7 @@ import {
 	PersonId,
 	type PiRoamPrincipal,
 	type SessionId,
+	Workspace,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { givesTo, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
@@ -71,6 +72,7 @@ export function serveOrigins(host: FacetHost<PiRoamPrincipal>): void {
 											),
 										).pipe(Effect.map((answer) => answer?.ticks.includes("read") === true)),
 									readable: (workspace) => readable(runtime.value.host, workspace, principal.person),
+									children: (place) => children(runtime.value.host, place),
 								},
 								(now) => list.set(now),
 							),
@@ -103,6 +105,26 @@ const readable = (host: Pick<Host<PiRoamPrincipal>, "root">, workspace: Workspac
 		),
 	);
 
+/** Which workspaces lie in `place`, now and as one comes or goes: what else changes about them is passed over. */
+const children = (host: Pick<Host<PiRoamPrincipal>, "root">, place: WorkspaceId) =>
+	Stream.callback<string, RoamError>((queue) =>
+		fromRoam((call) =>
+			host.root(async (root) => {
+				const { children: listed } = await root.get(Workspace, { workspace: place });
+				const ids = Stream.map(valuesOf(listed!), ({ rows }) =>
+					rows
+						.map(({ workspace }) => workspace)
+						.toSorted()
+						.join(" "),
+				);
+				return runRoam(
+					Stream.runForEach(Stream.changes(ids), (now) => Queue.offer(queue, now)),
+					root,
+				);
+			}, call),
+		),
+	);
+
 /** What following needs of the server. */
 export type Reach = {
 	/** The place a session lies in; null: it is archived or gone. */
@@ -111,6 +133,8 @@ export type Reach = {
 	mayRead(origin: Origin): Effect.Effect<boolean, RoamError>;
 	/** The channels the reader may read at a place, or from a session, now and as that changes. */
 	readable(workspace: WorkspaceId): Stream.Stream<readonly ChannelId[], RoamError>;
+	/** Says something now, and each time a session comes to a place or leaves it. */
+	children(place: WorkspaceId): Stream.Stream<unknown, RoamError>;
 };
 
 type Told = { readonly workspace: WorkspaceId; readonly channels: readonly ChannelId[] };
@@ -126,24 +150,26 @@ export const follow = (
 	Effect.scoped(
 		Effect.gen(function* () {
 			const fibers = yield* FiberMap.make<WorkspaceId>();
-			const news = yield* Queue.unbounded<readonly Origin[] | Told>();
+			const news = yield* Queue.unbounded<readonly Origin[] | Told | "moved">();
 			yield* Effect.forkScoped(Stream.runForEach(started, (rows) => Queue.offer(news, rows)));
 			/** What each place or session followed gives the reader. */
 			const read = new Map<WorkspaceId, ReadonlySet<ChannelId>>();
 			/** The sessions, each in its place. */
+			let sessions: readonly Origin[] = [];
 			let rows: readonly (Origin & { readonly place: WorkspaceId })[] = [];
 			/** Those that gave the reader the channel though their place didn't, and those that didn't either. */
 			let guests = new Map<SessionId, boolean>();
 			const has = (at: WorkspaceId, channel: ChannelId) => read.get(at)?.has(channel);
 			for (;;) {
 				const next = yield* Queue.take(news);
-				if ("workspace" in next) {
+				if (next !== "moved" && "workspace" in next) {
 					// One that isn't followed any more may still have said something.
 					if (!(yield* FiberMap.has(fibers, next.workspace))) continue;
 					read.set(next.workspace, new Set(next.channels));
 				} else {
+					if (next !== "moved") sessions = next;
 					const placed = yield* Effect.forEach(
-						next,
+						sessions,
 						(origin) =>
 							Effect.map(reach.placeOf(origin.session), (place) =>
 								place === null ? [] : [{ ...origin, place }],
@@ -165,7 +191,8 @@ export const follow = (
 						LOOKS,
 					),
 				);
-				const followed = new Set<WorkspaceId>(rows.map(({ place }) => place));
+				const places = new Set<WorkspaceId>(rows.map(({ place }) => place));
+				const followed = new Set(places);
 				for (const [session, may] of guests) if (may) followed.add(session);
 				for (const at of read.keys())
 					if (!followed.has(at)) {
@@ -176,8 +203,19 @@ export const follow = (
 					yield* FiberMap.run(
 						fibers,
 						workspace,
-						Stream.runForEach(reach.readable(workspace), (channels) =>
-							Queue.offer(news, { workspace, channels }),
+						Effect.all(
+							[
+								Stream.runForEach(reach.readable(workspace), (channels) =>
+									Queue.offer(news, { workspace, channels }),
+								),
+								// Beside what is read: a place that can't say who comes and goes still gives what it gives.
+								places.has(workspace)
+									? Effect.ignore(
+											Stream.runForEach(reach.children(workspace), () => Queue.offer(news, "moved")),
+										)
+									: Effect.void,
+							],
+							{ concurrency: "unbounded", discard: true },
 						),
 						{ onlyIfMissing: true },
 					);

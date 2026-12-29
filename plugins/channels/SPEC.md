@@ -446,7 +446,7 @@ Our people source adds only those the built-in list misses: people there through
 - **The session row's menu** (`thread-action.tsx`): "Open channel thread", opened through the session, through `CodingRailActions`, over one hold for the page (`pageHold`) of **`Origins`** (`origins.ts`): the newest 500 sessions that channels started, each with its channel and thread, for this reader alone and live. Decided on the server:
    - Only sessions whose channel the reader may read **from that session**, which holds for a member, a guest of the session and a Global channel alike. That there is none and that they may not is the same to them: it isn't in the list.
    - The place a session lies in is asked first, for all of its sessions, and followed. Only where that gives nothing is each session asked, once at every change, and followed where the reader is a guest of one. So a right taken away shows at once; a guest's new one with the next change of the list.
-   - Archived and removed sessions are left out as the list is next worked out.
+   - Archived, removed and moved sessions show at once: which sessions lie in a place is followed too, once for each place. Nothing is held for each session.
    - 500 sessions are 55 KB, sent once, and were there after about 30 ms.
 - **The session's header:** nothing. The Coding app doesn't draw it.
 
@@ -573,7 +573,7 @@ The message names one project with Pi Roam's workspace mention, and the session 
 
 **The menu of a session's row**
 
-- The list behind "Open channel thread" is late in three cases, and never gives too much: a guest's new role on a session, an archived session and a moved one show at its next change.
+- "Open channel thread" is late for a guest who gets a role on a session: it comes with the next change of the list behind it.
 
 **A Global channel**
 
