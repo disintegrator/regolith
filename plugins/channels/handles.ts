@@ -1,14 +1,20 @@
 // The handle kind on the server, and which handle a caller means at a place.
 import {
+	callerKeyOf,
+	type Ctx,
 	type FacetHost,
 	nullable,
 	obj,
 	type PiRoamPrincipal,
+	type Reference,
+	type SessionId,
 	type Static,
 	str,
+	ThingsList,
 	type Watchable,
+	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { thingServer } from "@earendil-works/pi-roam/v1/server";
+import { type Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { type Brief, type HandleId, HandleKind } from "./contract.ts";
 import { channelsPlugin } from "./plugin.ts";
 
@@ -79,7 +85,41 @@ export function handleNamed(given: Given, name: string): HandleHere | undefined 
 			const here = handleHere(given, thing as HandleId);
 			return here?.name === name ? [{ here, depth }] : [];
 		})
-		// Ids rise in the order things are made.
-		.toSorted((a, b) => a.depth - b.depth || (a.here.handle < b.here.handle ? -1 : 1));
+		.toSorted((a, b) => byNearness({ ...a.here, depth: a.depth }, { ...b.here, depth: b.depth }));
 	return nearest?.here;
 }
+
+/**
+ * The handles that apply at `place` and that `ctx`'s caller, the agents of `session` below it, may read: the one a name
+ * means first. They see a place above their session only by what comes down from it.
+ */
+export async function handlesAt(
+	ctx: Ctx<PiRoamPrincipal>,
+	things: Reference<typeof Things>,
+	session: SessionId,
+	place: WorkspaceId,
+): Promise<HandleHere[]> {
+	const listed = await ctx.get(ThingsList, { workspace: session, kind: HandleKind.name, from: "" });
+	// The list is sent only while followed: one look, then let go.
+	const watched = await listed.list.watch(ctx);
+	const { rows } = watched.value;
+	await watched.stop();
+	const callerKey = callerKeyOf({ kind: "server" });
+	const there = await Promise.all(
+		rows
+			.filter(({ hidden, ticks }) => !hidden && ticks.includes("read"))
+			.map(async ({ thing, name }) => {
+				// Not one of the session's own.
+				const answer = await things.answerOf({ workspace: place, thing, callerKey }, ctx);
+				return answer === null ? [] : [{ handle: thing as HandleId, name, depth: answer.depth }];
+			}),
+	);
+	return there
+		.flat()
+		.toSorted(byNearness)
+		.map(({ handle, name }) => ({ handle, name }));
+}
+
+/** The nearest place's first; in one place, the first one made: ids rise in the order things are made. */
+const byNearness = (a: Placed, b: Placed): number => a.depth - b.depth || (a.handle < b.handle ? -1 : 1);
+type Placed = { readonly handle: HandleId; readonly depth: number };

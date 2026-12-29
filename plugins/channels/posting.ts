@@ -1,15 +1,26 @@
 // What posting a message does. Effects over a `ChannelLog`, which the server makes for one call to one channel
 // (`channel-log.ts`).
 import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import { denial, refusal, type RoamError } from "../../shared/roam.ts";
-import { type AnswerSpot, type Audience, type Author, MESSAGE_BYTES_MAX, type MessageKind } from "./contract.ts";
+import {
+	type AnswerSpot,
+	type Audience,
+	type Author,
+	type ChannelId,
+	MESSAGE_BYTES_MAX,
+	type MessageKind,
+} from "./contract.ts";
+import { type Allowance, POSTS_MAX, POSTS_MS } from "./allowance.ts";
+import { wordsOf } from "./agent-text.ts";
 import { messages } from "./messages.ts";
 import { background, reported } from "./reported.ts";
 import { handlesIn, type Pressed, start } from "./starting.ts";
 import { bytesOf } from "./telling.ts";
+import { overLimit } from "./wording.ts";
 
 export type NewMessage = {
 	/** 0: at the top level. */
@@ -63,6 +74,29 @@ export const say = Effect.fnUntraced(function* (
 	if (author.kind === "person" && handle !== undefined)
 		return yield* start(message, author, handle, (n) => told(log, n, true));
 	return yield* store(message);
+});
+
+const isoOf = (at: number): string => new Date(at).toISOString();
+
+/** Posts what the agents of a session said, if it isn't too much for whom it is, nor too often. */
+export const sayAsAgent = Effect.fnUntraced(function* (
+	author: Extract<Author, { kind: "agent" }>,
+	post: Post,
+	posts: Allowance,
+	channel: ChannelId,
+) {
+	const { session } = author;
+	// The agent reads the refusal itself, so the words are for it.
+	const problem = overLimit(wordsOf(post.parts), post.audience);
+	if (problem !== undefined) return yield* refusal(`channels: ${problem}`, { message: messages.message("tooLong") });
+	const again = posts.take(session, channel, yield* Clock.currentTimeMillis);
+	if (again !== undefined)
+		return yield* refusal(
+			`channels: a session posts at most ${POSTS_MAX} messages in ${POSTS_MS / 60_000} minutes in a channel. ` +
+				`Yours may again at ${isoOf(again)}.`,
+			{ message: messages.message("tooOften") },
+		);
+	return yield* say(author, post).pipe(Effect.tapError(() => Effect.sync(() => posts.giveBack(session, channel))));
 });
 
 /** Stores `message` and tells of it, in one piece: one told to nobody would leave everyone without its unread dot. */

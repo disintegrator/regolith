@@ -7,7 +7,9 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { serveMarks, serveSelections, ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import * as Effect from "effect/Effect";
-import { fromRoam, runRoam } from "../../shared/roam.ts";
+import { denial, fromRoam, runRoam } from "../../shared/roam.ts";
+import { mayInTime } from "./access.ts";
+import { allowance } from "./allowance.ts";
 import { channelLog } from "./channel-log.ts";
 import { ChannelRow, serveChannelRow } from "./channel-row.ts";
 import { type Author, ChannelKind, ChannelsBelow, PAGE, ReadUpTo, type Settings } from "./contract.ts";
@@ -17,13 +19,21 @@ import { serveKeeper } from "./keeper.ts";
 import { kickoff } from "./kickoff.ts";
 import { loadMore, serveThread } from "./lists.ts";
 import { serveMailroom } from "./mailroom.ts";
-import { ChannelLog, say } from "./posting.ts";
+import { messages } from "./messages.ts";
+import { ChannelLog, say, sayAsAgent } from "./posting.ts";
 import { press } from "./pressing.ts";
+import { Library, read } from "./reading.ts";
 import { serveSettings, SettingsOf } from "./settings.ts";
 import { Kickoff, tryAgain } from "./starting.ts";
 import { ChannelStore, serveStore } from "./store.ts";
 
+// A page has lists of its own.
+const onlyAgentsRead = denial("channels: only a session's agents read it so", {
+	message: messages.message("noAccess"),
+});
+
 export default defineFacet((host) => {
+	const posts = allowance();
 	serveStore(host);
 	serveChannelRow(host);
 	serveThread(host);
@@ -60,6 +70,16 @@ export default defineFacet((host) => {
 				runs: () => runs.value,
 				settings: () => shown,
 				more: ({ to }, ctx) => loadMore(top, to, ctx, runs),
+				history: (page, ctx) => {
+					const { principal } = ctx;
+					if (principal?.kind !== "worker") return runRoam(onlyAgentsRead, ctx);
+					const library = Library.of({
+						older: (root, before, limit) =>
+							fromRoam((call) => store.older({ channel, root, before, limit }, call)),
+						maySend: (person) => mayInTime(runtime.value.host, principal.session, person),
+					});
+					return runRoam(read(page).pipe(Effect.provideService(Library, library)), ctx);
+				},
 				configure: ({ answers, cap }, ctx) =>
 					settings.update((now) => ({ answers: answers ?? now.answers, cap: cap ?? now.cap }), ctx),
 				tryAgain: ({ root }, ctx) =>
@@ -72,7 +92,9 @@ export default defineFacet((host) => {
 					),
 				post: (post, ctx) =>
 					runRoam(
-						Effect.flatMap(authorIn(store, ctx.principal), (author) => say(author, post)).pipe(postingFor(ctx)),
+						Effect.flatMap(authorIn(store, ctx.principal), (author) =>
+							author.kind === "agent" ? sayAsAgent(author, post, posts, channel) : say(author, post),
+						).pipe(postingFor(ctx)),
 						ctx,
 					),
 				press: (button, ctx) =>

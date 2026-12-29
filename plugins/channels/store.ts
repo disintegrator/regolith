@@ -12,6 +12,7 @@ import {
 	gt,
 	int,
 	lit,
+	lt,
 	method,
 	nullable,
 	obj,
@@ -132,6 +133,8 @@ export const ChannelStore = channelsPlugin.local("store", {
 		replies: queries(Message, { of: obj({ channel: ChannelId, root: int() }) }),
 		/** Adds a message with the channel's next number, and answers it; 0: it is a reply and its thread isn't there. */
 		add: method(NewMessage, int()),
+		/** The messages of thread `root` before number `before`, newest first; the thread's first one last, if there is room. */
+		older: method(obj({ ...RUN, before: int(), limit: int() }), arr(TopMessage)),
 		newest: method(obj({ channel: ChannelId }), Newest),
 		/** A channel's runs as their cards have them, the newest thread first. */
 		runs: queries(RunCard, {
@@ -231,6 +234,15 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				{ of: ({ channel, root }: { channel: ChannelId; root: number }) => inThread(channel, root) },
 			),
 			add: (message, ctx) => self.tx((tx) => addMessage(tx, tables, message), ctx),
+			older: ({ channel, root, before, limit }, ctx) =>
+				self.tx(async (tx) => {
+					// by_root, from its end
+					const its = inThread(channel, root).where((row) => lt(row.n, before));
+					const found = (await tx.page(messages, its, limit)).items;
+					const first = root === 0 || root >= before ? undefined : await tx.get(messages, { channel, n: root });
+					if (first?.root === 0 && found.length < limit) found.push(first);
+					return found.map(shownAtTop);
+				}, ctx),
 			begin: ({ message, beginning }, ctx) =>
 				self.tx(async (tx) => {
 					const { channel, root, pressed } = message;

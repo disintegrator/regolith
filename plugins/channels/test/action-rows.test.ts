@@ -102,6 +102,8 @@ describe("buttons", () => {
 	it("are dropped when the work ends without an answer for the thread, and never land on a later one", async () => {
 		await offer(OFFER);
 		await settles(5, { posts: [] });
+		// Nobody saw it work in between.
+		await settles(6);
 		await works();
 		await settles(7);
 		await works();

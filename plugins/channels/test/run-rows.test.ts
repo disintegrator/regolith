@@ -244,11 +244,13 @@ it("a follow-up takes no place under the cap, and has a run at work again", asyn
 	assert.equal((await cards()).find(({ root }) => root === 1)?.standing, "working");
 });
 
-it("the thread handed over holds neither the session's own answers nor the plugin's lines, and counts none", async () => {
+it("the thread handed over holds nothing the session's own agents said nor the plugin's lines, and counts none", async () => {
 	await begin();
 	await running();
 	await conclude({ posts: [line(5)] });
 	await store((held, ctx) => held.add(message(1), ctx));
+	const author = { kind: "agent", session: SESSION, handle: "builder" } as const;
+	await store((held, ctx) => held.add({ ...message(1), author }, ctx));
 	await followUp();
 	const letter = await store((held, ctx) => held.letter({ session: SESSION }, ctx));
 	assert.deepEqual([letter?.before.map(({ n }) => n), letter?.earlier], [[3], 0]);

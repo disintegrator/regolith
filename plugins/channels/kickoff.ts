@@ -21,11 +21,11 @@ import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { denial, fromRoam, refusal, type RoamError } from "../../shared/roam.ts";
-import { maySend } from "./access.ts";
+import { mayInTime } from "./access.ts";
 import { type ChannelId, type HandleId, HandleKind, type Settings } from "./contract.ts";
 import { handleHere } from "./handles.ts";
 import { messages } from "./messages.ts";
-import { ACCESS_MS } from "./pace.ts";
+import { homeOf } from "./places.ts";
 import { Kickoff, type Pressed } from "./starting.ts";
 import type { ChannelStore } from "./store.ts";
 
@@ -42,8 +42,6 @@ export type KickoffAt = {
 /** How long the check for a model waits for the providers' lists. */
 const MODELS_MS = 3000;
 
-const SERVER = callerKey({ kind: "server" });
-
 const mayNotStart = denial("channels: no Make of a session here", { message: messages.message("mayNotStart") });
 const handleGone = refusal("channels: no such handle here", { message: messages.message("handleGone") });
 
@@ -53,18 +51,7 @@ export function kickoff(
 ): Kickoff["Service"] {
 	const caller = ctx.principal === undefined ? undefined : callerKey(ctx.principal);
 
-	/** The place the channel lives in. */
-	const home = fromRoam(async (call): Promise<WorkspaceId> => {
-		const [here, seen] = await Promise.all([
-			things.answerOf({ workspace, thing: workspace, callerKey: SERVER }, call),
-			things.answerOf({ workspace, thing: channel, callerKey: SERVER }, call),
-		]);
-		const depth = seen?.depth ?? 0;
-		// The places above, the nearest first: the server is let in on each.
-		const place = depth === 0 ? workspace : here?.above?.[depth - 1];
-		if (place === undefined) throw new Error(`channels: ${channel} is nowhere above ${workspace}`);
-		return place;
-	});
+	const home = homeOf(things, workspace, channel);
 
 	const named = Effect.fnUntraced(function* (place: WorkspaceId, handle: HandleId) {
 		if (caller === undefined) return yield* handleGone;
@@ -183,11 +170,7 @@ export function kickoff(
 			fromRoam((call) =>
 				store.followUp({ ...message, ...buttonOf(channel, pressed), channel, parts: [...parts] }, call),
 			),
-		maySend: (session, person) =>
-			maySend(host, session, person).pipe(
-				Effect.timeoutOption(ACCESS_MS),
-				Effect.map(Option.getOrElse(() => false)),
-			),
+		maySend: (session, person) => mayInTime(host, session, person),
 		isArchived: (session) =>
 			fromRoam((call) => things.archivedOf({ workspaces: [session] }, call)).pipe(
 				Effect.map(([found]) => found?.archived === true),

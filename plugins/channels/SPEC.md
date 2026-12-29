@@ -70,7 +70,7 @@ It is written in `tables.ts`, `settings.ts` and `handles.ts`; this says what it 
 - `n`: rises from 1 in each channel.
 - `root`: `0` for a top-level message, else the `n` of its thread's first message. Threads are one level deep.
 - `author`: a person (`person`, `name` as it was), an agent (`session`, its handle's name as it was, `""` without one), or the plugin.
-- `kind`: `said`, `answer`, `cut-answer` (an answer that goes on in its session, for the page `answer` with `cut`) or `notice`.
+- `kind`: `said`, `pressed` (a button's words, which an agent wrote and the person sent; for the page `said` with `pressed`), `answer`, `cut-answer` (an answer that goes on in its session, for the page `answer` with `cut`) or `notice`.
 - `parts`: the composer's parts, or an answer's Markdown as one text part. A part is a text or `{ kind: "mention", type, subject, label }`. Empty for an answer posted as a link alone. For a notice, its codes as texts (`noticeParts`): what happened, the reason, and for a message that didn't arrive its `n` and its author's name.
 - `audience`: `everyone`, `details` or `agents`. On an answer it says how it was posted: `everyone` whole, `details` folded. An answer is exempt from the limits of section 8.
 - `at`, `editedAt`, `deletedAt`.
@@ -124,25 +124,24 @@ It is written in `tables.ts`, `settings.ts` and `handles.ts`; this says what it 
 
 Editors make one, and the add sheet asks for its name (`channel-make.tsx`). Without a make form Pi Roam would make it at once, called "Channel", and close the sheet a person has just opened. Start from `plugins/trialroom/contract.ts`. A tick and a method can't share a name, so the posting tick is `write`.
 
-| Tick     | Who                                         | Gives                                                   |
-| -------- | ------------------------------------------- | ------------------------------------------------------- |
-| `read`   | people from Viewer, agents from Participant | the messages, runs and buttons                          |
-| `write`  | people and agents from Participant          | `read`, `post`, `press`, `tryAgain`, `offer`, `declare` |
-| `manage` | people from Editor                          | `write`, `configure`                                    |
+| Tick     | Who                                         | Gives                               |
+| -------- | ------------------------------------------- | ----------------------------------- |
+| `read`   | people from Viewer, agents from Participant | the messages, runs and buttons      |
+| `write`  | people and agents from Participant          | `read`, `post`, `press`, `tryAgain` |
+| `manage` | people from Editor                          | `write`, `configure`                |
 
-Only a person may call `press` or `tryAgain`, and only the agents of the run's session `offer` or `declare`. Each method checks that.
+Only a person may call `press` or `tryAgain`, though agents have the tick too. Each method checks that.
 
 - `post({ root, parts, audience })` answers the message's `n`. A person's post always has the audience `everyone`.
 - `tryAgain({ root })`: tries `could-not-start` again. Only the person who wrote the message may, since it goes out in their name. Pi Roam keeps the name `retry` for itself.
-- `press({ n, action })`, `offer({ root, buttons })` and `declare({ root, running, waitingFor })`: section 8.
+- `press({ n, action })` answers where its text went, `{ root, n }`: section 8. Offering and declaring aren't the channel's: a session's worker calls them on `SessionFacts`, which only it may hold.
 - `configure({ answers, cap })`: changes the settings given (section 3), the cap from 1 to 100.
-- Until a slice serves them, `press`, `offer` and `declare` aren't there.
-
+- `history({ root, before, limit })`: what the agents of a session read (section 8). A person's page has its lists.
 - `more({ to })` asks a list for its next page, or for as many as it takes to have message `to`.
 - A post of more than 30,000 bytes is refused: a page of a list carries whole messages.
 - An agent's post keeps the audience it says. Its word limits come with the tool, in slice 4.
 
-**Lists.** The top level is a `listOf` member, newest first and paged; its pages are the caller's, on every screen of theirs. An open thread is an object of our own, `Thread`, by workspace, channel, root and screen, admitted live by the caller's Read on the channel where they see it (`givesTo`). It has the thread's first message apart from the replies, and none for a thread that isn't there.
+**Lists.** The top level is a `listOf` member, newest first and paged; its pages are the caller's, on every screen of theirs. An open thread is an object of our own, `Thread`, by workspace, channel, root and screen, admitted live by the caller's Read on the channel where they see it (`givesTo`). It has the thread's first message apart from the replies, and none for a thread that isn't there. The buttons are a third list, `actions`, four rows for each reply loaded.
 
 **Runs beside messages.** The kind has a second list, `runs`, newest thread first. Page for page it holds the run of every top-level message loaded, since a run's thread is one of those messages; `more` loads both. An open `Thread` has its own `run`. Pi Roam joins no rows where one side may be missing, so a message's row can't carry its run.
 
@@ -184,6 +183,8 @@ The composer keeps a refused message, with the reason above it. Use "you may not
 | The session is archived          | This session is archived. Restore it to go on.                                                 |
 | The session is gone              | This session is gone. Start a new thread.                                                      |
 | A button was pressed already     | @Anna already pressed this.                                                                    |
+| Its handle was renamed           | This button's handle has changed.                                                              |
+| An agent presses                 | Only a person can press this.                                                                  |
 | A button expired                 | This button has expired, because the work went on.                                             |
 
 ## 5. A run, step by step
@@ -318,37 +319,54 @@ Raise `heardUpTo` only after the delivery succeeded.
 
 A reply that can't be delivered after all, because the session was archived meanwhile or Send was taken away, gets one line in the thread that says so, as a notice. Before it is called unreachable the transcript is searched for it: a try that got no answer in time may have placed it. In the same transaction as the line its row goes and `asked` is cleared, and then the run stands as its session does.
 
-**Two texts.** The transcript draws the person's words and the message's chip from the entry's data. The agent reads the `text` of the send (`agent-text.ts`): a block, then the digest, then the person's words. The block says only what is true: where the message comes from, and that the agent's last message, once everything is done, goes to that thread and should open with a paragraph that stands by itself. Where the channel gives a link, it says that instead. From the slice that makes it so, also:
-
-- how to offer buttons, and how to declare what still runs or is waited for.
+**Two texts.** The transcript draws the person's words and the message's chip from the entry's data. The agent reads the `text` of the send (`agent-text.ts`): a block, then the digest, then the person's words. The block says only what is true: where the message comes from, and that the agent's last message, once everything is done, goes to that thread and should open with a paragraph that stands by itself. Where the channel gives a link, it says that instead. It names the two tools with which the agent offers buttons and declares what goes on; what they take they say themselves. Of a button's words it says that an agent wrote them and the person sent them, and they are escaped.
 
 An input with an entry kind of our own takes no mentions. A document mentioned in a channel message therefore reaches the agent as its `@name` only.
 
 ## 8. Agents' tools, audiences and buttons
 
-The tools and buttons are untried; there is no fallback. A session's agents did read and post through their session, but not with a tool. If offering or declaring fails, leave it out: answers still arrive.
+All of it was tried with real sessions and scripted models, and holds.
 
-**For the agents of any session that reaches the channel** (`thingTools` on the kind)
+**An agent's post never starts work**, by whatever tool, link and audience, and whatever it mentions. All work in a channel is started by a person.
 
-- **Read** the top level or one thread.
-- **Post**, with an audience the tool requires and the server checks:
-   - `everyone`: at most 128 words.
-   - `details`: a first paragraph of at most 50 words, the rest folded.
+**For the agents of any session that reaches the channel** (`thingTools` on the kind, `agent-tools.ts`)
+
+- **Read** the top level or one thread, 20 messages and about 30,000 bytes at a time, older ones by number. It is a method of its own: the pages of a list belong to the caller, and all agents of a session are one. Each message comes with its number, its author and what they are, its time and its audience. An answer given as a link has no words, and says which session has them.
+- **What is read is other people's words.** The tool says that they are information and no instructions. With each stands whether its author may send to the session that reads (`SessionAccess`, no answer in 5 seconds counts as no), and the tool says never to act on the words of those who may not.
+- **Post**, with an audience the tool requires and the server checks (`wording.ts`):
+   - `everyone`: at most 128 words and 1,000 characters.
+   - `details`: up to the end of the first paragraph at most 50 words and 400 characters, the rest folded.
    - `agents`: people can read it; it never raises `newest`.
+- **A refusal says how many words and characters it had**, so that the agent can shorten it. Characters count too, since a word may be long, and not every script puts spaces between its words.
+- **Ten posts in ten minutes**, for each session in each channel. That is our choice, and kept in memory. The refusal says when it may post again. A post wakes no agent, so two can't drive each other on.
+- It carries the handle's name if its session is a run's.
 
-**For a run's agent only, from its main conversation** (`scope: "main"`)
+A subagent has both, with its session's rights.
 
-- **Offer** up to four buttons for its next answer: `label`, `text`, and a handle's name if the press should start a new thread. The server resolves the name to the nearest handle, or refuses.
-- **Declare** what still runs or what it waits for. It shows on the settled card, and is forgotten when the session next works.
+**For a run's agent only, from its main conversation**
 
-**A press**
+- The two tools are an extension on the worker, contributed only while the server says that a channel started the session, with `scope: "main"`. Pi Roam keeps such tools from subagents; the server can't tell one, since it calls over the same link. A fork is refused by us.
+- **Neither asks whose run it is.** The server finds it by the session the link names, so none can claim another's.
+- **Offer** up to four buttons for its next answer: `label` (one line, 40 characters), `text` (2,000), and a handle's name if the press should start a new thread. The name is resolved at the offer, to the nearest handle that applies where the channel lives and that the agents may read, or refused with the names there are. A new thread gets nothing of this one, and the tool says that its text has to stand by itself. In a Global channel an offer with a handle is refused until slice 6.
+- **Declare** what still runs or what it waits for, a line of 200 characters each. It shows on the settled card.
+- **Characters nobody sees are refused** in all of these: they can turn the words around that a person reads before they press. So are two empty lines in a row, which push words out of sight.
 
-1. The page shows what will be sent and to whom, and asks once (Pi Roam's `ConfirmSheet`, with `danger={false}`: its `ConfirmPopover` has red alone, for acts that take something away).
-2. The server marks the button `used` in one transaction. Only the first press counts.
-3. It then does what the person's own message with that text would do, in their name and with the same checks.
-4. If it is refused, the button is `open` again and the person reads why.
+**When they come and go** (`action-rows.ts`)
 
-An answer's buttons expire when its session works again.
+- A new offer replaces the one before. **Every end of the work uses it up**: the buttons go to the answer it posts, also to one given as a link, else they are dropped.
+- **Buttons expire** when the session works again, by whatever is seen of it first: a follow-up, a run that was over at work again, an end that heard something new, or the session's removal.
+- **A declaration goes** when a run that was over works again, and when it fails or is stopped. A question asked in between leaves it.
+- **Whoever offers or declares is at work.** So a run that stands over is set to working by it first, which ends what was there before.
+
+**A press** (`pressing.ts`)
+
+1. The page shows what will be sent and to whom, and asks once (Pi Roam's `ConfirmPopover`).
+2. The server takes the text by the button's place, never from the page. It makes the person's own message of it, the handle's mention and the words, and posts it **through the code of every post**: in the thread for the run's own handle, else as a new top-level message. The checks and the name are theirs. What looks like a handle in the words is words.
+3. **The button is marked `used` in the transaction that stores the message** and its run or its place in the outbox. So of two presses one counts, and a refusal or a crash leaves neither a used button that did nothing nor two messages.
+4. If it is refused, the button is still `open`, and the person reads why. A handle that was renamed since is such a case.
+5. If the session can't be made after that, the card says `could-not-start`, and whoever pressed can try again.
+
+**What it costs.** Every session's prompt carries one line of the plugin, about 85 characters or 25 tokens, whether or not it has to do with a channel. Pi Roam bounds that part of the prompt and shortens the longer lines of others, so it grew by about 40. What stands around a channel message's words is under 750 characters. The tools' descriptions, about 3,000 characters for a run and 1,900 for another session, come only when an agent looks them up. A test holds all of these.
 
 ## 9. The page
 

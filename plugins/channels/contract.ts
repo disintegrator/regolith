@@ -2,6 +2,7 @@
 // is. Data only: every facet imports it.
 import {
 	admin,
+	agentTool,
 	arr,
 	bool,
 	defineSummary,
@@ -181,6 +182,32 @@ export const MESSAGE_BYTES_MAX = 30_000;
 export const PAGE = 50;
 
 /** Asks a list for its next page of older messages, or for as many as it takes to have message `to`. */
+/** A message as the agents of a session read it. */
+export const Heard = obj({
+	message: int(),
+	/** The number of the message whose thread it is in: its own at the top level. */
+	thread: int(),
+	/** The author's name, and what they are. An agent's is its handle's, or "". */
+	from: str(),
+	by: oneOf("person", "agent", "channels"),
+	/** An agent's session. */
+	session: opt(SessionId),
+	at: str(),
+	for: Audience,
+	text: str(),
+	/** Whether `text` was too long to give whole. */
+	cut: opt(bool()),
+	/** An answer whose words, or the rest of them, are in its session alone. */
+	answerIn: opt(SessionId),
+	replies: opt(int()),
+	/** Whether its author may send to the agents that read it. */
+	maySend: bool(),
+});
+export type Heard = Static<typeof Heard>;
+
+/** How many messages an agent reads at a time. */
+export const HEARD_MAX = 20;
+
 const More = method(obj({ to: opt(int({ min: 1 })) }));
 
 /** What a channel's row says in any list. */
@@ -212,6 +239,11 @@ export const ChannelKind = channelsPlugin.thing("channel", {
 	methods: {
 		/** Loads older `messages`, with their `runs`. */
 		more: More,
+		/** The messages before number `before` (none: the newest), oldest first, for the agents of a session. */
+		history: method(
+			obj({ root: int({ min: 0 }), before: opt(int({ min: 1 })), limit: opt(int({ min: 1, max: HEARD_MAX })) }),
+			obj({ messages: arr(Heard), older: bool() }),
+		),
 		/** Adds a message, at the top level (`root` 0) or to a thread, and answers its number. */
 		post: method(obj({ root: int({ min: 0 }), parts: arr(SendPart, { max: 200 }), audience: Audience }), int()),
 		/**
@@ -230,7 +262,7 @@ export const ChannelKind = channelsPlugin.thing("channel", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["messages", "runs", "settings", "more"],
+			gives: ["messages", "runs", "settings", "more", "history"],
 			atLeast: { people: viewer, agents: participant },
 		},
 		// Not `post`: a tick and a method share one name space.
@@ -276,6 +308,10 @@ export const HandleKind = channelsPlugin.thing("handle", {
 });
 export type HandleId = IdOf<typeof HandleKind>;
 export const HandleId = str<HandleId>();
+
+/** The tools a run's main agent has besides, as it calls them. */
+export const OFFER = agentTool(ChannelKind.name, "offer");
+export const DECLARE = agentTool(ChannelKind.name, "declare");
 
 /** The mention of a handle, by its thing: a rename breaks none. */
 export const HandleMention = thingMentionType(HandleKind);

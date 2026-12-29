@@ -2,6 +2,7 @@
 // words. English, as every prompt.
 import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import * as Predicate from "effect/Predicate";
+import { DECLARE, OFFER } from "./contract.ts";
 import type { Form } from "./settings.ts";
 
 /** A message of the thread, by a person who may send to the session. */
@@ -43,6 +44,8 @@ export function agentText({ channel, root, n, words, pressed, before, leftOut, f
 		form === "link"
 			? "Once everything is done, that thread gets a link to your last message here, without its words."
 			: "Your last message here, once everything is done, is posted in that thread. Open it with a paragraph that stands by itself.",
+		`Before it, ${OFFER} puts buttons under it for what the people there may want next, and ${DECLARE} says on its card ` +
+			"what you leave running or wait for.",
 		...(pressed ? ["An agent wrote its words, on a button. The person pressed it, and so sent them."] : []),
 		...(thread.length === 0
 			? []

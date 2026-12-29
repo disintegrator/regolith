@@ -2,10 +2,12 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT, type Context, type PersonId, withCancel } from "@earendil-works/pi-roam/v1";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
 import * as Effect from "effect/Effect";
 import { fromRoam, refusal, runRoam } from "../../../shared/roam.ts";
-import type { Author } from "../contract.ts";
-import { ChannelLog, say } from "../posting.ts";
+import { allowance, POSTS_MAX } from "../allowance.ts";
+import type { Author, ChannelId } from "../contract.ts";
+import { ChannelLog, say, sayAsAgent } from "../posting.ts";
 import { Kickoff } from "../starting.ts";
 
 const ANN: Author = { kind: "person", person: "p1" as PersonId, name: "Ann" };
@@ -54,4 +56,29 @@ it("a stored message's number is answered though its mark and its row fail, and 
 	});
 	assert.equal(await post(log, BACKGROUND_CONTEXT), 7);
 	assert.equal(reported.mock.callCount(), 2);
+});
+
+it("an agent's eleventh post in ten minutes is told when it may again, and one that was refused isn't counted", async () => {
+	const author = { kind: "agent", session: ids.session("s1"), handle: "" } as const;
+	const posts = allowance();
+	let there = true;
+	const log = ChannelLog.of({
+		add: () => Effect.succeed(there ? 7 : 0),
+		seen: () => Effect.die("an agent has no mark"),
+		publish: Effect.void,
+	});
+	const sends = (words = "Hi") =>
+		runRoam(
+			sayAsAgent(author, { root: 1, parts: [words], audience: "everyone" }, posts, "c" as ChannelId).pipe(
+				Effect.provideService(ChannelLog, log),
+				Effect.provideService(Kickoff, NO_KICKOFF),
+			),
+			BACKGROUND_CONTEXT,
+		);
+	there = false;
+	await assert.rejects(sends(), /no thread 1/);
+	there = true;
+	await assert.rejects(sends("word ".repeat(129)), /this one has 129 words/);
+	for (let n = 0; n < POSTS_MAX; n++) assert.equal(await sends(), 7);
+	await assert.rejects(sends(), /at most 10 messages in 10 minutes in a channel\. Yours may again at 20\d\d-/);
 });

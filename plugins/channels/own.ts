@@ -7,6 +7,7 @@ import {
 	method,
 	nullable,
 	obj,
+	opt,
 	Server,
 	SessionId,
 	type Static,
@@ -44,5 +45,11 @@ export const SessionFacts = channelsPlugin.remote("session-facts", {
 	hostAddress: () => Server(),
 	admission: obj({}),
 	state: { followed: bool(), facts: nullable(ToldFacts) },
-	methods: { tell: method(WorkerFacts) },
+	methods: {
+		tell: method(WorkerFacts),
+		/** The buttons for the next answer, in place of those offered before. The run is the session's, or it is refused. */
+		offer: method(obj({ buttons: arr(obj({ label: str(), text: str(), handle: opt(str()) }), { max: 20 }) })),
+		/** What goes on when its work settles; "" for nothing. */
+		declare: method(obj({ running: str(), waitingFor: str() })),
+	},
 });
