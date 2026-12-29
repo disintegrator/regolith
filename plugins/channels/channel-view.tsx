@@ -36,7 +36,7 @@ export function ChannelScreen(props: ViewProps) {
 	const way = useWayIn(seenFrom, channel)?.workspace;
 	const links = useLinks();
 	useEffect(() => {
-		// Come out of a session, it is seen from the place it is in, as from anywhere else: the same step, another address.
+		// One address for each reader, by which the sidebar marks the channel: the same step, put right.
 		if (way !== undefined && way !== seenFrom)
 			links.replace(
 				{ kind: "thing", workspace: way, thing: channel },

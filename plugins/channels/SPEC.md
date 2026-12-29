@@ -335,7 +335,7 @@ A message carries no mentions to the agent: a document named in it arrives as it
 ### Between channel and session
 
 - **From the transcript** (`message-entry.tsx`): the author's words, the channel's name as a link, and "Show thread". For who can't reach the channel from there, neither.
-- **Where a channel opens** (`useWayIn` in `home.ts`): where it lives, if the reader has a role there; else the place it is seen from; for a guest of one session, that session. The view corrects another address in place, so Back finds no step for it.
+- **Where a channel opens** (`useWayIn` in `home.ts`): where it lives, for the sidebar marks it by that address, if the reader has every right there that they have where they come upon it. A project's Editor may be only a Viewer in Global: a Global channel then stays at the project, where they can write. Who can't write where they are goes to where they can: the project where their role is highest, the first of several. The channel's row leads there too, and is marked; opened from yet another project, it isn't. If the channel is disabled in the project chosen, it opens in Global, to read. Without a role in Global it stays at the project it is seen from. Out of a session it is the place the session is in, else the session itself, for a guest of it alone. The view puts another address right in place: Back finds no step for it.
 - **The thread beside a session** (`thread-pane.tsx`) is the channel's own thread, held through the session, so that a guest of the session has it. A press that begins another thread changes nothing there, and its head gets a link to it. Once the right to read goes, so do the words.
 - **"Open channel thread"** in a session's menu (`thread-action.tsx`) goes by `Origins` (`origins.ts`), held once for the page: the newest 500 sessions that channels started, for this reader alone and live.
    - Only those whose channel they may read from the session. That there is none and that they may not is the same to them.
@@ -379,6 +379,7 @@ A message carries no mentions to the agent: a document named in it arrives as it
 
 - A message there that names a project tells everyone in this Pi its name.
 - An agent's button can't start new work there. One for the work of its own thread can be offered.
+- A link to it that someone with a role in Global copies names Global, and gives "Not available" to whoever has none there. Every address of Pi Roam's names a place, and it answers before a view of ours is there, so nothing here can lead on. They find the channel in their sidebar.
 
 **The page**
 

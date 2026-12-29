@@ -300,6 +300,27 @@ describe("the composer", () => {
 		assert.deepEqual(browser.errors, []);
 	});
 
+	it("is there in a Global channel for who may write in a project and only read in Global, however they come", async () => {
+		const { page, browser, home, give, mia, things, pi, project, makeChannel } = await asMia();
+		const lobby = await makeChannel("lobby", pi);
+		await give(mia, project, "editor");
+		await give(mia, pi, "viewer");
+		const there = `${is(FIELD)} && ${is(`${rowOf(lobby)}[aria-current="page"]`)} && location.pathname.endsWith("/${project}/t/${lobby}")`;
+		await page.open(home);
+		await browser.click(rowOf(lobby));
+		await browser.wait(there);
+		for (const place of [project, pi]) {
+			await page.open(`/at/w/${place}/t/${lobby}?app=pi.coding.app`);
+			await browser.wait(there);
+		}
+		// Once Global gives them all that the project does, it is home.
+		await give(mia, pi, "editor");
+		await browser.wait(`${is(FIELD)} && location.pathname.endsWith("/w/${pi}/t/${lobby}")`);
+		await browser.wait(is(`${rowOf(lobby)}[aria-current="page"]`));
+		await things.unsetRole({ workspace: pi, party: { kind: "person", person: mia.person } }, context);
+		assert.deepEqual(browser.errors, []);
+	});
+
 	it("offers a Global channel the projects its writer may start work in, and says what is wrong with any other", async () => {
 		const { page, browser, give, mia, things, pi, project, makeProject, makeChannel, makeHandle } = await asMia();
 		const lobby = await makeChannel("lobby", pi);

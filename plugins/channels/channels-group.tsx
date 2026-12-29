@@ -31,6 +31,7 @@ import { SessionMark } from "@earendil-works/pi-roam/v1/web/sessions";
 import { memo, useEffect, useId, useMemo, useState } from "react";
 import styles from "./channel.module.css";
 import { ChannelKind, ChannelsBelow } from "./contract.ts";
+import { writingPlace } from "./home.ts";
 import { messages } from "./messages.ts";
 import { type Reading, isUnread, noteReadings, readingOf, useReading } from "./unread.ts";
 
@@ -48,10 +49,11 @@ export function ChannelsGroup({ root, model }: { readonly root: WorkspaceId; rea
 	const places = useRolePlaces(root, CONTAINERS);
 	const top = useMemo(() => (places.kind === "ready" ? topmost(places.rows) : NO_PLACES), [places]);
 	const below = useBelow(top);
-	const above = useAbove(top);
+	const writing = useMemo(() => (places.kind === "ready" ? writingPlace(places.rows) : undefined), [places]);
+	const above = useAbove(useMemo(() => (writing === undefined ? top : [...top, writing]), [top, writing]));
 	const rows = useMemo(
-		() => railRows(below.rows, above.rows, places.kind === "ready" ? places.rows : NO_PLACES),
-		[below.rows, above.rows, places],
+		() => railRows(below.rows, above.rows, places.kind === "ready" ? places.rows : NO_PLACES, writing?.workspace),
+		[below.rows, above.rows, places, writing],
 	);
 	const error = (places.kind === "failed" ? places.error : undefined) ?? below.error ?? above.error;
 	if (rows.length === 0 && error === undefined) return null;
@@ -163,6 +165,7 @@ function railRows(
 		readonly path: RolePlaceRow["path"];
 	}[],
 	places: readonly RolePlaceRow[],
+	writing: WorkspaceId | undefined,
 ): readonly ThingRow[] {
 	const named = new Map(places.flatMap(({ path }) => path.map(({ workspace, name }) => [workspace, name] as const)));
 	const found = new Map<ThingId, ThingRow>();
@@ -184,7 +187,9 @@ function railRows(
 			path: [parent],
 		});
 	for (const { row, place, path } of above) {
-		if (found.has(row.thing) || !row.letIn || row.hidden) continue;
+		// One listed in Global is opened from where its reader can write in it.
+		const writes = place === writing && row.ticks.includes("write");
+		if ((found.has(row.thing) && !writes) || !row.letIn || row.hidden) continue;
 		found.set(row.thing, {
 			kind: "thing",
 			workspace: place,
