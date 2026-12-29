@@ -27,7 +27,7 @@ const message = (n: number, over: Partial<TopMessage> = {}): TopMessage => ({
 });
 
 /** Reads `all`, oldest first, of which Ann alone may send to the session. */
-const reads = (all: readonly TopMessage[], page: { before?: number; limit?: number } = {}) =>
+const reads = (all: readonly TopMessage[], page: { root?: number; before?: number; limit?: number } = {}) =>
 	Effect.runPromise(
 		read({ root: 0, ...page }).pipe(
 			Effect.provideService(
@@ -40,6 +40,7 @@ const reads = (all: readonly TopMessage[], page: { before?: number; limit?: numb
 								.toReversed()
 								.slice(0, limit),
 						),
+					threadOf: (n) => Effect.succeed(all.find((each) => each.n === n)?.root ?? null),
 					maySend: (person) => Effect.succeed(person === ANN),
 				}),
 			),
@@ -85,4 +86,24 @@ it("gives as much at a time as fits, each message whole, and a cut one only wher
 	assert.ok(page.messages.every(({ text, cut }) => text === long && cut === undefined));
 	const [huge] = (await reads([message(1, { parts: ["x".repeat(29_990)] })])).messages;
 	assert.deepEqual([huge?.cut, huge!.text.length < 29_990], [true, true]);
+});
+
+it("marks a button's words, which its author didn't write", async () => {
+	const { messages } = await reads([message(1), message(2, { pressed: true })]);
+	assert.deepEqual(
+		messages.map(({ pressed }) => pressed),
+		[undefined, true],
+	);
+});
+
+it("says of a reply's number whose thread it is in, and of none that there is no message", async () => {
+	const all = [message(1), message(2, { root: 1 })];
+	const why = (root: number) =>
+		reads(all, { root }).then(
+			() => "",
+			(error: { cause: Error }) => error.cause.message,
+		);
+	assert.match(await why(2), /message 2 is no thread: it is a reply in the thread of message 1/);
+	assert.match(await why(9), /no message 9 here/);
+	assert.equal(await why(1), "");
 });

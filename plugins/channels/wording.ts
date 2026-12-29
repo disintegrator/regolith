@@ -81,8 +81,27 @@ function blockAt(lines: readonly string[], at: number): { readonly end: number; 
 	return { end, paragraph: true };
 }
 
-/** What a button or a declaration can't have: characters nobody sees, such as those that turn the words around. */
-const UNSEEN = /(?![\n\u200C\u200D])\p{C}/u;
+/**
+ * What a button or a declaration can't have, for a person reads it before they send it, and an agent after: characters
+ * that turn the words around, are drawn as nothing or as an empty space, or pile up over the lines around them. Joiners
+ * and the selector of emoji are needed by some scripts and by emoji, so they may stand where these have them.
+ */
+const UNSEEN = [
+	/(?!\n|\u200C|\u200D|\uFE0F)[\p{C}\p{Default_Ignorable_Code_Point}]/u,
+	// Line and paragraph separators, and a braille cell without a dot.
+	/[\p{Zl}\p{Zp}\u2800]/u,
+	// Two in a row, but for the selector and the joiner inside an emoji such as a heart on fire.
+	/(?!\uFE0F\u200D(?!\u200C|\u200D|\uFE0F))(?:\u200C|\u200D|\uFE0F){2}/u,
+	/(?<!\p{Emoji})\uFE0F/u,
+	/(?<=\p{ASCII})(?:\u200C|\u200D)/u,
+	/\p{Mn}{5}/u,
+];
+
+/**
+ * Wide and no-break spaces, more than three before a letter: they fill lines, and push words out of sight. Ordinary
+ * ones don't, however many: the page lets them hang over a line's end.
+ */
+const WIDE = /(?:[^\S\n ] *){4}/;
 
 /** Why `text`, called `what`, can't stand where people read it; undefined: it can. `lines`: it may have several. */
 export function unreadable(what: string, text: string, max: number, lines: boolean): string | undefined {
@@ -91,6 +110,8 @@ export function unreadable(what: string, text: string, max: number, lines: boole
 	if (length > max) return `${what} has at most ${max} characters; this one has ${length}.`;
 	if (!lines && text.includes("\n")) return `${what} is one line.`;
 	if (/\n\s*\n\s*\n/.test(text)) return `${what} has at most one empty line in a row.`;
-	if (UNSEEN.test(text)) return `${what} has characters that nobody sees. Write it without them.`;
+	if (UNSEEN.some((unseen) => unseen.test(text)))
+		return `${what} has characters that nobody sees. Write it without them.`;
+	if (WIDE.test(text)) return `${what} has at most 3 wide or no-break spaces in a row. Write ordinary ones.`;
 	return undefined;
 }

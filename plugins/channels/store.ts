@@ -135,6 +135,8 @@ export const ChannelStore = channelsPlugin.local("store", {
 		add: method(NewMessage, int()),
 		/** The messages of thread `root` before number `before`, newest first; the thread's first one last, if there is room. */
 		older: method(obj({ ...RUN, before: int(), limit: int() }), arr(TopMessage)),
+		/** The thread message `n` is a reply in; 0: it is at the top level; null: there is no such message. */
+		rootOf: method(obj({ channel: ChannelId, n: int() }), nullable(int())),
 		newest: method(obj({ channel: ChannelId }), Newest),
 		/** A channel's runs as their cards have them, the newest thread first. */
 		runs: queries(RunCard, {
@@ -243,6 +245,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (first?.root === 0 && found.length < limit) found.push(first);
 					return found.map(shownAtTop);
 				}, ctx),
+			rootOf: async ({ channel, n }, ctx) => (await messages.get({ channel, n }, ctx))?.root ?? null,
 			begin: ({ message, beginning }, ctx) =>
 				self.tx(async (tx) => {
 					const { channel, root, pressed } = message;

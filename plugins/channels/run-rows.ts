@@ -466,7 +466,7 @@ export function cardOf(run: Pick<RunRow, (typeof CARD)[number]>): RunCard {
 /** The most messages of a thread an agent is given before the one it is asked. */
 const DIGEST_MAX = 100;
 
-const InThread = obj({ n: int(), author: Author, parts: arr(SendPart) });
+const InThread = obj({ n: int(), author: Author, parts: arr(SendPart), pressed: bool() });
 
 /** A message on its way, with the thread before it that its session hasn't heard. */
 export const Waiting = obj({
@@ -532,7 +532,13 @@ export async function firstWaiting(tx: Tx, tables: Tables, session: SessionId): 
 		parts: message.parts as Waiting["parts"],
 		pressed: message.kind === "pressed",
 		before: before.map(
-			(each) => ({ n: each.n, author: each.author, parts: each.parts }) as Waiting["before"][number],
+			(each) =>
+				({
+					n: each.n,
+					author: each.author,
+					parts: each.parts,
+					pressed: each.kind === "pressed",
+				}) as Waiting["before"][number],
 		),
 		earlier: count - before.length,
 	};

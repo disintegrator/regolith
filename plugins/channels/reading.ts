@@ -3,7 +3,7 @@
 import type { PersonId, SessionId } from "@earendil-works/pi-roam/v1";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import type { RoamError } from "../../shared/roam.ts";
+import { refusal, type RoamError } from "../../shared/roam.ts";
 import { wordsOf } from "./agent-text.ts";
 import { type Heard, HEARD_MAX, type TopMessage } from "./contract.ts";
 import { bytesOf, cutTo } from "./telling.ts";
@@ -16,6 +16,8 @@ export class Library extends Context.Service<
 	{
 		/** The messages of thread `root` (0: the top level) before `before`, newest first; a thread's first one last. */
 		older(root: number, before: number, limit: number): Effect.Effect<readonly TopMessage[], RoamError>;
+		/** The thread message `n` is a reply in; 0: it is at the top level; null: there is no such message. */
+		threadOf(n: number): Effect.Effect<number | null, RoamError>;
 		/** Whether `person` may send to the reading session's agents; no answer in time counts as no. */
 		maySend(person: PersonId): Effect.Effect<boolean, RoamError>;
 	}
@@ -31,6 +33,11 @@ export const read = Effect.fnUntraced(function* ({
 	readonly limit?: number | undefined;
 }) {
 	const library = yield* Library;
+	const its = root === 0 ? 0 : yield* library.threadOf(root);
+	if (its === null) return yield* refusal(`channels: there is no message ${root} here`);
+	// An agent that takes a reply for a thread would read that nobody answered.
+	if (its !== 0)
+		return yield* refusal(`channels: message ${root} is no thread: it is a reply in the thread of message ${its}`);
 	const found = yield* library.older(root, before, limit + 1);
 	const people = new Set(found.flatMap(({ author }) => (author.kind === "person" ? [author.person] : [])));
 	const answers = yield* Effect.forEach(
@@ -53,7 +60,7 @@ export const read = Effect.fnUntraced(function* ({
 });
 
 function heardOf(message: TopMessage, may: ReadonlySet<PersonId>): Heard {
-	const { n, root, author, kind, audience, at, parts, answer, cut, replies, notice } = message;
+	const { n, root, author, kind, audience, at, parts, answer, cut, replies, notice, pressed } = message;
 	const words = wordsOf(parts);
 	return {
 		message: n,
@@ -66,6 +73,7 @@ function heardOf(message: TopMessage, may: ReadonlySet<PersonId>): Heard {
 		text: notice === null ? words : `${notice.about}: ${notice.reason}`,
 		...(kind === "answer" && (words === "" || cut) && answer !== null ? { answerIn: answer.session } : {}),
 		...(replies === 0 ? {} : { replies }),
+		...(pressed ? { pressed } : {}),
 		maySend: author.kind === "person" && may.has(author.person),
 	};
 }

@@ -102,6 +102,7 @@ const handled = (reach: Reach, session: SessionId) =>
 				n: said.n,
 				name: said.author.kind === "person" ? said.author.name : "",
 				words: wordsOf(said.parts),
+				pressed: said.pressed,
 				person: said.author.kind === "person" ? said.author.person : null,
 			})),
 		};

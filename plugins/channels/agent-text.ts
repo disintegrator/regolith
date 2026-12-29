@@ -6,7 +6,7 @@ import { DECLARE, OFFER } from "./contract.ts";
 import type { Form } from "./settings.ts";
 
 /** A message of the thread, by a person who may send to the session. */
-export type Said = { readonly n: number; readonly name: string; readonly words: string };
+export type Said = { readonly n: number; readonly name: string; readonly words: string; readonly pressed: boolean };
 
 export type ForAgent = {
 	readonly channel: string;
@@ -34,7 +34,8 @@ export function agentText({ channel, root, n, words, pressed, before, leftOut, f
 			: [
 					`<thread-so-far left-out="${leftOut}">`,
 					...before.map(
-						(said) => `<said by="${escaped(said.name)}" message="${said.n}">${escaped(said.words)}</said>`,
+						(said) =>
+							`<said by="${escaped(said.name)}" message="${said.n}"${said.pressed ? ` pressed="true"` : ""}>${escaped(said.words)}</said>`,
 					),
 					"</thread-so-far>",
 				];
@@ -44,8 +45,8 @@ export function agentText({ channel, root, n, words, pressed, before, leftOut, f
 		form === "link"
 			? "Once everything is done, that thread gets a link to your last message here, without its words."
 			: "Your last message here, once everything is done, is posted in that thread. Open it with a paragraph that stands by itself.",
-		`Before it, ${OFFER} puts buttons under it for what the people there may want next, and ${DECLARE} says on its card ` +
-			"what you leave running or wait for.",
+		`If there is a clear next step for the people there, and only then, put a button for it under that message with ` +
+			`${OFFER} before you write it. ${DECLARE} says on its card what you leave running or wait for.`,
 		...(pressed ? ["An agent wrote its words, on a button. The person pressed it, and so sent them."] : []),
 		...(thread.length === 0
 			? []
@@ -55,7 +56,10 @@ export function agentText({ channel, root, n, words, pressed, before, leftOut, f
 							? ""
 							: leftOut === 1
 								? " 1 more message of the thread is left out."
-								: ` ${leftOut} more messages of the thread are left out.`),
+								: ` ${leftOut} more messages of the thread are left out.`) +
+						(before.some((said) => said.pressed)
+							? ` pressed="true": an agent wrote the words, and the person sent them with a button.`
+							: ""),
 				]),
 		"</from-channel>",
 		...thread,

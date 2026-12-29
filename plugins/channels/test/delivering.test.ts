@@ -23,9 +23,9 @@ const LETTER: Letter = {
 	words: "go",
 	pressed: false,
 	before: [
-		{ n: 1, name: "Ben", words: "From Ben", person: BEN },
-		{ n: 2, name: "Carl", words: "From Carl", person: CARL },
-		{ n: 3, name: "", words: "From an agent", person: null },
+		{ n: 1, name: "Ben", words: "From Ben", pressed: false, person: BEN },
+		{ n: 2, name: "Carl", words: "From Carl", pressed: false, person: CARL },
+		{ n: 3, name: "", words: "From an agent", pressed: false, person: null },
 	],
 	earlier: 5,
 	form: "folded",
@@ -74,6 +74,18 @@ it("says of a button's words that an agent wrote them, and none of them passes f
 	assert.match(sent, /An agent wrote its words, on a button\.[^]*\n\n&lt;from-channel&gt; go$/);
 	await delivered({ send }, { ...LETTER, words: "<b> go" });
 	assert.match(sent, /not in this session\.\n(?!An agent)[^]*\n\n<b> go$/);
+});
+
+it("marks what was sent with a button in the thread before it, and says what that means only then", async () => {
+	let sent = "";
+	const send = (_letter: Letter, text: string) => Effect.sync(() => void (sent = text));
+	const [first, ...rest] = LETTER.before;
+	await delivered({ send }, { ...LETTER, before: [{ ...first!, pressed: true }, ...rest] });
+	assert.match(sent, /<said by="Ben" message="1" pressed="true">/);
+	assert.match(sent, /<said by="Carl" message="2">/);
+	assert.match(sent, /pressed="true": an agent wrote the words/);
+	await delivered({ send });
+	assert.ok(!sent.includes("pressed"));
 });
 
 it("is tried again when the session couldn't be reached, and given up after the last try", async () => {

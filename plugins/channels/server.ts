@@ -76,6 +76,7 @@ export default defineFacet((host) => {
 					const library = Library.of({
 						older: (root, before, limit) =>
 							fromRoam((call) => store.older({ channel, root, before, limit }, call)),
+						threadOf: (n) => fromRoam((call) => store.rootOf({ channel, n }, call)),
 						maySend: (person) => mayInTime(runtime.value.host, principal.session, person),
 					});
 					return runRoam(read(page).pipe(Effect.provideService(Library, library)), ctx);

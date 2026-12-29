@@ -181,7 +181,6 @@ export const MESSAGE_BYTES_MAX = 30_000;
 /** How many messages a list gives at first, and how many more each time it is asked for older ones. */
 export const PAGE = 50;
 
-/** Asks a list for its next page of older messages, or for as many as it takes to have message `to`. */
 /** A message as the agents of a session read it. */
 export const Heard = obj({
 	message: int(),
@@ -200,6 +199,8 @@ export const Heard = obj({
 	/** An answer whose words, or the rest of them, are in its session alone. */
 	answerIn: opt(SessionId),
 	replies: opt(int()),
+	/** Its author sent it by pressing a button: an agent wrote the words. */
+	pressed: opt(lit(true)),
 	/** Whether its author may send to the agents that read it. */
 	maySend: bool(),
 });
@@ -208,6 +209,7 @@ export type Heard = Static<typeof Heard>;
 /** How many messages an agent reads at a time. */
 export const HEARD_MAX = 20;
 
+/** Asks a list for its next page of older messages, or for as many as it takes to have message `to`. */
 const More = method(obj({ to: opt(int({ min: 1 })) }));
 
 /** What a channel's row says in any list. */

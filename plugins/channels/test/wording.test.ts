@@ -81,6 +81,57 @@ describe("a button and a declaration", () => {
 		assert.match(unreadable("It", " ", 100, false)!, /empty/);
 	});
 
+	it("hides no words by what is drawn as nothing, whatever it is called", () => {
+		const hidden = {
+			"a variation selector": "go\uFE01on",
+			"one of the supplement": "go\u{E0101}on",
+			"an emoji's selector behind a letter": "go\uFE0Fon",
+			"a Hangul filler": "go\u3164on",
+			"a grapheme joiner": "go\u034Fon",
+			"a braille blank": "go\u2800on",
+			"a line separator": "go\u2028on",
+			"a paragraph separator": "go\u2029on",
+			"joiners in a row": `می${"\u200D".repeat(400)}خ`,
+			"joiners by turns": `می${"\u200D\u200C".repeat(200)}خ`,
+			"a joiner in plain letters": "go\u200Don",
+			"marks piled over the lines around": `o${"\u0301".repeat(5)}`,
+		};
+		for (const lines of [true, false])
+			for (const [what, text] of Object.entries(hidden))
+				assert.match(unreadable("It", text, 2000, lines) ?? "", /nobody sees/, what);
+	});
+
+	it("pushes no words out of sight by wide or no-break spaces, and may have ordinary ones and indent a line", () => {
+		for (const space of ["\u00A0", "\u2003", "\u3000", "\u00A0 "])
+			assert.match(
+				unreadable("It", `Go.${space.repeat(4)}Not.`, 2000, true) ?? "",
+				/3 wide or no-break/,
+				json(space),
+			);
+		for (const fine of [
+			"Do:\n- one\n    - two",
+			`if (a) {\n${" ".repeat(12)}b();\n}`,
+			"10\u00A0000 m",
+			"One.     Two.",
+		])
+			assert.equal(unreadable("It", fine, 2000, true), undefined, fine);
+	});
+
+	it("may have emoji and scripts that need what is not drawn", () => {
+		for (const fine of [
+			"❤️‍🔥",
+			"🏳️‍🌈 go",
+			"👩🏽‍💻",
+			"1️⃣ first",
+			"☺️",
+			"می‌خواهم",
+			"क्‍ष",
+			"Tiếng Việt".normalize("NFD"),
+			"שָׁלוֹם",
+		])
+			assert.equal(unreadable("It", fine, 100, false), undefined, fine);
+	});
+
 	it("declares one line of 200 characters each, or nothing", () => {
 		assert.equal(undeclarable({ running: "", waitingFor: "x".repeat(200) }), undefined);
 		assert.match(undeclarable({ running: "", waitingFor: "x".repeat(201) })!, /What you wait for has at most 200/);

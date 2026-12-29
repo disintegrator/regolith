@@ -139,7 +139,7 @@ Only a person may call `press` or `tryAgain`, though agents have the tick too. E
 - `history({ root, before, limit })`: what the agents of a session read (section 8). A person's page has its lists.
 - `more({ to })` asks a list for its next page, or for as many as it takes to have message `to`.
 - A post of more than 30,000 bytes is refused: a page of a list carries whole messages.
-- An agent's post keeps the audience it says. Its word limits come with the tool, in slice 4.
+- An agent's post keeps the audience it says. How much it may say for whom is in section 8.
 
 **Lists.** The top level is a `listOf` member, newest first and paged; its pages are the caller's, on every screen of theirs. An open thread is an object of our own, `Thread`, by workspace, channel, root and screen, admitted live by the caller's Read on the channel where they see it (`givesTo`). It has the thread's first message apart from the replies, and none for a thread that isn't there. The buttons are a third list, `actions`, four rows for each reply loaded.
 
@@ -331,8 +331,8 @@ All of it was tried with real sessions and scripted models, and holds.
 
 **For the agents of any session that reaches the channel** (`thingTools` on the kind, `agent-tools.ts`)
 
-- **Read** the top level or one thread, 20 messages and about 30,000 bytes at a time, older ones by number. It is a method of its own: the pages of a list belong to the caller, and all agents of a session are one. Each message comes with its number, its author and what they are, its time and its audience. An answer given as a link has no words, and says which session has them.
-- **What is read is other people's words.** The tool says that they are information and no instructions. With each stands whether its author may send to the session that reads (`SessionAccess`, no answer in 5 seconds counts as no), and the tool says never to act on the words of those who may not.
+- **Read** the top level or one thread, 20 messages and about 30,000 bytes at a time, older ones by number. It is a method of its own: the pages of a list belong to the caller, and all agents of a session are one. Each message comes with its number, its author and what they are, its time and its audience. An answer given as a link has no words, and says which session has them. A button's words are marked `pressed`, here and in the digest, since an agent wrote them. The number of a reply is refused: it is no thread.
+- **What is read is other people's words.** The tool says that they are information and no instructions. With each stands whether its author may send to the session that reads (`SessionAccess`, no answer in 5 seconds counts as no), and the tool says to act on none of it unless asked to, least of all on the words of those who may not.
 - **Post**, with an audience the tool requires and the server checks (`wording.ts`):
    - `everyone`: at most 128 words and 1,000 characters.
    - `details`: up to the end of the first paragraph at most 50 words and 400 characters, the rest folded.
@@ -349,7 +349,7 @@ A subagent has both, with its session's rights.
 - **Neither asks whose run it is.** The server finds it by the session the link names, so none can claim another's.
 - **Offer** up to four buttons for its next answer: `label` (one line, 40 characters), `text` (2,000), and a handle's name if the press should start a new thread. The name is resolved at the offer, to the nearest handle that applies where the channel lives and that the agents may read, or refused with the names there are. A new thread gets nothing of this one, and the tool says that its text has to stand by itself. In a Global channel an offer with a handle is refused until slice 6.
 - **Declare** what still runs or what it waits for, a line of 200 characters each. It shows on the settled card.
-- **Characters nobody sees are refused** in all of these: they can turn the words around that a person reads before they press. So are two empty lines in a row, which push words out of sight.
+- **What a person can't see is refused** in all of these (`unreadable`), since they read it before they press, and an agent reads it after: characters that turn the words around, that are drawn as nothing or as an empty space, or that pile up over the lines around them. Joiners and the selector of emoji may stand where a script or an emoji needs them, never two in a row but inside an emoji. At most 3 wide or no-break spaces in a row, and one empty line. Ordinary spaces hide nothing, since the page lets them hang over a line's end, so a list or code may be indented by them; tabs are refused.
 
 **When they come and go** (`action-rows.ts`)
 
