@@ -135,13 +135,16 @@ function useDetails({ standing, reason, questions, wakesAt, waiting, declared, s
 	if (why !== undefined) lines.push(why);
 	else if (standing === "failed") lines.push(t("runFailedWhy"));
 	if (waiting) lines.push(t("runWaiting"));
-	const { running, waitingFor } = declared;
+	// Said of the time after the work, and dated by its settling: in any other standing the date would be another's.
+	const { running, waitingFor } = standing === "settled" ? declared : NOTHING_DECLARED;
 	if (running !== "") lines.push(t("stillRuns", running));
 	if (waitingFor !== "") lines.push(t("waitsFor", waitingFor));
 	// It can outlive its truth.
 	if (running !== "" || waitingFor !== "") lines.push(t("saidAt", time(since).label));
 	return lines;
 }
+
+const NOTHING_DECLARED = { running: "", waitingFor: "" };
 
 const INFO = ["info"] as const;
 

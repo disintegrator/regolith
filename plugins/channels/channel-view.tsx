@@ -267,13 +267,17 @@ function ThreadMessages({
 			return (
 				<MessageRow
 					message={message}
-					offered={offered && <OfferedActions actions={offered} press={press} run={run} workspace={workspace} />}
+					offered={
+						offered && (
+							<OfferedActions channel={thing} actions={offered} press={press} run={run} workspace={workspace} />
+						)
+					}
 					shown={message.n === spot.n}
 					workspace={workspace}
 				/>
 			);
 		},
-		[offeredOn, press, run, spot.n, workspace],
+		[offeredOn, press, run, spot.n, thing, workspace],
 	);
 	const reveal = useMemo(
 		() => (spot.n === spot.root ? undefined : { key: keyOf(spot), visit: `${screen}/${spot.n}` }),

@@ -84,6 +84,9 @@ it("says what still runs and what is waited for, as plain words, and when that w
 		"Waiting for: an answer from @reviewer",
 	]);
 	assert.match(lines[3] ?? "", /^The agent said so: \d\d:\d\d$/);
+	// The time is that of its settling: in any other standing it would be another one's.
+	for (const standing of ["working", "needs-you", "stopped"] as const)
+		assert.equal((await words(page, { standing, since, declared })).length, 1, standing);
 });
 
 it("reads a reason by its standing: a run cut off at work is not one that never started", async () => {

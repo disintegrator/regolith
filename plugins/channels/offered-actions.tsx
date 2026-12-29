@@ -6,8 +6,9 @@ import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { CheckIcon, ConfirmSheet, useMessages, useWorkspace } from "@earendil-works/pi-roam/v1/web";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useEffect, useId, useRef, useState } from "react";
-import type { Action, RunCard } from "./contract.ts";
+import type { Action, ChannelId, RunCard } from "./contract.ts";
 import { takesReplies } from "./contract.ts";
+import { useHome } from "./home.ts";
 import { messages } from "./messages.ts";
 import styles from "./offered-actions.module.css";
 
@@ -18,6 +19,7 @@ export function OfferedActions({
 	actions,
 	run,
 	workspace,
+	channel,
 	press,
 }: {
 	/** Those of one message, in the order they were offered. */
@@ -26,14 +28,15 @@ export function OfferedActions({
 	readonly run: RunCard | undefined;
 	/** Where the channel is seen from. */
 	readonly workspace: WorkspaceId;
+	readonly channel: ChannelId;
 	/** Left out: the reader may not write here. */
 	readonly press: Press | undefined;
 }) {
 	const { t } = useMessages(messages);
 	const session = run?.session ?? null;
-	if (press === undefined || run === undefined || session === null)
+	if (run === undefined || session === null)
 		return <Buttons {...{ actions, press }} may={NOBODY} own={run?.handle.name ?? ""} note={t("mayNotPress")} />;
-	return <MayPress {...{ actions, workspace, press, run, session }} />;
+	return <MayPress {...{ actions, workspace, channel, press, run, session }} />;
 }
 
 type May = { readonly own: boolean | undefined; readonly other: boolean | undefined };
@@ -45,6 +48,7 @@ const MAKES = ["makes"] as const;
 function MayPress({
 	session,
 	workspace,
+	channel,
 	run,
 	...rest
 }: {
@@ -52,23 +56,29 @@ function MayPress({
 	readonly run: RunCard;
 	readonly session: SessionId;
 	readonly workspace: WorkspaceId;
-	readonly press: Press;
+	readonly channel: ChannelId;
+	readonly press: Press | undefined;
 }) {
 	const { t } = useMessages(messages);
 	const takes = takesReplies(run);
 	const agent = useSessionAgent(session, NOTHING);
-	const place = useWorkspace(workspace, MAKES);
+	// Work starts where the channel lives, wherever it is seen from.
+	const home = useHome(workspace, channel);
+	const place = useWorkspace(home?.workspace, MAKES);
+	const makes = place.kind === "ready" && place.held.data.makes.includes(SessionWorkspace.name);
+	const writes = rest.press !== undefined;
 	const may: May = {
-		own: agent.kind === "loading" ? undefined : takes && agent.kind === "ready" && agent.held.can.send !== undefined,
-		other:
-			place.kind === "loading"
+		own:
+			writes && takes && agent.kind === "loading"
 				? undefined
-				: place.kind === "ready" &&
-					place.held.can.make !== undefined &&
-					place.held.data.makes.includes(SessionWorkspace.name),
+				: writes && takes && agent.kind === "ready" && agent.held.can.send !== undefined,
+		other:
+			writes && place.kind === "loading"
+				? undefined
+				: writes && makes && place.kind === "ready" && place.held.can.make !== undefined,
 	};
 	// Work that takes no more replies is nobody's want of a right.
-	const note = t(takes || may.other === false ? "mayNotPress" : "takesNoMore");
+	const note = t(takes || !writes || may.other === false ? "mayNotPress" : "takesNoMore");
 	return <Buttons {...rest} may={may} note={note} own={run.handle.name} />;
 }
 
@@ -89,6 +99,7 @@ function Buttons({
 }) {
 	const { t } = useMessages(messages);
 	const mayPress = (action: Action) => (action.handle === null ? may.own : may.other);
+	const [barredNote, expiredNote] = [useId(), useId()];
 	const barred = actions.some((action) => action.state === "open" && mayPress(action) === false);
 	return (
 		<div className={styles.offered}>
@@ -99,11 +110,26 @@ function Buttons({
 						key={action.id}
 						own={own}
 						press={mayPress(action) === true ? press : undefined}
+						why={
+							action.state === "expired"
+								? expiredNote
+								: action.state === "open" && mayPress(action) === false
+									? barredNote
+									: undefined
+						}
 					/>
 				))}
 			</ul>
-			{actions.some(({ state }) => state === "expired") ? <p className={styles.note}>{t("expired")}</p> : null}
-			{barred ? <p className={styles.note}>{note}</p> : null}
+			{actions.some(({ state }) => state === "expired") ? (
+				<p className={styles.note} id={expiredNote}>
+					{t("expired")}
+				</p>
+			) : null}
+			{barred ? (
+				<p className={styles.note} id={barredNote}>
+					{note}
+				</p>
+			) : null}
 		</div>
 	);
 }
@@ -112,31 +138,36 @@ function OfferedAction({
 	action,
 	own,
 	press,
+	why,
 }: {
 	readonly action: Action;
 	readonly own: string;
 	readonly press: Press | undefined;
+	/** The line that says why it can't be pressed. */
+	readonly why: string | undefined;
 }) {
 	const { t } = useMessages(messages);
 	const { n, id, label, text, handle, state, usedBy } = action;
 	const note = useId();
 	const item = useRef<HTMLLIElement>(null);
-	// Its question goes only with its own end: a refusal must be read even if the button changed meanwhile.
-	const [asked, setAsked] = useState(false);
+	// What was asked goes only with its own end: a refusal must be read, whatever became of the button or of the
+	// reader's right meanwhile.
+	const [asked, setAsked] = useState<{ readonly press: Press }>();
 	const pressed = useRef(false);
 	useEffect(() => {
 		// Used, the button can't keep the focus or take it back: what became of it does.
 		const its = item.current;
-		if (state === "open" || asked || !pressed.current || its === null) return;
+		if (state === "open" || asked !== undefined || !pressed.current || its === null) return;
 		const { activeElement, body } = its.ownerDocument;
 		if (activeElement === null || activeElement === body || its.contains(activeElement)) its.focus();
 	}, [asked, state]);
 	const button = (
 		<Button
+			aria-describedby={why}
 			className={styles.button}
 			disabled={state !== "open" || press === undefined}
 			hierarchy="secondary"
-			onClick={() => setAsked(true)}
+			onClick={() => setAsked(press && { press })}
 		>
 			{label}
 		</Button>
@@ -144,14 +175,14 @@ function OfferedAction({
 	return (
 		<li className={styles.item} data-action={id} data-action-state={state} ref={item} tabIndex={-1}>
 			{button}
-			{asked && press !== undefined ? (
+			{asked !== undefined ? (
 				<ConfirmSheet
 					act={t(handle === null ? "pressSend" : "pressStart")}
 					danger={false}
 					data={{ "data-action-question": id }}
-					onClose={() => setAsked(false)}
+					onClose={() => setAsked(undefined)}
 					onConfirm={async (ctx) => {
-						await press(n, id, ctx);
+						await asked.press(n, id, ctx);
 						pressed.current = true;
 					}}
 					text={<span id={note}>{t(handle === null ? "pressSendNote" : "pressStartNote")}</span>}

@@ -2,11 +2,11 @@
 // The buttons under an answer, drawn by themselves: what a press asks and sends, what becomes of a button, and who may.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { type EpochMs, type SessionId, sessionOf } from "@earendil-works/pi-roam/v1";
+import { type EpochMs, type SessionId, sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
-import type { Action, RunCard } from "../../plugins/channels/contract.ts";
+import { type Action, type ChannelId, ChannelKind, type RunCard } from "../../plugins/channels/contract.ts";
 import { OfferedActions, type Press } from "../../plugins/channels/offered-actions.tsx";
 import facet from "../../plugins/channels/web.tsx";
 
@@ -36,6 +36,11 @@ function show(
 	actions: readonly Action[],
 	press: Press | undefined,
 	stands: Partial<RunCard> = {},
+	/** The channel, and where it is seen from. */
+	seen: { readonly channel: ChannelId; readonly workspace: WorkspaceId } = {
+		channel: "c1" as ChannelId,
+		workspace: page.team,
+	},
 ) {
 	const run: RunCard = {
 		root: 1,
@@ -52,7 +57,7 @@ function show(
 		declared: { running: "", waitingFor: "" },
 		...stands,
 	};
-	page.render(<OfferedActions actions={actions} press={press} run={run} workspace={page.team} />);
+	page.render(<OfferedActions {...seen} actions={actions} press={press} run={run} />);
 }
 
 const button = (page: ComponentPage, name: string) => page.screen.findByRole("button", { name });
@@ -101,31 +106,75 @@ it("says why a press was refused, also when the button changed meanwhile", async
 	const press: Press = async () => {
 		throw new Error("Mia already pressed this.");
 	};
-	show(page, session, [actionOf("1", { handle: REVIEWER })], press);
+	const seen = { channel: await page.make(ChannelKind, { name: "general" }), workspace: page.team };
+	show(page, session, [actionOf("1", { handle: REVIEWER })], press, {}, seen);
 	await page.user.click(await enabled(page, "Do 1"));
 	await page.screen.findByText("Start new work with @reviewer?");
 	await page.user.click(await button(page, "Start"));
 	await page.screen.findByText("Mia already pressed this.");
-	show(page, session, [actionOf("1", { handle: REVIEWER, state: "expired" })], press);
+	show(page, session, [actionOf("1", { handle: REVIEWER, state: "expired" })], press, {}, seen);
 	await page.screen.findByText("What wasn't pressed has expired: the work went on.");
 	await page.screen.findByText("Mia already pressed this.");
+});
+
+it("keeps the question with its answer when the reader's right goes while the press is out", async () => {
+	const page = await componentPage({ facets: FACETS });
+	const session = await sessionIn(page);
+	const out = Promise.withResolvers<void>();
+	show(page, session, [actionOf("1")], () => out.promise);
+	await page.user.click(await enabled(page, "Do 1"));
+	await page.user.click(await button(page, "Send"));
+	await page.setRole("viewer");
+	show(page, session, [actionOf("1")], undefined);
+	await waitFor(() =>
+		assert.ok(document.querySelector('[data-action="1"] button')!.matches(":disabled, [data-disabled]")),
+	);
+	out.reject(new Error("You may not send to this session's agent."));
+	await page.screen.findByText("You may not send to this session's agent.");
+});
+
+it("asks for the right to start work where the channel lives, not where it is seen from", async () => {
+	const page = await componentPage({ facets: FACETS });
+	const session = await sessionIn(page);
+	const channel = await page.make(ChannelKind, { name: "general" });
+	const press: Press = async () => {};
+	show(page, session, [actionOf("1", { handle: REVIEWER })], press, {}, { channel, workspace: session });
+	await enabled(page, "Do 1");
+});
+
+it("tells a Viewer why each button can't be pressed", async () => {
+	const page = await componentPage({ as: "viewer", facets: FACETS });
+	const session = await sessionIn(page);
+	const channel = await page.make(ChannelKind, { name: "general" });
+	const actions = [actionOf("1"), actionOf("2", { handle: REVIEWER }), actionOf("3", { state: "expired" })];
+	show(page, session, actions, async () => {}, {}, { channel, workspace: page.team });
+	await page.screen.findByText("You need more rights here to press these.");
+	const why = async (name: string) => {
+		const described = (await button(page, name)).getAttribute("aria-describedby") ?? "";
+		return document.getElementById(described)?.textContent;
+	};
+	await page.loaded();
+	assert.equal(await why("Do 1"), "You need more rights here to press these.");
+	assert.equal(await why("Do 2"), "You need more rights here to press these.");
+	assert.equal(await why("Do 3"), "What wasn't pressed has expired: the work went on.");
 });
 
 it("lets nobody press what would be refused for want of a right, and says so", async () => {
 	const page = await componentPage({ as: "participant", facets: FACETS });
 	const session = await sessionIn(page);
+	const seen = { channel: await page.make(ChannelKind, { name: "general" }), workspace: page.team };
 	const actions = [actionOf("1"), actionOf("2", { handle: REVIEWER })];
 	const press: Press = async () => {};
-	show(page, session, actions, press);
+	show(page, session, actions, press, {}, seen);
 	await enabled(page, "Do 1");
 	await page.screen.findByText("You need more rights here to press these.");
 	assert.ok((await button(page, "Do 2")).matches(":disabled, [data-disabled]"), "a Participant starts no work");
 	await page.setRole("editor");
 	await enabled(page, "Do 2");
 	assert.ok(page.screen.queryByText("You need more rights here to press these.") === null);
-	show(page, session, actions, press, { standing: "stopped", reason: "archived" });
+	show(page, session, actions, press, { standing: "stopped", reason: "archived" }, seen);
 	await page.screen.findByText("The session takes no more replies.");
-	show(page, session, actions, undefined);
+	show(page, session, actions, undefined, {}, seen);
 	await page.screen.findByText("You need more rights here to press these.");
 	assert.ok((await button(page, "Do 1")).matches(":disabled, [data-disabled]"));
 });

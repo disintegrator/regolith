@@ -1,19 +1,15 @@
 // A channel's own part of its Settings: what its threads get of an answer, and how many of its sessions may work at once.
-import type { ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	ErrorLine,
-	locatedThing,
 	PickRow,
 	RowList,
 	RowNote,
-	type Target,
 	type ThingSettingsProps,
 	useAction,
-	useLocate,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import { useMemo } from "react";
 import type { ChannelKind, Settings } from "./contract.ts";
+import { useHome } from "./home.ts";
 import { messages } from "./messages.ts";
 
 export const SETTINGS_READ = ["settings"] as const;
@@ -37,7 +33,9 @@ export function ChannelSettings({
 	const { t } = useMessages(messages);
 	const action = useAction(held);
 	const { answers, cap } = held.data.settings;
-	const usual = useUsual(workspace, thing);
+	const home = useHome(workspace, thing);
+	// In Global only the link, for everyone in the Pi reads it.
+	const usual = home === undefined ? undefined : home.isGlobal ? "link" : "folded";
 	const way = answers === "" ? usual : answers;
 	const manage = readOnly ? undefined : held.can.manage;
 	// One set by an agent or a script needn't be among those offered.
@@ -80,13 +78,4 @@ export function ChannelSettings({
 			<ErrorLine text={action.error} />
 		</>
 	);
-}
-
-/** How a channel posts an answer when nothing is chosen: in Global only the link, for everyone in the Pi reads it. */
-function useUsual(workspace: WorkspaceId, thing: ThingId): "folded" | "link" | undefined {
-	const target = useMemo<Target>(() => ({ kind: "thing", workspace, thing }), [workspace, thing]);
-	const at = useLocate(target);
-	if (at.kind !== "ready") return undefined;
-	const home = locatedThing(at)?.from ?? workspace;
-	return at.path[0]?.workspace === home ? "link" : "folded";
 }
