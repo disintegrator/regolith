@@ -10,11 +10,15 @@ import {
 	withTicks,
 	Workspace,
 } from "@earendil-works/pi-roam/v1";
+import { type ConversationKey, conversationId } from "@earendil-works/pi-roam/v1/harness";
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, person, refused, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import { type Action, type ChannelSummary, DECLARE, type HandleId, OFFER, Thread } from "../contract.ts";
+import type { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import type { EntryRecord } from "@earendil-works/pi-roam/v1/web";
+import { runTools } from "../agent-tools.ts";
+import { SessionFacts } from "../own.ts";
 import { ChannelStore } from "../store.ts";
 import { readBy, runs, script } from "./runs.ts";
 
@@ -312,5 +316,44 @@ describe("a button", () => {
 			"Done.",
 		]);
 		assert.match((await gave(session))[0]!, /REFUSED .*no handle "rewiever" here\. There are: .*tester/);
+	});
+});
+
+describe("an offer", () => {
+	it("with a handle is refused where the channel is Global, and one without isn't", async () => {
+		const session = await elsewhere(["Done."]);
+		const channel = await r.makeChannel("everyone", r.pi);
+		await r.makeHandle("anyone", r.pi);
+		const startedBy = { person: r.by.person, name: r.by.name };
+		const author = { kind: "person", ...startedBy } as const;
+		const said = { channel, root: 0, author, kind: "said", audience: "everyone", answer: null } as const;
+		await r.asServer(async (ctx) => {
+			const store = await ctx.get(ChannelStore, {});
+			const beginning = { handle: "h", handleName: "builder", startedBy, cap: 5 };
+			await store.begin({ message: { ...said, parts: ["go"] }, beginning }, ctx);
+			await store.link({ channel, root: 1, session }, ctx);
+		});
+		await r.as({ kind: "worker", session }, async (ctx) => {
+			const facts = await ctx.get(SessionFacts, { session });
+			const button = { label: "Go", text: "Go on." };
+			await assert.rejects(facts.offer({ buttons: [{ ...button, handle: "anyone" }] }, ctx), /Leave the handle out/);
+			await facts.offer({ buttons: [button] }, ctx);
+		});
+	});
+
+	it("and a declaration are refused in a fork of the conversation, which answers no thread", async () => {
+		const settings = { value: { known: true, main: "1" } as SessionSettings };
+		const { tools = [] } = runTools(ids.session("s1"), settings);
+		assert.equal(tools.length, 2);
+		for (const tool of tools)
+			await assert.rejects(
+				async () =>
+					tool.execute(
+						{ buttons: [] } as never,
+						{ conversationId: conversationId("2" as ConversationKey) } as never,
+						context,
+					),
+				/only the session's main conversation answers the thread/,
+			);
 	});
 });

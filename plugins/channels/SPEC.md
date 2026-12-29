@@ -366,7 +366,7 @@ A subagent has both, with its session's rights.
 4. If it is refused, the button is still `open`, and the person reads why. A handle that was renamed since is such a case.
 5. If the session can't be made after that, the card says `could-not-start`, and whoever pressed can try again.
 
-**What it costs.** Every session's prompt carries one line of the plugin, about 85 characters or 25 tokens, whether or not it has to do with a channel. Pi Roam bounds that part of the prompt and shortens the longer lines of others, so it grew by about 40. What stands around a channel message's words is under 750 characters. The tools' descriptions, about 3,000 characters for a run and 1,900 for another session, come only when an agent looks them up. A test holds all of these.
+**What it costs.** Every session's prompt carries one line of the plugin, 84 characters or about 21 tokens, whether or not a channel is in reach. Pi Roam bounds that part of the prompt: ten longer lines of other plugins lose 1 to 5 characters each, 44 in all, so it grows by 41. What stands around a channel message's words is under 750 characters. The tools' descriptions, about 3,000 characters for a run and 1,900 for another session, come only when an agent looks them up. A test holds all of these.
 
 ## 9. The page
 
@@ -550,6 +550,10 @@ Untried. The message names one project with Pi Roam's workspace mention, and the
 - If someone in the session starts a helper within the quiet after the thread's own answer, the helper's result goes to the thread. It is the other side of the rule that saves a helper's result for it.
 - After a failure or a Stop, the next thing answered in the session goes to the thread, even if it has nothing to do with it.
 - The result of work handed to another session is lost to the thread if it comes back in a stretch in which someone only typed in the session.
+
+**Buttons**
+
+- A follow-up that can't be delivered after all has already taken the buttons and the declaration that stood before it.
 
 **The page**
 
