@@ -279,22 +279,23 @@ it("gives the page no word of an answer that is posted as a link", async () => {
 	assert.deepEqual(browser.errors, []);
 });
 
+/** A script's answer in which a run's agent offers a button for its own thread and one for the reviewer, and declares. */
+const OFFERS = callAnswer("codemode", {
+	code: `await tools.regolith__channels__channel__offer({ buttons: [
+		{ label: "Ship it", text: "Ship it now." },
+		{ label: "Review", text: "Review it.", handle: "reviewer" },
+	] });
+	await tools.regolith__channels__channel__declare({ running: "the import", waitingFor: "" });`,
+});
+
 it("sends what a button says once it is confirmed: to the thread's session, or as a new thread that opens", async () => {
-	const { page, browser, at, by, project, channel, makeModels, makeHandle, asServer } = await opened();
-	const model = modelOf(await makeModels(project, [ASKS, "I asked.", "Fixed.", "Shipped."]));
+	const { page, browser, at, by, project, makeModels, makeHandle } = await opened();
+	const model = modelOf(await makeModels(project, [OFFERS, "Fixed.", "Shipped."]));
 	await makeHandle("builder", project, { model });
-	const reviewer = await makeHandle("reviewer", project, { model: modelOf(await makeModels(project, ["Fine."])) });
+	await makeHandle("reviewer", project, { model: modelOf(await makeModels(project, ["Fine."])) });
 	await page.open(at());
 	await ask(browser, "builder", "fix it");
-	await browser.wait(`${standing(1)} === "needs-you"`);
-	await asServer(async (ctx) => {
-		const store = await ctx.get(ChannelStore, {});
-		const { items } = await store.runs.one.page({ channel, root: 1 }, 1, ctx);
-		const own = { label: "Ship it", text: "Ship it now.", handle: "", handleName: "" };
-		const other = { label: "Review", text: "Review it.", handle: reviewer, handleName: "reviewer" };
-		assert.ok(await store.offer({ session: items[0]!.session!, offered: [own, other] }, ctx));
-	});
-	await answerFirst(page.server, by);
+	await browser.wait(`document.querySelector('${card(1)}')?.innerText.includes("Still running: the import")`);
 	await page.open(at("/-/1/1"));
 	const press = async (id: string) => {
 		await browser.click(`${message(2)} [data-action="${id}"] button`);
@@ -309,6 +310,7 @@ it("sends what a button says once it is confirmed: to the thread's session, or a
 	await press("1");
 	await browser.wait(`${said(5)}.includes("Ship it now.") && ${said(5)}.includes("with a button")`);
 	await browser.wait(`${said(6)}.includes("Shipped.")`);
+	assert.equal(await browser.evaluate(`document.body.innerText.includes("Still running")`), false, "it worked again");
 	assert.equal(await browser.evaluate(inView(6)), true);
 	assert.deepEqual(browser.errors, []);
 });
