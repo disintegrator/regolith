@@ -44,12 +44,8 @@ async function opened(
 	viewport: Viewport = DESKTOP,
 	as: OpenPageOptions["as"] = owner,
 	colorScheme: "light" | "dark" = "light",
-	idleMs?: number,
 ) {
-	page = await openPage(
-		{ plugins: [QUICK, TEST_MODEL_PROVIDER], as, viewport, colorScheme, ...(idleMs === undefined ? {} : { idleMs }) },
-		context,
-	);
+	page = await openPage({ plugins: [QUICK, TEST_MODEL_PROVIDER], as, viewport, colorScheme }, context);
 	const made = await world(page.server, await owner(page.server, context));
 	assert.deepEqual(page.server.errors, []);
 	const at = (piece = "") => `/at/w/${made.project}/t/${made.channel}${piece}?app=pi.coding.app`;
@@ -182,8 +178,7 @@ async function answerFirst(server: OpenedPage["server"], who: OpenedPage["as"]) 
 }
 
 it("keeps the session's worker asleep while its channel is open", async () => {
-	// Longer than the quiet after which the server reads the answer: that is a use of the worker, as it is outside a test.
-	const { page, browser, at, project, makeModels, makeHandle } = await opened(DESKTOP, owner, "light", 800);
+	const { page, browser, at, project, makeModels, makeHandle } = await opened();
 	const model = modelOf(await makeModels(project, ["Shipped."]));
 	await makeHandle("builder", project, { model });
 	await page.open(at());
