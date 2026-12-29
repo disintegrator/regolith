@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "regolith.labels",
+	"version": "0.1.0",
+	"title": "Labels",
+	"icon": "layers",
+	"requires": ["pi.coding", "pi.preferences"],
+	"description": "Label sessions with a name, a colour and an icon, and find them by label in the sidebar."
+}
