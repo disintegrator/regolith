@@ -2,25 +2,30 @@
 // is gone changes nothing: a channel deleted meanwhile gets no rows back.
 import {
 	and,
+	arr,
 	eq,
 	EpochMs,
 	epochNow,
+	gt,
 	int,
 	lit,
+	lt,
 	obj,
 	oneOf,
 	query,
 	type RowOf,
 	type ColumnsOf,
+	type PersonId,
 	type SessionId,
 	type Static,
 	str,
 	type Tx,
 	union,
 } from "@earendil-works/pi-roam/v1";
-import type { ChannelId, RunCard, Standing } from "./contract.ts";
+import { SendPart } from "@earendil-works/pi-roam/v1/sessions";
+import { Author, type ChannelId, type RunCard, type Standing } from "./contract.ts";
 import type { WorkerFacts } from "./own.ts";
-import { Outbox, Runs } from "./tables.ts";
+import { Messages, Outbox, Runs } from "./tables.ts";
 import type { openTables } from "./store.ts";
 
 type Tables = ReturnType<typeof openTables>;
@@ -144,7 +149,9 @@ export async function delivered(
 	const run = await tx.get(runs, { channel, root });
 	tx.delete(outbox, { channel, n });
 	if (run === undefined) return;
-	const started = run.standing === "starting" ? { standing: "working", since: epochNow() } : {};
+	// One that could not start has: the try that failed to say so had placed the message.
+	const waited = run.standing === "starting" || run.standing === "could-not-start";
+	const started = waited ? { standing: "working", reason: "", since: epochNow() } : {};
 	tx.update(runs, { channel, root }, { heardUpTo: Math.max(run.heardUpTo, n), ...started });
 }
 
@@ -175,50 +182,81 @@ export async function couldNotStart(
 }
 
 /** The runs begun before `before` whose call ended without a message on its way: they could not start. */
-export async function interrupted(tx: Tx, tables: Tables, before: EpochMs): Promise<ChannelId[]> {
-	const channels = new Set<ChannelId>();
+export async function interrupted(tx: Tx, tables: Tables, before: EpochMs): Promise<void> {
 	// by_standing
 	const starting = query(Runs).where((row) => eq(row.standing, "starting"));
 	const found: RunRow[] = [];
 	for await (const run of tx.rows(tables.runs, starting)) if (run.since < before) found.push(run);
-	for (const { channel, root } of found) {
-		await couldNotStart(tx, tables, { channel, root, reason: "interrupted" });
-		channels.add(channel);
-	}
-	return [...channels];
+	for (const { channel, root } of found) await couldNotStart(tx, tables, { channel, root, reason: "interrupted" });
 }
 
-/** Where a run stands, as what is known of its session says, by the `told`th facts of its worker. */
+/** What following a session needs of its run. */
+export const FollowedRun = obj({
+	channel: str<ChannelId>(),
+	root: int(),
+	standing: str<Standing>(),
+	startedWith: int(),
+	asked: int(),
+	settledUpTo: int(),
+});
+export type FollowedRun = Static<typeof FollowedRun>;
+
+/** The run of `session`: a session has one, or none. */
+export async function runOf(tx: Tx, { runs }: Tables, session: SessionId): Promise<RunRow | undefined> {
+	// by_session
+	return (
+		await tx.page(
+			runs,
+			query(Runs).where((row) => eq(row.session, session)),
+			1,
+		)
+	).items[0];
+}
+
+/** Where a session's run stands, as what is known of the session says, by the `told`th facts of its worker. */
 export type Stood = {
-	readonly channel: ChannelId;
-	readonly root: number;
+	readonly session: SessionId;
 	readonly standing: Standing;
 	readonly reason: string;
 	readonly told: number;
 };
 
-/** Writes where the run stands; false: its worker told something newer meanwhile, and nothing was written. */
-export async function stand(
-	tx: Tx,
-	{ runs, facts }: Tables,
-	{ channel, root, standing, reason, told }: Stood,
-): Promise<boolean> {
-	const run = await tx.get(runs, { channel, root });
-	if (run === undefined) return true;
-	if (((await tx.get(facts, { session: run.session }))?.told ?? 0) !== told) return false;
+/**
+ * Writes where the run stands; false: its worker told something newer meanwhile, and nothing was written. One that has
+ * not started, or whose session is gone, stands as it does whatever the session says.
+ */
+export async function stand(tx: Tx, tables: Tables, { session, standing, reason, told }: Stood): Promise<boolean> {
+	const run = await runOf(tx, tables, session);
+	if (
+		run === undefined ||
+		run.standing === "starting" ||
+		run.standing === "could-not-start" ||
+		run.standing === "gone"
+	)
+		return true;
+	if (((await tx.get(tables.facts, { session }))?.told ?? 0) !== told) return false;
 	if (run.standing === standing && run.reason === reason) return true;
 	const since = run.standing === standing ? run.since : epochNow();
-	tx.update(runs, { channel, root }, { standing, reason, since });
+	tx.update(tables.runs, { channel: run.channel, root: run.root }, { standing, reason, since });
 	return true;
+}
+
+/** The session is archived: its run stands still, whatever its worker told last. */
+export async function shut(tx: Tx, tables: Tables, session: SessionId): Promise<void> {
+	const run = await runOf(tx, tables, session);
+	if (run?.standing !== "working" && run?.standing !== "needs-you") return;
+	const { channel, root } = run;
+	tx.update(tables.runs, { channel, root }, { standing: "stopped", reason: "archived", since: epochNow() });
 }
 
 /** The agent has taken up message `n`: nothing is asked of it that it hasn't read. */
 export async function takenUp(
 	tx: Tx,
-	{ runs }: Tables,
-	{ channel, root, n }: { channel: ChannelId; root: number; n: number },
+	tables: Tables,
+	{ session, n }: { session: SessionId; n: number },
 ): Promise<void> {
-	if ((await tx.get(runs, { channel, root }))?.asked === n) tx.update(runs, { channel, root }, { asked: 0 });
+	const run = await runOf(tx, tables, session);
+	if (run?.asked === n) tx.update(tables.runs, { channel: run.channel, root: run.root }, { asked: 0 });
 }
 
 /** Keeps what the session's worker told; the session was started by no channel: nothing. */
@@ -294,5 +332,65 @@ export function cardOf(run: Pick<RunRow, (typeof CARD)[number]>): RunCard {
 		reason: going ? "" : run.reason,
 		...addedIn(going ? run.reason : ""),
 		waiting: over && run.asked !== 0,
+	};
+}
+
+/** The most messages of a thread an agent is given before the one it is asked. */
+const DIGEST_MAX = 100;
+
+const InThread = obj({ n: int(), author: Author, parts: arr(SendPart) });
+
+/** A message on its way, with the thread before it that its session hasn't heard. */
+export const Waiting = obj({
+	root: int(),
+	session: str<SessionId>(),
+	author: obj({ person: str<PersonId>(), name: str() }),
+	whenBusy: oneOf("steer", "followUp"),
+	parts: arr(SendPart),
+	/** The newest of them, oldest first, and how many more there are. */
+	before: arr(InThread),
+	earlier: int(),
+});
+export type Waiting = Static<typeof Waiting>;
+
+/** Message `n` on its way; null: it isn't any more. */
+export async function waiting(
+	tx: Tx,
+	{ messages, runs, outbox }: Tables,
+	{ channel, n }: { channel: ChannelId; n: number },
+): Promise<Waiting | null> {
+	const row = await tx.get(outbox, { channel, n });
+	const message = await tx.get(messages, { channel, n });
+	if (row?.state !== "waiting" || message === undefined) return null;
+	const root = message.root === 0 ? n : message.root;
+	const run = await tx.get(runs, { channel, root });
+	if (run === undefined) return null;
+	// by_root, from its end; the thread's first message is not under itself.
+	const unheard = query(Messages).where((each) =>
+		and(eq(each.channel, channel), eq(each.root, root), gt(each.n, run.heardUpTo), lt(each.n, n)),
+	);
+	const newest = (
+		await tx.page(
+			messages,
+			unheard.orderBy((each) => each.n, "desc"),
+			DIGEST_MAX,
+		)
+	).items;
+	const first = root === n || root <= run.heardUpTo ? undefined : await tx.get(messages, { channel, n: root });
+	const all = first === undefined ? newest : [...newest, first];
+	const before = all.slice(0, DIGEST_MAX).toReversed();
+	let count = first === undefined ? 0 : 1;
+	for await (const _each of tx.rows(messages, unheard)) count++;
+	return {
+		root,
+		session: row.session,
+		// Stored by this plugin alone, checked by the contract as it was posted.
+		author: row.author as Waiting["author"],
+		whenBusy: row.whenBusy as Waiting["whenBusy"],
+		parts: message.parts as Waiting["parts"],
+		before: before.map(
+			(each) => ({ n: each.n, author: each.author, parts: each.parts }) as Waiting["before"][number],
+		),
+		earlier: count - before.length,
 	};
 }

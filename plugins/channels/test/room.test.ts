@@ -265,7 +265,7 @@ describe("the channel's row", () => {
 		);
 		assert.equal((await row(ben)).newest, 0);
 		await k.reload();
-		assert.deepEqual(await row(ben, ({ newest }) => newest === 1), { newest: 1, needsYou: 2, mark: 0 });
+		assert.deepEqual(await row(ben, ({ newest }) => newest === 1), { newest: 1, needsYou: 0, mark: 0 });
 	});
 });
 

@@ -1,0 +1,182 @@
+// Starting work: what a message that names a handle does, and trying a run again that could not start. Effects over a
+// `Kickoff`, which the server makes for one person's call to one channel (`kickoff.ts`).
+//
+// Everything is checked first, and a refusal stores nothing. From the moment the message and its run are stored, the call
+// answers the message's number, whatever becomes of the work: the card says it, and a rejected call would have its author
+// send the message again. It is also done to its end when the caller goes away: a run left between two steps would hold
+// a place under the channel's cap.
+import { BACKGROUND_CONTEXT, isChordError, reportError, type SessionId } from "@earendil-works/pi-roam/v1";
+import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
+import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import { denial, refusal, type RoamError } from "../../shared/roam.ts";
+import { type Author, type Brief, type HandleId, HandleMention, type Reason, type RunCard } from "./contract.ts";
+import { messages } from "./messages.ts";
+import type { NewMessage } from "./posting.ts";
+import type { NotBegun } from "./run-rows.ts";
+import { background, reported } from "./reported.ts";
+
+type Person = Extract<Author, { kind: "person" }>;
+
+/** A handle the caller may start work with where the channel lives, as the server knows it now. */
+export type Ready = { readonly handle: HandleId; readonly name: string; readonly brief: Brief; readonly cap: number };
+
+export class Kickoff extends Context.Service<
+	Kickoff,
+	{
+		run(root: number): Effect.Effect<RunCard | null, RoamError>;
+		/** The handle's name, where the caller has it at the channel's place. */
+		named(handle: HandleId): Effect.Effect<string, RoamError>;
+		/** The handle, once the caller may start work with it: a role, the handle and a model are there. */
+		ready(handle: HandleId): Effect.Effect<Ready, RoamError>;
+		/** Stores the message and its run at once; answers its number, or why there is no run. */
+		begin(message: NewMessage, by: Person, ready: Ready): Effect.Effect<number | NotBegun, RoamError>;
+		/** Has a run that could not start begin again, once however many ask at a time. */
+		beginAgain(root: number, cap: number): Effect.Effect<"begun" | "full" | "not-waiting", RoamError>;
+		/** What message `n` says. */
+		words(n: number): Effect.Effect<readonly SendPart[], RoamError>;
+		/** Makes the session as the caller, by their own rights. */
+		makeSession(name: string, model: Brief["model"]): Effect.Effect<SessionId, RoamError>;
+		link(root: number, session: SessionId): Effect.Effect<void, RoamError>;
+		/** Gives the session its instructions, as the caller, unless it has them. */
+		instruct(session: SessionId, ready: Ready): Effect.Effect<void, RoamError>;
+		/** Puts message `n` on its way to the session. */
+		queue(root: number, n: number): Effect.Effect<void, RoamError>;
+		couldNotStart(root: number, reason: Reason): Effect.Effect<void, RoamError>;
+	}
+>()("regolith.channels/Kickoff") {}
+
+/** The handles `parts` mention, each once: by the id alone, for a page writes the label. */
+export function handlesIn(parts: readonly SendPart[]): HandleId[] {
+	const found = new Set<HandleId>();
+	for (const part of parts) {
+		if (Predicate.isString(part) || part.type !== HandleMention.name) continue;
+		// Of the type's schema or not: an id of no handle is none the caller has.
+		const { thing } = (part.subject ?? {}) as { readonly thing?: unknown };
+		if (Predicate.isString(thing)) found.add(thing as HandleId);
+	}
+	return [...found];
+}
+
+/** What a person's reply in a thread that has a run is refused for, when it names a handle. */
+const refuseReply = Effect.fnUntraced(function* (run: RunCard, handle: HandleId) {
+	if (run.handle.handle !== handle) {
+		const name = yield* (yield* Kickoff).named(handle);
+		return yield* refusal("channels: another handle's thread", {
+			message: messages.message("otherHandle", run.handle.name, name),
+		});
+	}
+	const words =
+		run.standing === "gone"
+			? messages.message("sessionGone")
+			: run.standing === "could-not-start"
+				? messages.message("tryFromCard")
+				: messages.message("continueInSession");
+	return yield* refusal("channels: this thread has a run", { message: words });
+});
+
+/** Stores `message`, which names `handle`, with the run it begins; answers its number. */
+export const start = Effect.fnUntraced(function* (
+	message: NewMessage,
+	by: Person,
+	handle: HandleId,
+	stored: (n: number) => Effect.Effect<void>,
+) {
+	const kickoff = yield* Kickoff;
+	const run = message.root === 0 ? null : yield* kickoff.run(message.root);
+	if (run !== null) return yield* refuseReply(run, handle);
+	const ready = yield* kickoff.ready(handle);
+	return yield* Effect.gen(function* () {
+		const n = yield* kickoff.begin(message, by, ready);
+		if (n === "no-thread")
+			return yield* refusal(`channels: no thread ${message.root}`, { message: messages.message("threadGone") });
+		if (n === "full") return yield* full(ready.cap);
+		if (n === "has-run") {
+			// Somebody else's message was first.
+			const theirs = yield* kickoff.run(message.root);
+			return yield* theirs === null ? full(ready.cap) : refuseReply(theirs, handle);
+		}
+		yield* stored(n);
+		yield* setOut(message.root === 0 ? n : message.root, n, null, ready, message.parts);
+		return n;
+	}).pipe(background);
+});
+
+/** Tries the run of thread `root` again, for `by`. */
+export const tryAgain = Effect.fnUntraced(function* (root: number, by: Author) {
+	const kickoff = yield* Kickoff;
+	const run = yield* kickoff.run(root);
+	if (run?.standing !== "could-not-start") return yield* alreadyStarted;
+	if (by.kind !== "person" || by.person !== run.startedBy.person)
+		return yield* denial("channels: another person's run", {
+			message: messages.message("notYoursToRetry", run.startedBy.name),
+		});
+	// Checked anew: their role, the handle and the models may have changed.
+	const ready = yield* kickoff.ready(run.handle.handle as HandleId);
+	const parts = yield* kickoff.words(run.startedWith);
+	yield* Effect.gen(function* () {
+		const begun = yield* kickoff.beginAgain(root, ready.cap);
+		if (begun === "full") return yield* full(ready.cap);
+		if (begun === "not-waiting") return yield* alreadyStarted;
+		yield* setOut(root, run.startedWith, run.session, ready, parts);
+	}).pipe(background);
+});
+
+/**
+ * Makes the session of a run that has begun and sends message `n` on its way to it. Whatever fails, the run ends up with
+ * its message on its way, or as one that could not start.
+ */
+const setOut = Effect.fnUntraced(
+	function* (root: number, n: number, session: SessionId | null, ready: Ready, parts: readonly SendPart[]) {
+		const kickoff = yield* Kickoff;
+		const its = session ?? (yield* kickoff.makeSession(sessionName(parts, ready.name), ready.brief.model));
+		// Before anything else can fail: a session no run knows would be nobody's.
+		if (session === null) yield* kickoff.link(root, its);
+		yield* kickoff.instruct(its, ready);
+		yield* kickoff.queue(root, n);
+	},
+	(steps, root) =>
+		steps.pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const failed = Option.getOrUndefined(Cause.findErrorOption(cause))?.cause ?? Cause.squash(cause);
+					const refused = isChordError(failed, "forbidden") || isChordError(failed, "invalid");
+					yield* reported(
+						"a run that could not start",
+						(yield* Kickoff).couldNotStart(root, refused ? "refused" : "interrupted"),
+					);
+					// A refusal is an answer: the card has it.
+					if (!refused)
+						reportError(`channels: the start of the run of thread ${root}`, failed, BACKGROUND_CONTEXT);
+				}),
+			),
+		),
+);
+
+const full = (cap: number) =>
+	Effect.fail(refusal("channels: too many runs going", { message: messages.message("capReached", cap) }));
+
+const alreadyStarted = Effect.fail(
+	refusal("channels: no run that could not start", { message: messages.message("alreadyStarted") }),
+);
+
+const NAME_MAX = 60;
+
+/** What the session is called: the first line of what was said, without the handle. */
+export function sessionName(parts: readonly SendPart[], handle: string): string {
+	const words = parts
+		.map((part) => (Predicate.isString(part) ? part : part.type === HandleMention.name ? "" : `@${part.label}`))
+		.join("");
+	const line =
+		words
+			.split("\n")
+			.map((each) => each.replaceAll(/\s+/g, " ").trim())
+			// What is left before the words once the handle is taken out: "@builder, fix it", "ok @builder: go".
+			.map((each) => each.replace(/^[\s,:;.–-]+/, ""))
+			.find((each) => each !== "") ?? "";
+	if (line === "") return `@${handle}`;
+	return line.length <= NAME_MAX ? line : `${line.slice(0, NAME_MAX - 1).trimEnd()}…`;
+}

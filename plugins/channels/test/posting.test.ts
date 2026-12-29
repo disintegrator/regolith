@@ -6,12 +6,19 @@ import * as Effect from "effect/Effect";
 import { fromRoam, refusal, runRoam } from "../../../shared/roam.ts";
 import type { Author } from "../contract.ts";
 import { ChannelLog, say } from "../posting.ts";
+import { Kickoff } from "../starting.ts";
 
 const ANN: Author = { kind: "person", person: "p1" as PersonId, name: "Ann" };
 
+/** No message here names a handle. */
+const NO_KICKOFF = {} as Kickoff["Service"];
+
 const post = (log: ChannelLog["Service"], ctx: Context) =>
 	runRoam(
-		say(ANN, { root: 0, parts: ["Hi"], audience: "everyone" }).pipe(Effect.provideService(ChannelLog, log)),
+		say(ANN, { root: 0, parts: ["Hi"], audience: "everyone" }).pipe(
+			Effect.provideService(ChannelLog, log),
+			Effect.provideService(Kickoff, NO_KICKOFF),
+		),
 		ctx,
 	);
 /** A call of Pi Roam's: it takes a turn of the event loop, and fails once its context is aborted. */
