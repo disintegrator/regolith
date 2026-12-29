@@ -221,6 +221,8 @@ A thread has one run. In a thread that has one, a reply without a handle is talk
 
 The answer or the line, the standing, `posted` and `settledUpTo` are written in one transaction (`conclude`), so neither a restart nor a second look posts twice. It is written by the newest facts alone, and not at all while a message is on its way to the session: its delivery has the session followed anew.
 
+**Reading the entries wakes the session's worker**, which tells where it stands, which has them read again. A run that stands so already, with no answer since, is therefore not read while its worker sleeps.
+
 **A run that ended before answers were posted** has 0 in `posted` and `settledUpTo`. Its session's next sign of life would post an old answer out of the blue. So both are set to what is there, and nothing is posted, before its run is worked out anew.
 
 **Writes to a run only change one that is still there**, and what goes with it is written in the same transaction: a channel deleted during a kick-off gets no rows back. A standing is written only by the newest facts told.

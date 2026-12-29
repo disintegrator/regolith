@@ -110,18 +110,22 @@ const react = Effect.fnUntraced(function* (known: Known, open: number, lookNow: 
 		case "stopped":
 			// Of a run that ended before the newest message was sent, or with it: that may be about to go on.
 			yield* Effect.sleep(QUIET_MS);
-			return yield* over(stand, known.summary.reason ?? "", told);
+			return yield* over(stand, known.summary.reason ?? "", known);
 		case "quiet":
 			yield* Effect.sleep(QUIET_MS);
-			return yield* over("settled", "", told);
+			return yield* over("settled", "", known);
 	}
 });
 
 /** Writes the run's end and tells its thread of it. What the agent hasn't read, the card says is waiting. */
-const over = Effect.fnUntraced(function* (standing: End["standing"], reason: string, told: number) {
+const over = Effect.fnUntraced(function* (standing: End["standing"], reason: string, { summary, facts }: Known) {
 	const session = yield* Followed;
 	const run = yield* session.run;
 	if (run === null) return true;
+	const told = facts?.told ?? 0;
+	// To read is to wake the worker, which then tells where it stands: with one that sleeps early, that would never end.
+	const looked = run.posted !== 0 && run.standing === standing && run.reason === reason;
+	if (looked && summary.answeredAt <= run.since && (yield* session.worker) === "none") return true;
 	const entries = yield* session.heard(run);
 	const { answer, beforeLine, line, answeredUpTo, newest } = conclude(entries);
 	const settled = standing === "settled";

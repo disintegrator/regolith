@@ -255,6 +255,7 @@ export const FollowedRun = obj({
 	root: int(),
 	standing: str<Standing>(),
 	reason: str(),
+	since: EpochMs,
 	startedWith: int(),
 	asked: int(),
 	/** The entry its thread was told of last; 0: nobody looked for any yet; -1: somebody did, and found none. */

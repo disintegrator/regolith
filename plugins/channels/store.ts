@@ -262,12 +262,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					const run = await runOf(tx, tables, session);
 					if (run === undefined) return null;
-					const { channel, root, standing, reason, startedWith, asked, posted, settledUpTo, handleName } = run;
+					const { channel, root, standing, reason, since } = run;
+					const { startedWith, asked, posted, settledUpTo, handleName } = run;
 					return {
 						channel,
 						root,
 						standing: standing as Standing,
 						reason,
+						since,
 						startedWith,
 						asked,
 						posted,
