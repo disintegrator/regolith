@@ -10,7 +10,7 @@
 	"type": "module",
 	"scripts": {
 		"new": "node scripts/new-plugin.ts",
-		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=15000 \"plugins/*/test/*.test.ts\" \"shared/test/*.test.ts\"",
+		"test": "timeout 120 node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=15000 \"plugins/*/test/*.test.ts\" \"shared/test/*.test.ts\"",
 		"test:page": "PI_ROAM_CASE_MS=10000 timeout 60 node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=10000 --test-force-exit \"plugins/*/test/*.test.tsx\" \"page-tests/*/*.test.tsx\"",
 		"lint": "effect-tsgo oxlint --deny-warnings",
 		"lint:fix": "effect-tsgo oxlint --deny-warnings --fix",

@@ -62,7 +62,8 @@ Write plugins in Effect. Where this differs from Effect's guide, this wins:
   limit of a few seconds and a message.
 - While working on one test, run its file alone with a short limit, `--test-timeout=5000`. A component test ignores that
   flag: Pi Roam gives each case 2 minutes, unless `PI_ROAM_CASE_MS=5000` stands before the command. Neither ends a file
-  that hangs outside a test, so put `timeout 60` before `node`, as `test:page` does.
+  that hangs outside a test, so put `timeout 60` before `node`, as the scripts do: they end
+  `npm test` after 2 minutes and `npm run test:page` after 1.
 - A test that hangs is stopped and looked into, never run again with the same limit to see whether it passes.
 - `effect` is in `dependencies`, since plugins bundle it. Add other `@effect/*` packages at the same version.
 - oxlint runs through `effect-tsgo`, which has the Effect rules; plain `oxlint` can't read `.oxlintrc.json`. Before
