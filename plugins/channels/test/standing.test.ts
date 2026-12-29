@@ -1,4 +1,4 @@
-// The rule for where a run stands, line by line (SPEC.md, "The standing").
+// The rule for where a run stands, line by line (SPEC.md, "Where a run stands").
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
