@@ -77,18 +77,6 @@ export function handleHere(given: Given, handle: HandleId): HandleHere | undefin
 	return { handle, name: answer.name };
 }
 
-/** The handle named `name`: of several, the nearest one's; of several in one place, the first one made. */
-export function handleNamed(given: Given, name: string): HandleHere | undefined {
-	const [nearest] = Object.entries(given)
-		// A key of `given` is a thing's id; `handleHere` looks at its kind.
-		.flatMap(([thing, { depth }]) => {
-			const here = handleHere(given, thing as HandleId);
-			return here?.name === name ? [{ here, depth }] : [];
-		})
-		.toSorted((a, b) => byNearness({ ...a.here, depth: a.depth }, { ...b.here, depth: b.depth }));
-	return nearest?.here;
-}
-
 /**
  * The handles that apply at `place` and that `ctx`'s caller, the agents of `session` below it, may read: the one a name
  * means first. They see a place above their session only by what comes down from it.
@@ -121,5 +109,5 @@ export async function handlesAt(
 }
 
 /** The nearest place's first; in one place, the first one made: ids rise in the order things are made. */
-const byNearness = (a: Placed, b: Placed): number => a.depth - b.depth || (a.handle < b.handle ? -1 : 1);
+export const byNearness = (a: Placed, b: Placed): number => a.depth - b.depth || (a.handle < b.handle ? -1 : 1);
 type Placed = { readonly handle: HandleId; readonly depth: number };

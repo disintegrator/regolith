@@ -1,4 +1,4 @@
-// A handle as a thing: where it comes down to, who may do what with it, and which one a caller means at a place.
+// A handle as a thing: where it comes down to, who may do what with it, and which of two comes first.
 // `kindServer`: who may do what and what is stored, without a page.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
@@ -18,7 +18,7 @@ import {
 import { Gives } from "@earendil-works/pi-roam/v1/server";
 import { ids, type KindServer, kindServer, type PagePerson, within } from "@earendil-works/pi-roam/v1/testing";
 import { ChannelKind, HandleKind } from "../contract.ts";
-import { type Given, handleHere, handleNamed } from "../handles.ts";
+import { byNearness, type Given, handleHere } from "../handles.ts";
 import { channelsPlugin } from "../plugin.ts";
 import channelsServer from "../server.ts";
 
@@ -78,20 +78,12 @@ it("keeps its id through a rename", async () => {
 	await k.things.rename({ thing: handle, name: "fixer" }, context);
 	const now = await given(ann, project, (answers) => answers[handle]?.name === "fixer");
 	assert.deepEqual(handleHere(now, handle), { handle, name: "fixer" });
-	assert.equal(handleNamed(now, "builder"), undefined);
 });
 
-it("of two with one name, the nearest is meant", async () => {
-	await k.thingIn(k.pi, "builder");
-	const near = await k.thingIn(project, "builder");
-	await k.thingIn(project, "builder");
-	assert.equal(handleNamed(await given(ann, project), "builder")?.handle, near);
-});
-
-it("of two with one name in one place, the first one made is meant", () => {
-	const here = { kind: HandleKind.name, name: "builder", depth: 0, ticks: ["read"] };
-	const [first, later] = [ids.thing("0190-1", HandleKind), ids.thing("0190-2", HandleKind)];
-	assert.equal(handleNamed({ [later]: here, [first]: here }, "builder")?.handle, first);
+it("of two in one place, the first one made comes first, and one of a nearer place before both", () => {
+	const placed = (id: string, depth: number) => ({ handle: ids.thing(id, HandleKind), depth });
+	const [above, first, later] = [placed("0190-1", 1), placed("0190-2", 0), placed("0190-3", 0)];
+	assert.deepEqual([above, later, first].toSorted(byNearness), [first, later, above]);
 });
 
 it("keeps its brief, each field changed alone", async () => {
