@@ -1,6 +1,5 @@
 // The server's `ChannelLog`: the store, the person's own mark and the channel's row, for one call to one channel.
 import {
-	BACKGROUND_CONTEXT,
 	type Ctx,
 	isChordError,
 	MyMarks,
@@ -9,7 +8,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import * as Effect from "effect/Effect";
-import { fromRoam, RoamContext } from "../../shared/roam.ts";
+import { fromRoam } from "../../shared/roam.ts";
 import type { ChannelRow } from "./channel-row.ts";
 import { type ChannelId, ReadUpTo } from "./contract.ts";
 import { ChannelLog } from "./posting.ts";
@@ -23,31 +22,29 @@ export type ChannelAt = {
 	readonly row: Reference<typeof ChannelRow>;
 };
 
-export function channelLog(
+/** The caller's log, their marks held from the start: a caller who has gone away can't ask for them any more. */
+export const channelLog = Effect.fnUntraced(function* (
 	{ workspace, channel, store, row }: ChannelAt,
-	ctx: Pick<Ctx<PiRoamPrincipal>, "get">,
-): ChannelLog["Service"] {
+	ctx: Pick<Ctx<PiRoamPrincipal>, "get" | "principal">,
+) {
+	// Only a person has marks.
+	const marks = ctx.principal?.kind === "person" ? yield* fromRoam(() => ctx.get(MyMarks, {})) : undefined;
 	return ChannelLog.of({
 		add: ({ parts, ...message }) => fromRoam((call) => store.add({ ...message, channel, parts: [...parts] }, call)),
 		seen: (n) =>
-			fromRoam(async (call) => {
-				const marks = await ctx.get(MyMarks, {});
-				await marks.set({ workspace, row: channel, mark: ReadUpTo.name, value: n }, call);
-			}).pipe(
-				// They posted from two places at once, and the later message was marked first.
-				Effect.catchIf(
-					({ cause }) => isBelow(cause),
-					() => Effect.void,
-				),
-				afterAll,
-			),
-		publish: fromRoam((call) => row.publish({ channel }, call)).pipe(Effect.asVoid, afterAll),
+			marks === undefined
+				? Effect.void
+				: fromRoam((call) => marks.set({ workspace, row: channel, mark: ReadUpTo.name, value: n }, call)).pipe(
+						Effect.asVoid,
+						// They posted from two places at once, and the later message was marked first.
+						Effect.catchIf(
+							({ cause }) => isBelow(cause),
+							() => Effect.void,
+						),
+					),
+		publish: fromRoam((call) => row.publish({ channel }, call)).pipe(Effect.asVoid),
 	});
-}
-
-/** What follows a stored message is done also when the caller has gone away meanwhile. */
-const afterAll = <A, E>(effect: Effect.Effect<A, E>) =>
-	effect.pipe(Effect.provideService(RoamContext, BACKGROUND_CONTEXT), Effect.uninterruptible);
+});
 
 /** Whether a rising mark was refused for standing higher already. */
 export function isBelow(error: unknown): boolean {

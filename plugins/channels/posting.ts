@@ -5,7 +5,7 @@ import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import { denial, refusal, type RoamError } from "../../shared/roam.ts";
+import { denial, refusal, RoamContext, type RoamError } from "../../shared/roam.ts";
 import { type AnswerSpot, type Audience, type Author, MESSAGE_BYTES_MAX, type MessageKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 
@@ -44,23 +44,30 @@ export const say = Effect.fnUntraced(function* (author: Author, { root, parts, a
 		return yield* refusal(`channels: a message is at most ${MESSAGE_BYTES_MAX} bytes of JSON`, {
 			message: messages.message("tooLong"),
 		});
-	const log = yield* ChannelLog;
-	const n = yield* log.add({
-		root,
-		author,
-		kind: "said",
-		parts,
-		// People write to everyone; an agent says whom it writes to.
-		audience: author.kind === "person" ? "everyone" : audience,
-		answer: null,
-	});
-	if (n === 0) return yield* refusal(`channels: no thread ${root}`, { message: messages.message("threadGone") });
-	// The mark first: published before it, one's own message would show as unread for a moment. The message stands
-	// whatever becomes of these two, so neither fails the post: its author would send it again.
-	if (author.kind === "person") yield* reported("the author's mark after a post", log.seen(n));
-	yield* reported("the channel's row after a post", log.publish);
-	return n;
+	// People write to everyone; an agent says whom it writes to.
+	const audienceOf = author.kind === "person" ? "everyone" : audience;
+	return yield* stored({ root, author, kind: "said", parts, audience: audienceOf, answer: null });
 });
+
+/**
+ * Stores `message` and tells of it, in one piece: once begun it is done to its end, also when the caller goes away. A
+ * message stored and told to nobody would leave everyone without its unread dot.
+ */
+const stored = Effect.fnUntraced(
+	function* (message: NewMessage) {
+		const log = yield* ChannelLog;
+		const n = yield* log.add(message);
+		if (n === 0)
+			return yield* refusal(`channels: no thread ${message.root}`, { message: messages.message("threadGone") });
+		// The mark first: published before it, one's own message would show as unread for a moment. The message stands
+		// whatever becomes of these two, so neither fails the post: its author would send it again.
+		if (message.author.kind === "person") yield* reported("the author's mark after a post", log.seen(n));
+		yield* reported("the channel's row after a post", log.publish);
+		return n;
+	},
+	Effect.provideService(RoamContext, BACKGROUND_CONTEXT),
+	Effect.uninterruptible,
+);
 
 const reported = (what: string, effect: Effect.Effect<void, RoamError>) =>
 	effect.pipe(

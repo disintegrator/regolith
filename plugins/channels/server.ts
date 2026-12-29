@@ -30,7 +30,7 @@ export default defineFacet((host) => {
 				post: (post, ctx) =>
 					runRoam(
 						say(authorOf(ctx.principal), post).pipe(
-							Effect.provideService(ChannelLog, channelLog({ workspace, channel, store, row }, ctx)),
+							Effect.provideServiceEffect(ChannelLog, channelLog({ workspace, channel, store, row }, ctx)),
 						),
 						ctx,
 					),
