@@ -50,6 +50,8 @@ Write plugins in Effect. Where this differs from Effect's guide, this wins:
 - Tests use `node:test`, not `@effect/vitest`: run the Effect in the test, its services in memory.
 - A test that opens the whole app loads the plugin with `pluginRepository("<name>")` (`shared/testing.ts`). From the
   plugin's own folder, `shared/` and `effect` aren't found.
+- So a component test of a plugin whose server or worker uses either lies in `page-tests/<name>/`, not in the plugin,
+  and names its server in a line at its head: `page-tests/channels/channel.test.tsx` is the model.
 - `effect` is in `dependencies`, since plugins bundle it. Add other `@effect/*` packages at the same version.
 - oxlint runs through `effect-tsgo`, which has the Effect rules; plain `oxlint` can't read `.oxlintrc.json`. Before
   raising `oxlint`, `oxlint-tsgolint` or `typescript`, check that `@effect/tsgo` supports the version (its README).

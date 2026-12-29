@@ -25,8 +25,8 @@
 **Before the build starts**
 
 1. Done: the move to Effect is committed on `main`, and the build branches from it.
-2. The builders add three helpers to `shared/`: a "you may not" refusal, a Pi Roam value as a stream, and a way for component tests to load these plugins, or a line in `AGENTS.md` that they do without.
-3. The builders add a line to `AGENTS.md`: `fromRoam` hands on a plain context, without `.get` or `.principal`.
+2. Done: `shared/` has a "you may not" refusal, a Pi Roam value as a stream, and a way for component tests to load these plugins.
+3. Done: `AGENTS.md` says that `fromRoam` hands on a plain context, without `.get` or `.principal`.
 
 **Left out:** private channels, notifications, search, attachments, reactions, editing and deleting messages, typing and presence, and addressing a session that already runs.
 
@@ -39,7 +39,7 @@
 - Read `AGENTS.md` whole, then the Effect guide it names. `plugins/labels` is the model.
 - Import only public paths: `@earendil-works/pi-roam/v1/...`.
 - Never apply, install or restart anything in the running Pi. Georges applies.
-- Test with whole-app tests (`*.test.ts`, `pluginRepository("channels")`), 2 to 3 seconds each. Component tests (`*.test.tsx`) can't load a plugin that uses Effect or `shared/`.
+- Component tests (`*.test.tsx`) go in `page-tests/channels/`: in the plugin's own folder they can't load it, since it uses Effect and `shared/`. Whole-app tests load it with `pluginRepository("channels")`.
 - `fromRoam` hands on a plain context. In a server method, use the method's own `ctx` for `.get` and `.principal`, and `fromRoam`'s for the call.
 
 **Trial code** is in the worktree of branch `channels-experiments` (`git worktree list` shows where). It is not committed, so read it there. Paths such as `plugins/trialbridge/standing.ts` are inside it.

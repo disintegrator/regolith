@@ -35,3 +35,13 @@ export async function pluginRepository(name: string): Promise<string> {
 		await cp(join(repository, entry), join(folder, entry), { recursive: true, mode: constants.COPYFILE_FICLONE });
 	return folder;
 }
+
+/**
+ * What the server of `<name>`'s component tests starts with: the plugin, loaded as `pluginRepository` does. A component
+ * test in the plugin's own folder would load it from there, so it lies in `page-tests/<name>/` and names, in its line
+ * `// roam-test: server page-tests/<name>/server.ts`, a module that exports this as `server`.
+ */
+export async function componentServer(name: string) {
+	const folder = await pluginRepository(name);
+	return () => Promise.resolve({ options: { plugins: [folder] } });
+}
