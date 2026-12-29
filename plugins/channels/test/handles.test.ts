@@ -16,7 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Gives } from "@earendil-works/pi-roam/v1/server";
 import { ids, type KindServer, kindServer, type PagePerson, within } from "@earendil-works/pi-roam/v1/testing";
-import { HandleKind } from "../contract.ts";
+import { ChannelKind, HandleKind } from "../contract.ts";
 import { type Given, handleHere, handleNamed } from "../handles.ts";
 import { channelsPlugin } from "../plugin.ts";
 import channelsServer from "../server.ts";
@@ -115,4 +115,5 @@ it("is read by a Viewer, changed by an Editor, and by agents only at Admin", asy
 it("is offered to nobody to make", async () => {
 	const makes = await inPlace(ann, project, async (place) => place.makes!.value);
 	assert.ok(!makes.includes(HandleKind.name));
+	assert.ok(makes.includes(ChannelKind.name), "an Editor is offered a channel");
 });

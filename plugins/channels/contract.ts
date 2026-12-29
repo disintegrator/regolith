@@ -71,11 +71,11 @@ export type Message = Static<typeof Message>;
 export const TopMessage = obj({ ...MESSAGE, replies: int({ min: 0 }) });
 export type TopMessage = Static<typeof TopMessage>;
 
-/** The size of a message's parts as JSON, in bytes: with it a full page of messages fits one frame of a page's link. */
+/** How large what someone posts may be, its parts as JSON in bytes: a page of a list carries whole messages. */
 export const MESSAGE_BYTES_MAX = 30_000;
 
 /** How many messages a list gives at first, and how many more each time it is asked for older ones. */
-export const PAGE = 30;
+export const PAGE = 50;
 
 /** Asks a list for its next page of older messages, or for as many as it takes to have message `to`. */
 const More = method(obj({ to: opt(int({ min: 1 })) }));
@@ -158,7 +158,7 @@ export const HandleId = str<HandleId>();
  */
 export const Thread = channelsPlugin.remote("thread", {
 	version: 1,
-	params: { workspace: WorkspaceId, channel: ChannelId, root: int(), screen: str({ min: 1, max: 100 }) },
+	params: { workspace: WorkspaceId, channel: ChannelId, root: int({ min: 1 }), screen: str({ min: 1, max: 100 }) },
 	hostAddress: () => Server(),
 	admission: obj({}),
 	state: {

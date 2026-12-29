@@ -15,10 +15,13 @@ export const messages = channelsPlugin.messages({
 		tickEdit: "Edit",
 		nothingWritten: "A message needs words.",
 		tooLong: "This message is too long. Put the long part in a document and mention it.",
+		notYours: "Only people and agents post in a channel.",
+		noAccess: "You have no access to this channel here.",
 		threadGone: "This thread isn't here any more.",
 
 		// The page
 		channels: "Channels",
+		channelView: "Messages",
 		newChannel: "New channel",
 		newChannelIn: "New channel in",
 		channelMessages: "Messages in this channel",
@@ -39,7 +42,6 @@ export const messages = channelsPlugin.messages({
 		retry: "Try again",
 		channelStart: "The start of this channel",
 		toEnd: "Go to the newest message",
-		reply: "Reply",
 		replies: (count: number) => (count === 1 ? "1 reply" : `${count} replies`),
 		replyTo: (name: string) => `Reply to ${name}`,
 		repliesTo: (count: number, name: string) =>

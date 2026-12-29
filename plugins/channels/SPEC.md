@@ -51,59 +51,72 @@
 Names are stored. Changing one later takes a migration.
 
 - Plugin: `channels` (`regolith.channels`), made with `npm run new -- channels "<what it does>"`.
-- Thing kinds: `channel`, `handle`.
+- Thing kinds: `channel`, `handle`. The channel's view: `channel`.
 - Tables: `messages`, `actions`, `runs`, `outbox`, `facts`.
 - Thing values: `settings` on a channel, `brief` on a handle.
-- Mark: `read-up-to`. Entry kind: `message`. Mention type: `message`. Side entry: `thread`.
+- Mark: `read-up-to`. The Selection of the sidebar group: `channels`. Entry kind: `message`. Mention type: `message`. Side entry: `thread`.
 
 ## 3. Stored data, version 1
 
-A column holds no null: `""` or `0` stands for none. Structured columns use `json(...)`. Model: `plugins/trialroom/store.ts`.
+It is written in `tables.ts`, `settings.ts` and `handles.ts`; this says what it means.
 
-**`messages`**, key (`channel`, `n`)
+- **A column holds no null:** `""` or `0` stands for none. Structured columns use `json(...)`.
+- **What is stored has schemas of our own, without bounds or patterns.** The contract checks what is written. None of Pi Roam's own schemas (`SendPart`, `ModelChoice`, `ConversationKey`) is in a stored shape: if Pi Roam changed one, our data would no longer open.
+- **A word that names a case** (`kind`, `audience`, `state`, `standing`, `whenBusy`) is a plain text column, typed in code, so a new case costs no migration.
+- **Anything else costs one**, once the plugin has run in Georges's Pi: a column, an index, or a change inside a `json(...)` schema.
+
+**`messages`**, key (`channel`, `n`), indexes `by_root` (`channel`, `root`, `n`) and `by_audience` (`channel`, `audience`, `n`)
 
 - `n`: rises from 1 in each channel.
 - `root`: `0` for a top-level message, else the `n` of its thread's first message. Threads are one level deep.
 - `author`: a person (`person`, `name` as it was), an agent (`session`, its handle's name as it was, `""` without one), or the plugin.
 - `kind`: `said`, `answer` or `notice`.
-- `parts`: the composer's parts unchanged, or an answer's Markdown as one text part. Empty for an answer posted as a link alone.
-- `audience`: `everyone`, `details` or `agents`.
+- `parts`: the composer's parts, or an answer's Markdown as one text part. A part is a text or `{ kind: "mention", type, subject, label }`. Empty for an answer posted as a link alone.
+- `audience`: `everyone`, `details` or `agents`. On an answer it says how it was posted: `everyone` whole, `details` folded. An answer is exempt from the limits of section 8.
 - `at`, `editedAt`, `deletedAt`.
 - `answer`: `{ session, conversation, entry }`, or none. `conversation` is decimal text, `entry` a number.
+- `replies`: on a thread's first message, how many messages the thread has beside it, for whomever they are. Raised in the transaction that adds a reply; `0` on every other message.
 
-**`actions`**, key (`channel`, `n`, `id`): a button on message `n`
+**`actions`**, key (`channel`, `n`, `id`), index `by_root` (`channel`, `root`, `n`, `id`): a button on message `n`
 
+- `root`: the thread message `n` is in.
 - `label`, `text`.
-- `handle`: the handle's thing id, or `""` for the thread's own run.
-- `state`: `open`, `used` or `expired`. `usedBy`, `usedAt`.
+- `handle` and `handleName`: the handle's thing id and its name as it was, or `""` for the thread's own run.
+- `state`: `open`, `used` or `expired`. `usedBy` (`{ person, name }`, or none), `usedAt`.
 
-**`runs`**, key (`channel`, `root`), index on `session`: one thread, one session, one card
+**`runs`**, key (`channel`, `root`), indexes `by_session` (`session`, `channel`, `root`) and `by_standing` (`standing`, `channel`, `root`), which a server start reads: one thread, one session, one card
 
 - `session`: `""` until made.
-- `handle`: the handle's thing id, and its name as it was. The id decides whether a reply names the same handle.
-- `startedBy`, `startedAt`.
+- `handle` and `handleName`, as in `actions`. The id decides whether a reply names the same handle.
+- `startedWith`: the `n` of the message that started it: the root itself, or a reply. A retry and a restart need it.
+- `startedBy` (`{ person, name }`), `startedAt`.
 - `standing`: `starting`, `working`, `needs-you`, `settled`, `failed`, `stopped`, `could-not-start` or `gone`. `reason`, `since`.
-- `asked`: when the newest channel message was sent, `0` once it is taken up.
+- `asked`: the `n` of the newest channel message sent to the session, `0` once it is taken up.
 - `posted`: the entry of the newest answer posted.
 - `settledUpTo`: the newest entry of the main conversation read when the run last settled, `0` before the first.
 - `heardUpTo`: the thread's `n` up to which the session was told.
-- `declared`: what the agent says still runs, or what it waits for.
-- `offered`: buttons waiting for the next answer.
+- `declared`: `{ running, waitingFor }`, what the agent says still runs and what it waits for, `""` for none.
+- `offered`: buttons waiting for the next answer, each `{ label, text, handle, handleName }`.
 
-**`outbox`**, key (`channel`, `n`): a channel message on its way to a session
+**`outbox`**, key (`channel`, `n`), indexes `by_session` (`session`, `channel`, `n`) and `by_state` (`state`, `channel`, `n`): a channel message on its way to a session
 
-- `session`, `author`, `text`, `whenBusy`, `state`, `tries`, `error`.
+- `session`, `author` (`{ person, name }`), `whenBusy` (`steer` or `followUp`), `tries`, `error`.
+- `state`: `waiting` or `failed`. A delivered message's row is deleted. A failed kick-off's row stays, for `retry`.
+- The words aren't here: they are the message's `parts`. The digest is built at delivery, from what lies after `heardUpTo` and before `n`; then `heardUpTo` becomes `n`.
 
 **`facts`**, key (`session`): the last facts the worker told
 
-- `active`, `wakeAt`, `open` (`request`, `type`), `at`, `incarnation`, `told`, as `ToldFacts` in `plugins/trialbridge/own.ts`.
+- `active`, `wakeAt`, `open` (`request`, `type`), `at`, `incarnation`, `told`.
+- It names no channel. Deleting a channel reads the sessions of its runs first, and clears their facts with them.
 
 **Values**
 
-- `settings`: what the channel gets when work settles (`whole`, `folded`, `link`, or `""` for its place's default), and the cap on runs, 5 at first.
+- `settings`: `answers`, what the channel gets when work settles (`whole`, `folded`, `link`, or `""` for its place's default), and `cap`, how many runs may go at once, 5 at first.
 - `brief`: the handle's instructions and model (`{ provider, model, thinking }`, or none for the session defaults).
 
-**The channel's summary**: `newest`, the `n` of the newest message that counts as unread, and `needsYou`, how many of its runs wait for a person. **The mark** `read-up-to` is a number that only rises, per person and channel.
+**In transcripts**, declared by the slices that write them: the subject of the `message` mention is `{ channel, root, n }`, and the data of the `message` entry is that and the words. A transcript is never migrated, so both may only gain optional fields. Neither names a workspace: the page takes it from where it is shown.
+
+**The channel's summary**: `newest`, the `n` of the newest message that counts as unread (all but those for `agents`), and `needsYou`, how many of its runs wait for a person. It is published from the store after each post, one publication at a time, and compared with the store as the plugin starts. **The mark** `read-up-to` is a number that only rises, per person and channel.
 
 ## 4. The kinds and their contracts
 
@@ -124,7 +137,11 @@ Only a person may call `press` or `retry`, and only the agents of the run's sess
 - `press({ n, action })`, `offer({ root, buttons })` and `declare({ root, running, waitingFor })`: section 8.
 - `configure({ settings })`: section 3.
 
-**Lists.** The top level is a `listOf` member, newest first and paged. An open thread needs a list object of our own, by channel, root and screen, admitted by the caller's Read on the channel (`givesTo`). Untried. Fallback: one list, filtered on the page, as `plugins/trialroom/thread.tsx` does.
+- `more({ to })` asks a list for its next page, or for as many as it takes to have message `to`.
+- A post of more than 30,000 bytes is refused: a page of a list carries whole messages.
+- An agent's post keeps the audience it says. Its word limits come with the tool, in slice 4.
+
+**Lists.** The top level is a `listOf` member, newest first and paged; its pages are the caller's, on every screen of theirs. An open thread is an object of our own, `Thread`, by workspace, channel, root and screen, admitted live by the caller's Read on the channel where they see it (`givesTo`). It has the thread's first message apart from the replies, and none for a thread that isn't there.
 
 ### `handle`
 
@@ -145,6 +162,7 @@ The composer keeps a refused message, with the reason above it. Use "you may not
 | When                             | What the person reads                                                                          |
 | -------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Nothing written                  | A message needs words.                                                                         |
+| More than 30,000 bytes           | This message is too long. Put the long part in a document and mention it.                      |
 | The thread is gone               | This thread isn't here any more.                                                               |
 | Two handles                      | Name one handle in a message.                                                                  |
 | The handle is gone or disabled   | That handle isn't available here.                                                              |
@@ -316,7 +334,7 @@ Our people source adds only those the built-in list misses: people there through
 
 - A channel is unread when `newest` is above the reader's mark, or above 0 without a mark. Decide this on the page: the built-in `unread(...)` misses channels never opened and counts one's own message.
 - The channel's view raises the mark as it shows the end. The thread pane doesn't.
-- A person's own post raises their mark. **Only the person can set it**, so do it inside their call, through `MyMarks` with that call's context, before `newest` is published. That order avoids a flickering dot. Untried. Fallback: the page raises it after the post, and the dot may flicker.
+- A person's own post raises their mark. **Only the person can set it**, so do it inside their call, through `MyMarks` with that call's context, before `newest` is published. That order avoids a flickering dot. If the mark or the row can't be written, the post still stands and the failure is reported: its author would otherwise send it again.
 
 ### Links both ways
 
