@@ -149,7 +149,7 @@ Only a person may call `press` or `retry`, and only the agents of the run's sess
 
 A configuration kind. Its name is the handle, its value `brief`. People need Viewer to read it and Editor to change it; agents need Viewer to read it and Admin to change it. Its one method, `change`, takes the fields to change and leaves the others.
 
-- **Not offered yet.** Until mentioning a handle does something, the kind declares no `make`: only server code makes one, and "+ New" lists none. Slice 2 adds `make: { atLeast: { people: editor, agents: admin } }`, which changes nothing stored, and its page part, with `configuration: true`.
+- **To make one**, people need Editor and agents Admin: `make: { atLeast: { people: editor, agents: admin } }`. "+ New" lists it, and its Settings have the instructions, the model and Share. It is configuration, for which Pi Roam leaves Share out, so its page asks for it (`face: { share: true }`).
 - **For the server**, `givesTo(self, place, caller)` answers what a caller gets at a place. `handleHere` finds a handle in it by id, and `handleNamed` by name (`handles.ts`).
 - **In a message** it is Pi Roam's thing mention (`thingMentionType(HandleKind)`), stored by id, so a rename breaks nothing.
 - **In the `@` list** that type is registered with a source of our own, over `useThings(workspace, { kind })`, which is silent outside a channel's composer (`handle-mention.tsx`). The nearest come first, and one from above says its place.
@@ -228,10 +228,16 @@ Nothing restarted a worker killed during a run in 20 seconds of watching. While 
 
 ### The card
 
-- Name and live state come from `useWorkspace(session, ["info", "activity"])`, `markOf` and `SessionMark`, which start no worker (`plugins/trialroom/session-card.tsx`). The standing comes from the run. Never store the session's name.
-- Working shows the number of open questions, and "will try again" when a wake is set.
-- `SessionMark` draws nothing when idle, so settled needs its own word. It also shows what was declared: "still running: …", "waiting for: …".
-- A reader without a role on the session sees "Not available" and no name.
+`run-card.tsx`. It sits on the thread's first message, at the top level and in the open thread.
+
+- **The standing, the reason and the handle's name come from the run**, and only the session's name from `useWorkspace(session, ["info"])`. That starts no worker, and it is never stored. `SessionMark` isn't used: it draws nothing when idle, and the run says it all.
+- **Under the standing**, a line for each thing: how many questions are open, when it goes on, why it failed or stopped, and that a message is waiting.
+- **When it goes on:** a wake less than a minute away is Pi trying a request again, "It will try again." A later one is a time the agent waits for, "It waits until 22:19."
+- **Why:** `reason` is one of the plugin's own codes (`REASONS`) or Pi Roam's code for a failed answer, which `useFailureWords` puts into words. For one it doesn't know, "Its session says why."
+- **An archived session** is a stopped run with that reason. A removed one is gone: no link.
+- **Try again** shows on a run that could not start, to the author of its message alone: it goes out in their name.
+- **A reader without a role on the session** sees "Its session is not available to you.", and no name.
+- A post is answered with its number even if the start then fails: the composer is empty, and the card says why.
 
 ## 6. Whose answer it is
 
@@ -315,7 +321,7 @@ An answer's buttons expire when its session works again.
 - **The view** of the kind opens in the Coding app. Its piece is nothing for the top level and `<root>/<n>` for a thread at one of its messages; a message of the top level is addressed by its own thread, `<n>/<n>` (`spot-route.ts`).
 - **The "Channels" group** is a `CodingRailSections` entry, as in `plugins/labels/web.tsx`. It takes `RolePlaces` with `containers: true`, keeps the topmost places, and holds one Selection for each, 50 rows a page. A Selection at Global is refused to everyone without a role in Global.
 - **A Global channel** isn't in the Selection of someone whose role is in a project. List it from `useThings(place, { kind, from: "above" })`; those rows carry no summary or marks, so no dot. Two channels of one name say their place.
-- **A row** shows the name, an unread dot, and a mark when `needsYou` is above 0.
+- **A row** shows the name, an unread dot, and a mark when `needsYou` is above 0: the Inbox's icon with the number, so that it differs from the dot in more than colour. A screen reader hears "1 session waits for a person".
 - Pi Roam also lists a channel in its project in the tree, while the sidebar shows content.
 
 ### The messages
