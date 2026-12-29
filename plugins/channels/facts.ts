@@ -18,9 +18,10 @@ export function serveSessionFacts(host: FacetHost<PiRoamPrincipal>): void {
 					return told === undefined || told.told === 0 ? null : told;
 				}),
 				tell: async (now, ctx) => {
-					await store.tell({ session, incarnation: ctx.incarnation, now }, ctx);
 					// Whatever its run stood at: one that failed at once may tell nothing but its end.
-					return keeper.follow({ session }, ctx);
+					if (await store.tell({ session, incarnation: ctx.incarnation, now }, ctx))
+						await keeper.follow({ session }, ctx);
+					return null;
 				},
 			};
 		},

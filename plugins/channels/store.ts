@@ -174,7 +174,8 @@ export const ChannelStore = channelsPlugin.local("store", {
 		takeAsTold: method(obj({ session: SessionId, answeredUpTo: int(), newest: int() })),
 		/** What a session's worker told last. */
 		facts: queries(ToldFacts, { of: obj({ session: SessionId }) }),
-		tell: method(obj({ session: SessionId, incarnation: str(), now: WorkerFacts })),
+		/** Keeps what a session's worker told; answers whether its run is to be looked at. */
+		tell: method(obj({ session: SessionId, incarnation: str(), now: WorkerFacts }), bool()),
 		/** Says of every run begun before `before`, and left without a message on its way, that it could not start. */
 		interrupted: method(obj({ before: EpochMs })),
 		/** A session was removed; answers the channels it ran for. */
@@ -262,14 +263,13 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					const run = await runOf(tx, tables, session);
 					if (run === undefined) return null;
-					const { channel, root, standing, reason, since } = run;
+					const { channel, root, standing, reason } = run;
 					const { startedWith, asked, posted, settledUpTo, handleName } = run;
 					return {
 						channel,
 						root,
 						standing: standing as Standing,
 						reason,
-						since,
 						startedWith,
 						asked,
 						posted,
@@ -321,7 +321,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				// The key.
 				{ of: ({ session }: { session: SessionId }) => query(Facts).where((row) => eq(row.session, session)) },
 			),
-			tell: (told, ctx) => self.tx((tx) => tell(tx, tables, told), ctx).then(none),
+			tell: (told, ctx) => self.tx((tx) => tell(tx, tables, told), ctx),
 			interrupted: ({ before }, ctx) => self.tx((tx) => interrupted(tx, tables, before), ctx).then(none),
 			forget: ({ session }, ctx) => self.tx((tx) => forget(tx, tables, session), ctx),
 			words: async ({ channel, n }, ctx) =>

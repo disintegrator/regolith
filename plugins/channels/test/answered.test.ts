@@ -88,7 +88,9 @@ describe("an answer", () => {
 		assert.deepEqual(answer?.answer, { session, conversation: conversationKey(last.conversationId), entry: last.id });
 		await r.restart();
 		await r.type(session!, "Anything else?");
-		await room.standing(root, "working");
+		// Looked at once more, since it answered: so quickly that its card may never say that it works.
+		const run = () => r.asServer(async (ctx) => (await ctx.get(ChannelStore, {})).runOf({ session: session! }, ctx));
+		await soon(async () => (await run())!.settledUpTo > last.id, "the run to be looked at");
 		assert.deepEqual(await told(root, 1), ["All done."]);
 	});
 

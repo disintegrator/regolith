@@ -45,7 +45,6 @@ async function followed(
 			said: readonly EntryRecord[];
 			told: string[];
 			upTo: number;
-			reads: number;
 		};
 	}) => Effect.Effect<void>,
 ) {
@@ -61,7 +60,6 @@ async function followed(
 		said: [message(1), answer(2, "Done.")] as readonly EntryRecord[],
 		told: [] as string[],
 		upTo: 0,
-		reads: 0,
 	};
 	await Effect.runPromise(
 		Effect.gen(function* () {
@@ -71,7 +69,6 @@ async function followed(
 				root: 1,
 				standing: state.standing,
 				reason: "",
-				since: ids.epochMs(15),
 				startedWith: 1,
 				asked: state.asked,
 				posted: state.posted,
@@ -82,11 +79,7 @@ async function followed(
 				run,
 				sights: Stream.fromQueue(sights),
 				open: (requests) => Stream.succeed(requests.length),
-				heard: () =>
-					Effect.sync(() => {
-						state.reads++;
-						return state.taken ? state.said : [];
-					}),
+				heard: () => Effect.sync(() => (state.taken ? state.said : [])),
 				takeAsTold: ({ newest }) => Effect.sync(() => void (state.posted = newest)),
 				conclude: (_run, { standing, reason, tell, takenUp, answeredUpTo }) =>
 					Effect.sync(() => {
@@ -144,25 +137,6 @@ describe("settled", () => {
 				assert.deepEqual(written, ["working 0 0", "settled"]);
 				assert.ok(yield* ended);
 			}),
-		));
-
-	it("a session whose worker sleeps again is not woken to be read once more, unless it answered since", () =>
-		followed(
-			Effect.fnUntraced(function* ({ see, wait, state, ended }) {
-				Object.assign(state, { standing: "settled", posted: 2, worker: "none" });
-				yield* see(known(IDLE));
-				yield* wait(QUIET_MS);
-				assert.deepEqual([state.reads, yield* ended], [0, true]);
-			}),
-		).then(() =>
-			followed(
-				Effect.fnUntraced(function* ({ see, wait, state }) {
-					Object.assign(state, { standing: "settled", posted: 2, worker: "none" });
-					yield* see(known({ ...IDLE, answeredAt: ids.epochMs(16) }));
-					yield* wait(QUIET_MS);
-					assert.equal(state.reads, 1);
-				}),
-			),
 		));
 
 	it("not by facts that are older than the last ones told", () =>

@@ -210,7 +210,7 @@ A thread has one run. In a thread that has one, a reply without a handle is talk
 ### As the server
 
 7. **Deliver** what waits in the outbox, also what an earlier server left, with `SessionControl.send`: the person as author, taken from their signed-in call; the plugin's entry kind, with the words and the message's place as data; `<channel>:<n>` as `requestId`, which places it once. The person's `SessionAccess` is held through the delivery, and it stops if Send goes. A try takes 90 seconds at most, since it waits for the worker to start, and two more follow after 1 and 5 seconds. A refusal isn't tried again. If it can't be delivered at kick-off, the run is `could-not-start`: `no-send`, `archived` or `unreachable`. An archive takes everyone's Send with it, so when Send is missing the session is asked for first. What became of a message is stored again for about a minute if that fails: unsaid, its run would hold a place under the cap.
-8. **Follow** `Workspace.activity` of the session and the facts its worker tells. **Each time a worker tells anything, its run is worked out anew**, whatever it stood at: a run that fails at once may tell only its end, and a settled one may go on. `could-not-start` stays until the message is found in the transcript, since a try that timed out may have placed it.
+8. **Follow** `Workspace.activity` of the session and the facts its worker tells. **Each time a worker tells anything new, its run is worked out anew**, whatever it stood at: a run that fails at once may tell only its end, and a settled one may go on. `could-not-start` stays until the message is found in the transcript, since a try that timed out may have placed it.
 9. **Settle** after the quiet period: read the entries and post what section 6 says. The offered buttons are slice 4's.
 10.   **Fail or stop** after the same quiet period, so that a message just being placed causes no false line: post one line that says what happened and why.
       - Only when the thread would have got the answer by section 6: what someone only typed in the session fails without a line.
@@ -221,7 +221,7 @@ A thread has one run. In a thread that has one, a reply without a handle is talk
 
 The answer or the line, the standing, `posted` and `settledUpTo` are written in one transaction (`conclude`), so neither a restart nor a second look posts twice. It is written by the newest facts alone, and not at all while a message is on its way to the session: its delivery has the session followed anew.
 
-**Reading the entries wakes the session's worker**, which tells where it stands, which has them read again. A run that stands so already, with no answer since, is therefore not read while its worker sleeps.
+**Reading the entries wakes the session's worker**, and a worker that starts tells where it stands. So it also tells whether a task ran since its last word (`worked`), and one that only started, with nothing else than was known, has no run looked at: a read can't bring about the next one, however soon a worker sleeps. A run whose session was archived is the exception, since nobody follows it.
 
 **A run that ended before answers were posted** has 0 in `posted` and `settledUpTo`. Its session's next sign of life would post an old answer out of the blue. So both are set to what is there, and nothing is posted, before its run is worked out anew.
 

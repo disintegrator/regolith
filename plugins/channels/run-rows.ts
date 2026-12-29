@@ -255,7 +255,6 @@ export const FollowedRun = obj({
 	root: int(),
 	standing: str<Standing>(),
 	reason: str(),
-	since: EpochMs,
 	startedWith: int(),
 	asked: int(),
 	/** The entry its thread was told of last; 0: nobody looked for any yet; -1: somebody did, and found none. */
@@ -343,15 +342,31 @@ export async function shut(tx: Tx, tables: Tables, session: SessionId): Promise<
 	tx.update(tables.runs, { channel, root }, { standing: "stopped", reason: "archived", since: epochNow() });
 }
 
-/** Keeps what the session's worker told; the session was started by no channel: nothing. */
+/**
+ * Keeps what the session's worker told; answers whether its run is to be looked at. Not for a session no channel
+ * started, and not for a worker that only started: whoever reads the session starts one, so a run looked at for that
+ * would be read, and looked at, without end.
+ */
 export async function tell(
 	tx: Tx,
-	{ facts }: Tables,
+	tables: Tables,
 	{ session, incarnation, now }: { session: SessionId; incarnation: string; now: WorkerFacts },
-): Promise<void> {
-	const row = await tx.get(facts, { session });
-	if (row === undefined) return;
-	tx.update(facts, { session }, { ...now, wakeAt: now.wakeAt ?? NONE, incarnation, told: row.told + 1 });
+): Promise<boolean> {
+	const { worked, ...told } = now;
+	const row = await tx.get(tables.facts, { session });
+	if (row === undefined) return false;
+	const wakeAt = told.wakeAt ?? NONE;
+	const run = await runOf(tx, tables, session);
+	const same =
+		row.told > 0 && !row.active && row.wakeAt === wakeAt && JSON.stringify(row.open) === JSON.stringify(told.open);
+	const going = GOING.some((standing) => standing === run?.standing);
+	// Set to work since the last word: that one was of before.
+	const behind = going && run !== undefined && row.at < run.since;
+	if (!worked && same && !behind)
+		// Its session was restored: nobody followed it while it was archived.
+		return run?.standing === "stopped" && run.reason === "archived";
+	tx.update(tables.facts, { session }, { ...told, wakeAt, incarnation, told: row.told + 1 });
+	return true;
 }
 
 /** The session was removed: its run says so, and nothing else of it stays. Answers the channels told. */

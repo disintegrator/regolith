@@ -22,7 +22,11 @@ const FACTS = {
 	/** When the worker saw it. */
 	at: EpochMs,
 };
-export const WorkerFacts = obj(FACTS);
+export const WorkerFacts = obj({
+	...FACTS,
+	/** Whether a task ran since the worker told last, or since it started. */
+	worked: bool(),
+});
 export type WorkerFacts = Static<typeof WorkerFacts>;
 
 /** The last facts told, by which run of the worker (`incarnation`), and how many were. */

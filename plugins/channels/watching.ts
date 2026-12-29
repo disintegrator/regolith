@@ -30,19 +30,29 @@ export class WorkerSession extends Context.Service<
  */
 export const watchSession = Effect.gen(function* () {
 	const session = yield* WorkerSession;
-	const changes = valuesOf(session.followed).pipe(
-		Stream.switchMap((followed) => (followed ? valuesOf(session.harness) : Stream.empty)),
+	// Watched before the server says that it wants to know: what runs until then may be over by then.
+	let worked = false;
+	const changes = valuesOf(session.harness).pipe(
 		Stream.switchMap((harness) =>
 			harness === undefined
 				? Stream.empty
-				: Stream.merge(valuesOf(harness.active), valuesOf(harness.deadline)).pipe(
-						Stream.map(() => ({
-							active: harness.active.value,
-							wakeAt: harness.deadline.value.wakeAt ?? null,
-							at: epochNow(),
-						})),
-					),
+				: Stream.merge(
+						valuesOf(harness.active).pipe(Stream.tap((active) => Effect.sync(() => void (worked ||= active)))),
+						valuesOf(harness.deadline),
+					).pipe(Stream.map(() => harness)),
 		),
+		Stream.zipLatest(valuesOf(session.followed)),
+		Stream.filter(([, followed]) => followed),
+		Stream.map(([harness]) => {
+			const now = {
+				active: harness.active.value,
+				wakeAt: harness.deadline.value.wakeAt ?? null,
+				at: epochNow(),
+				worked: worked || harness.active.value,
+			};
+			worked = false;
+			return now;
+		}),
 	);
 	yield* Stream.runForEach(changes, (now) =>
 		Effect.flatMap(session.openRequests, (open) => session.tell({ ...now, open })),

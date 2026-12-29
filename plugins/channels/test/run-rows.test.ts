@@ -87,7 +87,7 @@ it("where a run stands is not written by facts older than the last ones told", a
 		await held.link({ channel, root: 1, session: SESSION }, ctx);
 		await held.queue({ channel, root: 1, n: 1, whenBusy: "followUp" }, ctx);
 		await held.delivered({ channel, root: 1, n: 1 }, ctx);
-		const now = { active: true, wakeAt: null, open: [], at: ids.epochMs(1) };
+		const now = { active: true, wakeAt: null, open: [], at: ids.epochMs(1), worked: true };
 		await held.tell({ session: SESSION, incarnation: "i", now }, ctx);
 	});
 	assert.equal(await stand(0), false);
@@ -137,7 +137,7 @@ it("a channel deleted while a run starts gets no rows back", async () => {
 		await held.delivered({ channel, root: 1, n: 1 }, ctx);
 		await held.notDelivered({ channel, root: 1, n: 1, reason: "no-send" }, ctx);
 		await held.stand({ session: SESSION, standing: "settled", reason: "", told: 0 }, ctx);
-		const now = { active: true, wakeAt: null, open: [], at: ids.epochMs(1) };
+		const now = { active: true, wakeAt: null, open: [], at: ids.epochMs(1), worked: true };
 		await held.tell({ session: SESSION, incarnation: "i", now }, ctx);
 		return {
 			facts: (await held.facts.of.page({ session: SESSION }, 1, ctx)).items,
@@ -243,4 +243,23 @@ it("the thread handed over holds neither the session's own answers nor the plugi
 	await followUp();
 	const letter = await store((held, ctx) => held.letter({ session: SESSION }, ctx));
 	assert.deepEqual([letter?.before.map(({ n }) => n), letter?.earlier], [[3], 0]);
+});
+
+it("a worker that only starts has no run looked at, and one that worked since has, however short", async () => {
+	await begin();
+	await running();
+	const later = (await cards())[0]!.since + 1;
+	const idle = { active: false, wakeAt: null, open: [], at: ids.epochMs(later), worked: false };
+	const tell = (now: Partial<typeof idle> = {}, incarnation = "next") =>
+		store((held, ctx) => held.tell({ session: SESSION, incarnation, now: { ...idle, ...now } }, ctx));
+	const told = () =>
+		store(async (held, ctx) => (await held.facts.of.page({ session: SESSION }, 1, ctx)).items[0]?.told);
+	assert.deepEqual([await tell(), await tell(), await told()], [true, false, 1], "the first says what nobody knew");
+	assert.equal(await conclude({ told: 1 }), true, "the read that started it still counts");
+	assert.equal(await tell(), false);
+	assert.deepEqual([await tell({ worked: true }), await told()], [true, 2]);
+	await followUp();
+	await store((held, ctx) => held.delivered({ channel, root: 1, n: 2 }, ctx));
+	await store((held, ctx) => held.shut({ session: SESSION }, ctx));
+	assert.equal(await tell(), true, "once restored, nobody else has it followed");
 });

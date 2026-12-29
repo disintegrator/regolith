@@ -124,8 +124,9 @@ it("a worker killed at work is noticed, and the run finishes", async () => {
 	assert.match(JSON.stringify(await r.entries(session!)), /After all\./);
 });
 
-it("an open channel and its thread start no worker", async () => {
-	await ownServer({ idleMs: 200 });
+it("an open channel starts no worker, and reading a settled session has it read once", async () => {
+	// Shorter than the quiet a run is given before its session is read.
+	await ownServer({ idleMs: 50 });
 	const root = await started(["Fixed."]);
 	const { session } = await room.standing(root, "settled");
 	const asleep = async () => {
@@ -138,6 +139,15 @@ it("an open channel and its thread start no worker", async () => {
 	await asleep();
 	await room.run(root, () => true, "the run");
 	assert.equal(await workerOf(session!), undefined);
+	const told = () =>
+		r.asServer(async (ctx) => {
+			const { items } = await (await ctx.get(ChannelStore, {})).facts.of.page({ session: session! }, 1, ctx);
+			return items[0]?.told;
+		});
+	const before = await told();
+	await r.entries(session!);
+	await asleep();
+	assert.equal(await told(), before, "a worker that only started tells nothing new");
 });
 
 it("a server that starts again leaves no run at its start, and goes on with a question that is open", async () => {
@@ -179,7 +189,7 @@ it("a server that starts again settles a run whose worker's last word was lost w
 	await r.asServer(async (ctx) => {
 		// As the store stood before that word: the session is idle, and nothing starts its worker by itself.
 		const store = await ctx.get(ChannelStore, {});
-		const now = { active: true, wakeAt: null, open: [], at: ids.epochMs(1) };
+		const now = { active: true, wakeAt: null, open: [], at: ids.epochMs(1), worked: true };
 		await store.tell({ session: session!, incarnation: "before", now }, ctx);
 		const [facts] = (await store.facts.of.page({ session: session! }, 1, ctx)).items;
 		await store.stand({ session: session!, standing: "working", reason: "0 0", told: facts!.told }, ctx);
