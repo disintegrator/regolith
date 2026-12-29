@@ -2,6 +2,7 @@
 // lists. `kindServer`: rights and stored rows, without a page.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
@@ -220,6 +221,8 @@ describe("the channel's row", () => {
 		await post(ann, { root: 2, parts: ["Re"] });
 		await post(AGENTS, { parts: ["Psst"], audience: "agents" }, session);
 		assert.deepEqual(await row(ben), { newest: 3, needsYou: 0, mark: 0 });
+		await post(AGENTS, { parts: ["In short.\n\nAt length."], audience: "details" }, session);
+		assert.equal((await row(ben)).newest, 5);
 	});
 
 	it("is never ahead of the author's own mark, which no one else gets", async () => {
@@ -330,6 +333,8 @@ it("a deleted channel leaves no message behind", async () => {
 	await k.holding(ann, k.pi, other, (ref, ctx) => ref.post!({ root: 0, parts: ["Hi"], audience: "everyone" }, ctx));
 	assert.deepEqual(new Set(await spoken()), new Set([channel, other]));
 	await k.things.remove({ workspace: k.pi, thing: channel }, context);
-	for (;;) if ((await spoken()).length === 1) break;
+	// The clearing follows the removal: nothing tells when it is done.
+	const limit = Date.now() + 10_000;
+	while ((await spoken()).length > 1 && Date.now() < limit) await setImmediate();
 	assert.deepEqual(await spoken(), [other]);
 });

@@ -85,6 +85,12 @@ it("of two with one name, the nearest is meant", async () => {
 	assert.equal(handleNamed(await given(ann, project), "builder")?.handle, near);
 });
 
+it("of two with one name in one place, the first one made is meant", () => {
+	const here = { kind: HandleKind.name, name: "builder", depth: 0, ticks: ["read"] };
+	const [first, later] = [ids.thing("0190-1", HandleKind), ids.thing("0190-2", HandleKind)];
+	assert.equal(handleNamed({ [later]: here, [first]: here }, "builder")?.handle, first);
+});
+
 it("keeps its brief, each field changed alone", async () => {
 	const model = { provider: "p" as never, model: ids.model("m"), thinking: "high" } as const;
 	const handle = await k.thingIn(project, "builder", { instructions: "Small steps." });
