@@ -152,15 +152,16 @@ const OFFERS = callAnswer("codemode", {
 	code: `await tools.regolith__channels__channel__offer({ buttons: [
 		{ label: "Ship it", text: "Ship it now." },
 		{ label: "Review", text: "Review it.", handle: "reviewer" },
+		{ label: "Audit", text: "Audit it.", handle: "reviewer" },
 	] });
 	await tools.regolith__channels__channel__declare({ running: "the import", waitingFor: "" });`,
 });
 
-it("sends what a button says once it is confirmed: to the thread's session, or as a new thread that opens", async () => {
+it("sends what a button says once it is confirmed: to the thread's session, or as a new thread, which opens but in the pane", async () => {
 	const { page, browser, at, by, project, makeModels, makeHandle } = await opened();
 	const model = modelOf(await makeModels(project, [OFFERS, "Fixed.", "Shipped."]));
 	await makeHandle("builder", project, { model });
-	await makeHandle("reviewer", project, { model: modelOf(await makeModels(project, ["Fine."])) });
+	await makeHandle("reviewer", project, { model: modelOf(await makeModels(project, ["Fine.", "Fine."])) });
 	await page.open(at());
 	await ask(browser, "builder", "fix it");
 	await browser.wait(`document.querySelector('${card(1)}')?.innerText.includes("Still running: the import")`);
@@ -175,11 +176,22 @@ it("sends what a button says once it is confirmed: to the thread's session, or a
 	await browser.wait(`${said(4)}.includes("Fine.")`);
 	await browser.back();
 	await browser.wait(`${said(2)}.includes("${by.name} pressed this")`);
+	// Beside the session it leaves the reader there, and shows the way.
+	await browser.click(`${card(1)} [data-run-session="ready"]`);
+	await browser.click("[data-thread-beside]");
+	await press("3");
+	await browser.wait(is('[data-to-channel="5"]'));
+	assert.match(await browser.evaluate<string>("location.pathname"), /~side\/.*\/1\/1$/);
+	assert.equal(await browser.evaluate(is(message(5))), false);
+	await browser.click('[data-to-channel="5"]');
+	await browser.wait(`${said(5)}.includes("Audit it.") && location.pathname.endsWith("/-/5/5")`);
+	await browser.wait(`${said(6)}.includes("Fine.")`);
+	await page.open(at("/-/1/1"));
 	await press("1");
-	await browser.wait(`${said(5)}.includes("Ship it now.") && ${said(5)}.includes("with a button")`);
-	await browser.wait(`${said(6)}.includes("Shipped.")`);
+	await browser.wait(`${said(7)}.includes("Ship it now.") && ${said(7)}.includes("with a button")`);
+	await browser.wait(`${said(8)}.includes("Shipped.")`);
 	assert.equal(await browser.evaluate(`document.body.innerText.includes("Still running")`), false, "it worked again");
-	assert.equal(await browser.evaluate(inView(6)), true);
+	assert.equal(await browser.evaluate(inView(8)), true);
 	assert.deepEqual(browser.errors, []);
 });
 

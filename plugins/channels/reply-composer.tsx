@@ -19,7 +19,7 @@ import { type ChannelId, HandleMention, type RunCard, takesReplies } from "./con
 import { useHome } from "./home.ts";
 import { messages } from "./messages.ts";
 import { asPeople, ComposingContext } from "./people-mention.tsx";
-import { asPlaces, placeOf } from "./project-mention.tsx";
+import { asPlaces, placeOf, useStartable } from "./project-mention.tsx";
 
 /** Files are left out: outside a session the composer keeps them for one the message would start. */
 const SLOTS: readonly ComposerPart["slot"][] = ["suggestions"];
@@ -87,10 +87,11 @@ type Written = readonly (string | { readonly kind: string; readonly type?: strin
 
 /**
  * In a Global channel, once a handle is there: that the work needs one project to start in, and that everyone reads which.
- * Whether the place named is a project, and one the writer may start work in, the server says.
+ * A place where the writer may start none is told before it is sent; the server refuses it all the same.
  */
 function StartsIn() {
 	const { t } = useMessages(messages);
+	const projects = useStartable();
 	const says = Composer.useValue<MentionChip, string>((value) => {
 		if (!value.some((each) => isHandle(each))) return "";
 		const places = new Map<WorkspaceId, string>();
@@ -98,9 +99,13 @@ function StartsIn() {
 			const place = Predicate.isString(each) ? undefined : placeOf(each);
 			if (place !== undefined && !Predicate.isString(each)) places.set(place, each.label);
 		}
-		const [only] = places.values();
+		const [only] = places;
 		if (only === undefined) return t("globalNeedsProject");
-		return places.size > 1 ? t("globalOneProject") : t("globalStarts", only);
+		if (places.size > 1) return t("globalOneProject");
+		// Pi Roam's own list has places the writer may only read, too.
+		if (projects.kind !== "ready") return "";
+		const [place, name] = only;
+		return t(projects.rows.some(({ workspace }) => workspace === place) ? "globalStarts" : "globalNotThere", name);
 	});
 	return says === "" ? null : (
 		<p className={styles.reaches} data-starts-in="" role="status">

@@ -417,7 +417,7 @@ Use `Composer` with `slots: ["suggestions"]` and a draft key per channel and thr
 
 Our people source adds only those the built-in list misses: people there through a group, and people with a role on the channel alone. What it inserts is sent as Pi Roam's own mention of a person, so no mention type of ours is stored for it.
 
-**In a Global channel** the composer offers only the handles that live in Global, and after `@` the projects the writer may start work in ("Start work in", `project-mention.tsx`): Pi Roam's own list looks from the place the channel is seen from, and leaves that place out. What it inserts is sent as Pi Roam's own mention of a place. Once a handle is there, a line over the field says that a project has to be named too, or that it is one too many, or where the work starts, and that everyone in the Pi can read the name. Whether the place is a project the writer may start work in, the server says.
+**In a Global channel** the composer offers only the handles that live in Global, and after `@` the projects the writer may start work in ("Start work in", `project-mention.tsx`): Pi Roam's own list looks from the place the channel is seen from, and leaves that place out. What it inserts is sent as Pi Roam's own mention of a place. Once a handle is there, a line over the field says that a project has to be named too, or that it is one too many, or where the work starts, and that everyone in the Pi can read the name. For a place where the writer may start none, which Pi Roam's own list has too, it says that they need Editor there. The server refuses it all the same.
 
 **In a thread with work** (`reply-composer.tsx`) the field starts with the run's handle, by the id and the name the run has, so also for one that was renamed or deleted since. It is filled in again after each reply that was taken.
 
@@ -583,6 +583,7 @@ The message names one project with Pi Roam's workspace mention, and the session 
 **The page**
 
 - Pi Roam's own groups after `@` can't be turned off. On a bare `@`, people, workspaces and thinking levels come above our handles.
+- In a Global channel the same project can stand in two groups after `@`: Pi Roam's "Workspaces" and our "Start work in". Either names it.
 - A guest of one session gets no "Channels" group; the thread pane is their way in. Someone with a role on the channel alone can't open its sessions.
 - At a phone's width, Enter adds a line, and after a second mention the next word lands before the added space, as in Pi Roam's session composer.
 

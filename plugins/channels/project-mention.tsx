@@ -15,7 +15,7 @@ import { type SendPart, SessionWorkspace } from "@earendil-works/pi-roam/v1/sess
 import { FolderIcon, useRolePlaces } from "@earendil-works/pi-roam/v1/web";
 import { mentionType, type SourceProps } from "@earendil-works/pi-roam/v1/web/mentions";
 import * as Predicate from "effect/Predicate";
-import { useContext, useEffect } from "react";
+import { useContext, useEffect, useMemo } from "react";
 import { useHome } from "./home.ts";
 import { messages } from "./messages.ts";
 import { type Composing, ComposingContext } from "./people-mention.tsx";
@@ -69,19 +69,31 @@ function Nothing({ query, report }: Pick<SourceProps<WorkspaceSubject>, "query" 
 
 const STARTABLE = { containers: true, makes: SessionWorkspace } as const;
 
-function Projects({ query, report }: SourceProps<WorkspaceSubject>) {
+/** The projects the reader may start work in, anywhere in the Pi. */
+export function useStartable() {
 	const places = useRolePlaces(PI_WORKSPACE, STARTABLE);
+	return useMemo(
+		() =>
+			places.kind === "ready"
+				? { kind: "ready" as const, rows: places.rows.filter(({ kind }) => kind === Project.name) }
+				: places,
+		[places],
+	);
+}
+
+function Projects({ query, report }: SourceProps<WorkspaceSubject>) {
+	const projects = useStartable();
 	useEffect(() => {
-		if (places.kind === "loading") return report({ query, items: [], done: false });
-		if (places.kind !== "ready") {
-			const failed = places.kind === "failed" ? { error: places.error } : {};
+		if (projects.kind === "loading") return report({ query, items: [], done: false });
+		if (projects.kind !== "ready") {
+			const failed = projects.kind === "failed" ? { error: projects.error } : {};
 			return report({ query, items: [], done: true, ...failed });
 		}
-		const items = places.rows.flatMap(({ workspace, kind, name }) => {
-			const score = kind === Project.name ? rankLabel(query, name) : 0;
+		const items = projects.rows.flatMap(({ workspace, name }) => {
+			const score = rankLabel(query, name);
 			return score > 0 ? [{ key: workspace, subject: { workspace }, label: name, score }] : [];
 		});
 		report({ query, items, done: true });
-	}, [places, query, report]);
+	}, [projects, query, report]);
 	return null;
 }

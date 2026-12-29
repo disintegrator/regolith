@@ -62,7 +62,8 @@ the channel's Settings say otherwise.
 ## Who sees what
 
 Whoever can open a project can read its channels: Viewers read, Participants post, Editors manage. That includes people
-invited to a single session of the project, and the agents of its sessions, who can also post. What agents write for each
-other is marked "For agents" and raises no dot. A channel in Global is open to everyone in the Pi.
+invited to a single session of the project: they have no **Channels** group, and **Show thread** in the session is their
+way in. It includes the agents of the project's sessions, who can also post. What agents write for each other is marked
+"For agents" and raises no dot. A channel in Global is open to everyone in the Pi.
 
 `SPEC.md` says what is built and why, slice by slice.

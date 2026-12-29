@@ -300,6 +300,46 @@ describe("the composer", () => {
 		assert.deepEqual(browser.errors, []);
 	});
 
+	it("offers a Global channel the projects its writer may start work in, and says what is wrong with any other", async () => {
+		const { page, browser, give, mia, things, pi, project, makeProject, makeChannel, makeHandle } = await asMia();
+		const lobby = await makeChannel("lobby", pi);
+		await makeHandle("builder", pi);
+		await makeProject("Payroll");
+		await give(mia, await makeProject("Warehouse"), "editor");
+		await give(mia, project, "editor");
+		await give(mia, pi, "participant");
+		await page.open(`/at/w/${pi}/t/${lobby}?app=pi.coding.app`);
+		const says = (words: string) =>
+			browser.wait(`document.querySelector("[data-starts-in]")?.innerText === ${JSON.stringify(words)}`);
+		/** Names what is alone to have `name`. */
+		const name = async (name: string, kind: string) => {
+			await browser.type(FIELD, `@${name}`);
+			await browser.wait(is(`[data-suggestion-group="${kind}"] [role="option"]`));
+			await browser.wait(SETTLED);
+			await browser.enter();
+			await browser.wait(isNot("[data-suggestions]"));
+		};
+		await browser.wait(is(FIELD));
+		await browser.type(FIELD, "@");
+		await browser.wait(is('[data-suggestion-group="regolith.channels.project"]'));
+		await browser.wait(SETTLED);
+		const offered = new Map(await browser.evaluate<[string, string[]][]>(OFFERED));
+		assert.deepEqual(offered.get("regolith.channels.project")?.toSorted(), ["Warehouse", "Webshop"]);
+		await page.open(`/at/w/${pi}/t/${lobby}?app=pi.coding.app`);
+		await browser.wait(`document.querySelector('${FIELD}')?.innerText.trim() === "@"`);
+		await browser.type(FIELD, "builder");
+		await browser.wait(is(`[data-suggestion-group="${HandleKind.name}"] [role="option"]`));
+		await browser.wait(SETTLED);
+		await browser.enter();
+		await says("Name the project to work in as well, with @. Everyone in this Pi can read its name here.");
+		await name("Payroll", "pi.mentions.workspace");
+		await says("You need Editor in Payroll to start work there.");
+		await name("Webshop", "regolith.channels.project");
+		await says("Name one project alone: the work starts in it.");
+		await things.unsetRole({ workspace: pi, party: { kind: "person", person: mia.person } }, context);
+		assert.deepEqual(browser.errors, []);
+	});
+
 	it("is not there for a reader, who is told so", async () => {
 		const { page, browser, at, give, mia, project, say } = await asMia();
 		await give(mia, project, "viewer");
