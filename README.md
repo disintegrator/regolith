@@ -29,9 +29,18 @@ real thing.
 ```sh
 npm run lint:fix    # oxlint, with Effect's rules
 npm run format      # oxfmt
-npm run check       # TypeScript, oxlint, oxfmt and Pi Roam's own plugin rules; fails while there are no plugins
-npm test            # server tests
-npm run test:page   # view tests, in Chrome or Chromium
+npm run check       # TypeScript, oxlint, oxfmt and Pi Roam's own plugin rules
+npm test            # server tests, and tests of the whole app in Chrome or Chromium
+npm run test:page   # component tests, in Chrome or Chromium
+```
+
+A plugin's tests are in its `test/`. Component tests of a plugin that needs `shared/` or `effect` on its server are in
+`page-tests/<name>/`.
+
+Pictures of channels, for a person to look at, are taken only when asked for:
+
+```sh
+PICTURES=/tmp/channels npm test
 ```
 
 On commit, [hk](https://hk.jdx.dev) runs the `lint:fix` and `format` scripts on the staged files and stages what they
@@ -39,7 +48,7 @@ fix. `hk check --all` and `hk fix --all` run the same steps by hand.
 
 ## Run it in Pi
 
-Once there is a first plugin, install the repository as a source:
+Install the repository as a source:
 
 ```sh
 pi-roam plugin install "$PWD"

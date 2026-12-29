@@ -54,9 +54,13 @@ Write plugins in Effect. Where this differs from Effect's guide, this wins:
   and names its server in a line at its head: `page-tests/channels/channel.test.tsx` is the model.
 - Tests are fast, and a slow one is a fault to look into, in the test or in the product. Raising a limit is never the
   fix. What one takes here: a pure test, a few milliseconds; a server test (`kindServer`), under half a second; a
-  component, under 2 seconds; the whole app, 2 to 5. A machine twice overloaded makes that about three times as long.
+  component, under 2 seconds; the whole app, 2 to 5, or under 1 on a page that is open already.
+  A machine twice overloaded makes that about three times as long.
 - Limits sit close to that: `package.json`'s scripts give a test 15 seconds and a component 10. Don't give a test a
   longer one of its own.
+- Starting a server and its first page is most of what a whole-app test takes. So the cases of a file share one:
+  `sharedPage` in `plugins/channels/test/shared-page.ts` is the model.
+- Pictures prove nothing: take them only when `PICTURES` names a folder (`picture` in the same file).
 - Wait for the state itself, never for a fixed time, and name the wait (`within("the row", ctx)`; `browser.wait` names
   itself): at the test's limit it says what didn't come. A wait that names nothing, such as a loop of your own, gets a
   limit of a few seconds and a message.
