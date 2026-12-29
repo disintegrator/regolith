@@ -136,6 +136,7 @@ export const messages = channelsPlugin.messages({
 		pressedBy: (name: string) => `${name} pressed this`,
 		expired: "What wasn't pressed has expired: the work went on.",
 		mayNotPress: "You need more rights here to press these.",
+		takesNoMore: "The session takes no more replies.",
 		withButton: "with a button",
 		forAgents: "For agents",
 		openItsSession: "Open its session",

@@ -30,7 +30,13 @@ async function sessionIn(page: ComponentPage): Promise<SessionId> {
 	return sessionOf(await page.things.makeWorkspace({ ...input, by: { kind: "manual" } }));
 }
 
-function show(page: ComponentPage, session: SessionId, actions: readonly Action[], press: Press | undefined) {
+function show(
+	page: ComponentPage,
+	session: SessionId,
+	actions: readonly Action[],
+	press: Press | undefined,
+	stands: Partial<RunCard> = {},
+) {
 	const run: RunCard = {
 		root: 1,
 		session,
@@ -44,6 +50,7 @@ function show(page: ComponentPage, session: SessionId, actions: readonly Action[
 		wakesAt: null,
 		waiting: false,
 		declared: { running: "", waitingFor: "" },
+		...stands,
 	};
 	page.render(<OfferedActions actions={actions} press={press} run={run} workspace={page.team} />);
 }
@@ -116,6 +123,8 @@ it("lets nobody press what would be refused for want of a right, and says so", a
 	await page.setRole("editor");
 	await enabled(page, "Do 2");
 	assert.ok(page.screen.queryByText("You need more rights here to press these.") === null);
+	show(page, session, actions, press, { standing: "stopped", reason: "archived" });
+	await page.screen.findByText("The session takes no more replies.");
 	show(page, session, actions, undefined);
 	await page.screen.findByText("You need more rights here to press these.");
 	assert.ok((await button(page, "Do 1")).matches(":disabled, [data-disabled]"));

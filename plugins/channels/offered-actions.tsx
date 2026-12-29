@@ -55,13 +55,11 @@ function MayPress({
 	readonly press: Press;
 }) {
 	const { t } = useMessages(messages);
+	const takes = takesReplies(run);
 	const agent = useSessionAgent(session, NOTHING);
 	const place = useWorkspace(workspace, MAKES);
 	const may: May = {
-		own:
-			agent.kind === "loading"
-				? undefined
-				: takesReplies(run) && agent.kind === "ready" && agent.held.can.send !== undefined,
+		own: agent.kind === "loading" ? undefined : takes && agent.kind === "ready" && agent.held.can.send !== undefined,
 		other:
 			place.kind === "loading"
 				? undefined
@@ -69,7 +67,9 @@ function MayPress({
 					place.held.can.make !== undefined &&
 					place.held.data.makes.includes(SessionWorkspace.name),
 	};
-	return <Buttons {...rest} may={may} note={t("mayNotPress")} own={run.handle.name} />;
+	// Work that takes no more replies is nobody's want of a right.
+	const note = t(takes || may.other === false ? "mayNotPress" : "takesNoMore");
+	return <Buttons {...rest} may={may} note={note} own={run.handle.name} />;
 }
 
 function Buttons({

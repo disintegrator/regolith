@@ -400,7 +400,7 @@ An open thread always shows its first message. Between it and the replies loaded
 - A press asks first with `ConfirmSheet`: whom it goes to, that it goes out in the reader's name, and every word of the text. Label, text and what is declared are plain text, never Markdown or chips. A long text scrolls, and it is seen that it goes on.
 - Afterwards the reader is taken to where it went: the end of the thread, or the new thread it began. The focus goes to what became of the button.
 - A refusal stays in the question, also when somebody else pressed or the button expired meanwhile. A used button names who pressed it; those that expired share one line that says why.
-- A button that would only be refused can't be pressed, and a line says that more rights are needed. For the thread's own handle that takes Send on the session and work that takes replies; for another handle, the right to make a session there; and for both, the right to post.
+- A button that would only be refused can't be pressed, and a line says that more rights are needed, or that the session takes no more replies. For the thread's own handle that takes Send on the session and work that takes replies; for another handle, the right to make a session there; and for both, the right to post.
 - A message sent with a button says so beside its time.
 
 **An agent's post** is drawn as an answer is, `details` folded at its first paragraph. It leads to its session for whoever may open that, also under a handle's name, since two sessions of one handle look alike. One for `agents` says so and is quieter. One that holds mentions is drawn as a person's message is.
