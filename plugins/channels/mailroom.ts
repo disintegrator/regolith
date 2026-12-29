@@ -20,6 +20,7 @@ import { fromRoam, runRoam } from "../../shared/roam.ts";
 import { valuesOf } from "../../shared/watching.ts";
 import { maySend } from "./access.ts";
 import { wordsOf } from "./agent-text.ts";
+import { placed } from "./answers.ts";
 import { ChannelRow } from "./channel-row.ts";
 import { MessageEntry } from "./contract.ts";
 import { deliver, type Letter, Mail } from "./delivering.ts";
@@ -28,6 +29,7 @@ import { channelsPlugin } from "./plugin.ts";
 import { reported } from "./reported.ts";
 import { formIn } from "./settings.ts";
 import { ChannelStore } from "./store.ts";
+import { heard } from "./transcript.ts";
 
 /** How many messages are delivered at a time. */
 const AT_ONCE = 20;
@@ -137,6 +139,14 @@ export function mail({ host, store, things, keeper, row }: Reach): Mail["Service
 						call,
 					),
 				),
+			),
+		isPlaced: ({ session, channel, n }) =>
+			fromRoam((call) =>
+				host.root(async (root) => {
+					const run = await store.runOf({ session }, root);
+					if (run === null) return false;
+					return placed(await runRoam(heard(root, session, run), root), { channel, n });
+				}, call),
 			),
 		delivered: ({ channel, root, n, session }) =>
 			fromRoam((ctx) => store.delivered({ channel, root, n }, ctx)).pipe(

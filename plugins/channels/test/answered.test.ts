@@ -64,8 +64,29 @@ const soon = async (is: () => Promise<boolean>, what: string) => {
 };
 
 describe("an answer", () => {
-	it("is posted once, by the handle's agent, the ones on the way skipped, and a restart posts it no more", async () => {
+	it("is posted once, by the handle's agent, and a restart posts it no more", async () => {
 		await ownServer();
+		const root = await room.post([r.at(await r.handle("builder", ["Done.", "To the owner."])), " go"]);
+		assert.deepEqual(await told(root, 1), ["Done."]);
+		const { session } = await room.standing(root, "settled");
+		const [answer] = await room.replies(root);
+		assert.deepEqual(answer?.author, { kind: "agent", session, handle: "builder" });
+		assert.equal(answer?.audience, "details");
+		const last = (await r.entries(session!)).at(-1)!;
+		assert.deepEqual(answer?.answer, {
+			session,
+			conversation: conversationKey(last.conversationId),
+			entry: last.id,
+		});
+		await r.restart();
+		await r.type(session!, "Anything else?");
+		// Looked at once more, since it answered: so quickly that its card may never say that it works.
+		const run = () => r.asServer(async (ctx) => (await ctx.get(ChannelStore, {})).runOf({ session: session! }, ctx));
+		await soon(async () => (await run())!.settledUpTo > last.id, "the run to be looked at");
+		assert.deepEqual(await told(root, 1), ["Done."]);
+	});
+
+	it("of a helper's result comes although someone wrote in the session, and the ones on the way are skipped", async () => {
 		const helper = await r.makeModels(r.project, [bash("sleep 0.6"), "Report."]);
 		const model = JSON.stringify({ provider: helper, model: "faux-1", thinking: "off" });
 		const builder = await r.handle("builder", [
@@ -76,21 +97,9 @@ describe("an answer", () => {
 		]);
 		const root = await room.post([r.at(builder), " go"]);
 		const { session } = await room.run(root, (card) => card.session !== null, "a session");
-		// Someone writes in the session while the helper works.
 		const asked = async () => (await r.entries(session!)).some((entry) => readBy(entry) === "I asked a helper.");
 		await soon(asked, "the agent asks a helper");
 		await r.type(session!, "And I?");
-		assert.deepEqual(await told(root, 1), ["All done."]);
-		const [answer] = await room.replies(root);
-		assert.deepEqual(answer?.author, { kind: "agent", session, handle: "builder" });
-		assert.equal(answer?.audience, "details");
-		const last = (await r.entries(session!)).at(-1)!;
-		assert.deepEqual(answer?.answer, { session, conversation: conversationKey(last.conversationId), entry: last.id });
-		await r.restart();
-		await r.type(session!, "Anything else?");
-		// Looked at once more, since it answered: so quickly that its card may never say that it works.
-		const run = () => r.asServer(async (ctx) => (await ctx.get(ChannelStore, {})).runOf({ session: session! }, ctx));
-		await soon(async () => (await run())!.settledUpTo > last.id, "the run to be looked at");
 		assert.deepEqual(await told(root, 1), ["All done."]);
 	});
 

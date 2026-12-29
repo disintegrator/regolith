@@ -263,3 +263,37 @@ it("a worker that only starts has no run looked at, and one that worked since ha
 	await store((held, ctx) => held.shut({ session: SESSION }, ctx));
 	assert.equal(await tell(), true, "once restored, nobody else has it followed");
 });
+
+it("a worker that only starts is heard once when its run was set to work since its last word", async () => {
+	await begin();
+	await running();
+	const tell = (at: number) =>
+		store((held, ctx) => {
+			const now = { active: false, wakeAt: null, open: [], at: ids.epochMs(at), worked: false };
+			return held.tell({ session: SESSION, incarnation: "i", now }, ctx);
+		});
+	await tell((await cards())[0]!.since);
+	await conclude({ told: 1 });
+	// The run is at work again since later than the worker's last word.
+	await new Promise((resolve) => setTimeout(resolve, 2));
+	await followUp();
+	await store((held, ctx) => held.delivered({ channel, root: 1, n: 2 }, ctx));
+	const { since } = (await cards())[0]!;
+	assert.deepEqual([await tell(since), await tell(since + 1)], [true, false]);
+});
+
+it("a follow-up that isn't delivered leaves a run nobody looked at as one, or its place to the next", async () => {
+	await begin();
+	await running();
+	await store((held, ctx) => held.stand({ session: SESSION, standing: "failed", reason: "x", told: 0 }, ctx));
+	assert.deepEqual([await followUp(), await followUp()], [2, 3]);
+	const mark = async () => (await store((held, ctx) => held.runOf({ session: SESSION }, ctx)))?.settledUpTo;
+	assert.equal(await mark(), -2);
+	const lose = (n: number) => store((held, ctx) => held.notDelivered({ channel, root: 1, n, reason: "no-send" }, ctx));
+	await lose(2);
+	assert.equal(await mark(), -3);
+	await lose(3);
+	assert.equal(await mark(), 0);
+	await store((held, ctx) => held.takeAsTold({ session: SESSION, answeredUpTo: 5, newest: 8 }, ctx));
+	assert.equal(await mark(), 5, "what its session said before is told to nobody");
+});

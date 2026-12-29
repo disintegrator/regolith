@@ -20,6 +20,8 @@ export class WorkerSession extends Context.Service<
 		readonly followed: NativeWatchable<boolean>;
 		readonly harness: NativeWatchable<Working | undefined>;
 		readonly openRequests: Effect.Effect<WorkerFacts["open"], RoamError>;
+		/** How often work was seen to start, and how many of these the server knows of. It outlives a watcher that failed. */
+		readonly work: { seen: number; told: number };
 		tell(facts: WorkerFacts): Effect.Effect<void, RoamError>;
 	}
 >()("regolith.channels/WorkerSession") {}
@@ -30,31 +32,37 @@ export class WorkerSession extends Context.Service<
  */
 export const watchSession = Effect.gen(function* () {
 	const session = yield* WorkerSession;
+	const { work } = session;
 	// Watched before the server says that it wants to know: what runs until then may be over by then.
-	let worked = false;
 	const changes = valuesOf(session.harness).pipe(
 		Stream.switchMap((harness) =>
 			harness === undefined
 				? Stream.empty
 				: Stream.merge(
-						valuesOf(harness.active).pipe(Stream.tap((active) => Effect.sync(() => void (worked ||= active)))),
+						valuesOf(harness.active).pipe(
+							Stream.tap((active) => Effect.sync(() => void (work.seen += active ? 1 : 0))),
+						),
 						valuesOf(harness.deadline),
 					).pipe(Stream.map(() => harness)),
 		),
 		Stream.zipLatest(valuesOf(session.followed)),
 		Stream.filter(([, followed]) => followed),
-		Stream.map(([harness]) => {
-			const now = {
-				active: harness.active.value,
-				wakeAt: harness.deadline.value.wakeAt ?? null,
-				at: epochNow(),
-				worked: worked || harness.active.value,
-			};
-			worked = false;
-			return now;
-		}),
 	);
-	yield* Stream.runForEach(changes, (now) =>
-		Effect.flatMap(session.openRequests, (open) => session.tell({ ...now, open })),
+	const tell = Effect.fnUntraced(function* (harness: Working) {
+		const { seen } = work;
+		const active = harness.active.value;
+		const now = { active, wakeAt: harness.deadline.value.wakeAt ?? null, at: epochNow() };
+		const open = yield* session.openRequests;
+		yield* session.tell({ ...now, open, worked: active || seen > work.told });
+		// Not before: told to nobody, it is still to be said.
+		work.told = seen;
+	});
+	yield* Stream.runForEach(changes, ([harness]) => tell(harness)).pipe(
+		// Until it is watched again, work may start and end unseen.
+		Effect.tapError(() =>
+			Effect.sync(() => {
+				work.seen++;
+			}),
+		),
 	);
 });

@@ -9,6 +9,7 @@ import { channelsPlugin } from "./plugin.ts";
 import { watchSession, WorkerSession } from "./watching.ts";
 
 export default defineFacet((host) => {
+	const work = { seen: 0, told: 0 };
 	contribute(host, channelsPlugin.id("teller"), (self) => {
 		const { session } = self.registry(WorkerRuntime).value;
 		const facts = self.get(SessionFacts, { session });
@@ -16,6 +17,7 @@ export default defineFacet((host) => {
 		const here = WorkerSession.of({
 			followed: facts.followed,
 			harness: self.registry(SessionHarness),
+			work,
 			openRequests: fromRoam((ctx) => requests.page({ closed: false, limit: 100 }, ctx)).pipe(
 				Effect.map(({ rows }) => rows.map(({ request, type }) => ({ request, type }))),
 			),

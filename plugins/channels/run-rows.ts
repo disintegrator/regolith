@@ -177,7 +177,7 @@ export function followUp(
 	const { channel, root, session, standing } = run;
 	const starting = standing === "starting";
 	// Of a run that ended before answers were posted: what its session said before this message is old.
-	const from = isUntold(run) || run.settledUpTo < 0 ? { settledUpTo: -n } : {};
+	const from = isUntold(run) ? { settledUpTo: -n } : {};
 	putLetter(tx, outbox, { channel, n, session, author, whenBusy: "steer", state: starting ? "held" : "waiting" });
 	const over = standing === "settled" || standing === "failed" || standing === "stopped";
 	const again = over
@@ -210,9 +210,10 @@ export async function delivered(
  */
 export async function notDelivered(
 	tx: Tx,
-	{ runs, outbox }: Tables,
+	tables: Tables,
 	{ channel, root, n, reason }: { channel: ChannelId; root: number; n: number; reason: string },
 ): Promise<string | undefined> {
+	const { runs, outbox } = tables;
 	const run = await tx.get(runs, { channel, root });
 	const letter = await tx.get(outbox, { channel, n });
 	if (run === undefined || letter === undefined) return undefined;
@@ -224,6 +225,12 @@ export async function notDelivered(
 	}
 	tx.delete(outbox, { channel, n });
 	if (run.asked === n) tx.update(runs, { channel, root }, { asked: 0 });
+	if (run.settledUpTo === -n) {
+		// What is to be read began with it. Now with the next one; or the run is as one that ended before anyone looked.
+		const next = (await lettersOf(tx, tables, run.session, "waiting")).find((each) => each.n !== n);
+		const mark = next === undefined ? { settledUpTo: 0, standing: "settled", reason: "" } : { settledUpTo: -next.n };
+		tx.update(runs, { channel, root }, mark);
+	}
 	return letter.author.name;
 }
 

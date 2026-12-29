@@ -13,21 +13,17 @@ import {
 	type RequestId,
 	reportError,
 	SessionId,
-	until,
 	Workspace,
-	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { RequestOutcomeOf, ServerRuntime, Things, WorkerRunners } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
-import { AgentConversation, type SessionSummary } from "@earendil-works/pi-roam/v1/sessions";
-import type { EntryRecord } from "@earendil-works/pi-roam/v1/web";
+import { type SessionSummary } from "@earendil-works/pi-roam/v1/sessions";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { fromRoam, RoamContext, type RoamError, runRoam } from "../../shared/roam.ts";
 import { valuesOf } from "../../shared/watching.ts";
-import { counts, isMessage } from "./answers.ts";
 import { ChannelRow } from "./channel-row.ts";
 import { follow, Followed, type Sight, type Worker } from "./following.ts";
 import { SessionFacts } from "./own.ts";
@@ -35,6 +31,7 @@ import { channelsPlugin } from "./plugin.ts";
 import { formIn } from "./settings.ts";
 import { ChannelStore } from "./store.ts";
 import { told } from "./telling.ts";
+import { heard, page } from "./transcript.ts";
 
 type PlaceHeld = Reference<typeof Workspace>;
 type FactsHeld = Reference<typeof SessionFacts>["facts"];
@@ -171,19 +168,6 @@ const sessionSeen = Effect.fnUntraced(function* (
 		return Stream.merge(known, lost);
 	};
 
-	/** The main conversation's entries before entry `before` (0: the newest), at most 100, oldest first. */
-	const page = (before: number, limit: number) =>
-		fromRoam(async (ctx) => {
-			const place = await root.get(Workspace, { workspace: session });
-			const { summary: now } = await until(place.activity!, ({ summary }) => summary !== null, ctx);
-			const { main } = now as SessionSummary;
-			const conversation = await root.get(AgentConversation, { session, conversation: main });
-			const bound = before === 0 ? {} : { maxEntry: (before - 1) as EntryRecord["id"] };
-			const found = await withTicks(conversation, "read")!.entries({ order: "descending", limit, ...bound }, ctx);
-			// Durable's own entries, sent without a schema.
-			return { items: found.items as EntryRecord[], more: found.more };
-		});
-
 	return Followed.of({
 		run,
 		sights: held === null ? Stream.fromEffect(absent) : seen(held.place, held.facts),
@@ -205,23 +189,7 @@ const sessionSeen = Effect.fnUntraced(function* (
 					);
 				}),
 			),
-		heard: Effect.fnUntraced(function* ({ channel, settledUpTo }) {
-			const heard: EntryRecord[] = [];
-			for (let before = 0; ;) {
-				const { items, more } = yield* page(before, 100);
-				const from =
-					settledUpTo < 0
-						? items.findIndex((entry) => isMessage(entry, { channel, n: -settledUpTo }))
-						: items.findIndex(({ id }) => id > settledUpTo);
-				const oldest = items[0]?.id ?? 0;
-				if (from >= 0) heard.unshift(...items.slice(from).filter(counts));
-				else if (settledUpTo < 0) heard.unshift(...items.filter(counts));
-				if (settledUpTo < 0 ? from >= 0 : from !== 0) return heard;
-				// The message to begin with isn't there yet.
-				if (!more) return settledUpTo < 0 ? [] : heard;
-				before = oldest;
-			}
-		}),
+		heard: (now) => heard(root, session, now),
 		started: ({ channel, root: thread, startedWith }) =>
 			Effect.asVoid(fromRoam((ctx) => store.delivered({ channel, root: thread, n: startedWith }, ctx))),
 		stand: Effect.fnUntraced(function* (standing, reason, upTo) {
@@ -243,6 +211,6 @@ const sessionSeen = Effect.fnUntraced(function* (
 			Effect.asVoid(fromRoam((ctx) => store.takeAsTold({ session, answeredUpTo, newest }, ctx))),
 		shut: fromRoam((ctx) => store.shut({ session }, ctx)).pipe(Effect.andThen(published)),
 		worker: Effect.sync(() => workerOf(session)),
-		wake: Effect.asVoid(page(0, 1)),
+		wake: Effect.asVoid(page(root, session, 0, 1)),
 	});
 });

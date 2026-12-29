@@ -53,6 +53,8 @@ export class Mail extends Context.Service<
 		isArchived(session: SessionId): Effect.Effect<boolean, RoamError>;
 		/** Puts `text` in front of the agent, the entry in the transcript `spot`'s with the words. */
 		send(letter: Letter, text: string, spot: MessageSpot): Effect.Effect<void, RoamError>;
+		/** Whether the message is in the transcript. */
+		isPlaced(letter: Letter): Effect.Effect<boolean, RoamError>;
 		delivered(letter: Letter): Effect.Effect<void, RoamError>;
 		notDelivered(letter: Letter, reason: Reason): Effect.Effect<void, RoamError>;
 	}
@@ -106,10 +108,10 @@ export const deliver = Effect.fnUntraced(function* (letter: Letter) {
 			),
 		attempt,
 	);
-	const failed = yield* tries.pipe(
+	const failed: Reason | null = yield* tries.pipe(
 		Effect.as(null),
 		Effect.catch((error) =>
-			error._tag === "Undeliverable" ? Effect.succeed<Reason>(error.reason) : unreached(letter.session),
+			error._tag === "Undeliverable" ? Effect.succeed<Reason>(error.reason) : unreached(letter),
 		),
 	);
 	const stored = failed === null ? mail.delivered(letter) : mail.notDelivered(letter, failed);
@@ -117,10 +119,16 @@ export const deliver = Effect.fnUntraced(function* (letter: Letter) {
 	yield* Effect.retry(stored, { schedule: Schedule.exponential("1 second"), times: STORE_TRIES });
 });
 
-/** Why nothing got through to `session`: an archive may refuse the message before its lost Send is seen. */
-const unreached = Effect.fnUntraced(function* (session: SessionId) {
-	const archived = yield* (yield* Mail).isArchived(session).pipe(Effect.orElseSucceed(() => false));
-	return archived ? ("archived" satisfies Reason) : ("unreachable" satisfies Reason);
+/**
+ * Why `letter` didn't get through; null: it did, for a try that got no answer in time may have placed it. An archive may
+ * refuse a message before its lost Send is seen.
+ */
+const unreached = Effect.fnUntraced(function* (letter: Letter) {
+	const mail = yield* Mail;
+	const no = Effect.orElseSucceed(() => false);
+	if (yield* mail.isArchived(letter.session).pipe(no)) return "archived" satisfies Reason;
+	if (yield* mail.isPlaced(letter).pipe(Effect.timeout(DELIVERY_MS), no)) return null;
+	return "unreachable" satisfies Reason;
 });
 
 /** Whether Pi Roam refused the message itself: the same again would be refused again. */

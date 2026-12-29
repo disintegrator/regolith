@@ -260,6 +260,26 @@ it("a Send taken away is seen while a message is on its way", async () => {
 	});
 });
 
+it("a message is found in its session's transcript, for a delivery that got no answer", async () => {
+	const { channel, post, run } = await r.room();
+	const root = await post([r.at(await r.handle("builder", [bash("sleep 0.5"), "Fixed."])), " go"]);
+	const { session } = await run(root, (card) => card.standing === "working", "work");
+	await r.asServer(async (ctx) => {
+		const reach = {
+			host: r.server().host,
+			store: await ctx.get(ChannelStore, {}),
+			things: await ctx.get(Things, {}),
+			keeper: await ctx.get(Keeper, {}),
+			row: await ctx.get(ChannelRow, {}),
+		};
+		const author = { person: r.by.person, name: r.by.name };
+		const said = { channelName: "room", words: "go", before: [], earlier: 0, form: "folded" } as const;
+		const letter = { ...said, channel, root, n: root, session: session!, author, whenBusy: "steer" } as const;
+		assert.equal(await runRoam(mail(reach).isPlaced(letter), ctx), true);
+		assert.equal(await runRoam(mail(reach).isPlaced({ ...letter, n: root + 1 }), ctx), false);
+	});
+});
+
 describe("a run that could not start", () => {
 	/** One whose call ended with its server, in a room of its own. */
 	const interrupted = async (answers: readonly string[]) => {

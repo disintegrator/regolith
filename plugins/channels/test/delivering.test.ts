@@ -39,6 +39,7 @@ async function delivered(over: Partial<Mail["Service"]> = {}) {
 		maySend: () => Effect.succeed(true),
 		lost: () => Effect.never,
 		isArchived: () => Effect.succeed(false),
+		isPlaced: () => Effect.succeed(false),
 		send: (_letter, text) => Effect.sync(() => void (sent = text)),
 		delivered: () => Effect.sync(() => void came.push("delivered")),
 		notDelivered: (_letter, reason) => Effect.sync(() => void came.push(reason)),
@@ -73,6 +74,13 @@ it("is tried again when the session couldn't be reached, and given up after the 
 	assert.deepEqual((await delivered({ send: failing(99) })).came, ["unreachable"]);
 	assert.equal(tries, AGAIN_MS.length + 1);
 	assert.deepEqual((await delivered({ send: () => Effect.never })).came, ["unreachable"], "each try has its limit");
+});
+
+it("that got no answer in time is looked for before it is given up, for as long as a try", async () => {
+	const send = () => Effect.never;
+	assert.deepEqual((await delivered({ send, isPlaced: () => Effect.succeed(true) })).came, ["delivered"]);
+	assert.deepEqual((await delivered({ send, isPlaced: () => down })).came, ["unreachable"]);
+	assert.deepEqual((await delivered({ send, isPlaced: () => Effect.never })).came, ["unreachable"]);
 });
 
 it("is not tried again once Pi Roam refused it", async () => {

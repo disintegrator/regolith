@@ -132,7 +132,8 @@ const over = Effect.fnUntraced(function* (standing: End["standing"], reason: str
 		told,
 		tell: [
 			...(first === null ? [] : [first]),
-			...(settled || !line ? [] : [{ entry: newest, notice: { about: standing, reason } }]),
+			// Nothing was heard: whatever failed was before what the thread is told of.
+			...(settled || !line || newest === 0 ? [] : [{ entry: newest, notice: { about: standing, reason } }]),
 		],
 		// One that failed or stopped may be told to go on in the session: the answer is still the thread's then.
 		answeredUpTo: settled ? answeredUpTo : 0,

@@ -315,7 +315,7 @@ A person's reply in a run's thread that mentions the run's handle goes through t
 
 Raise `heardUpTo` only after the delivery succeeded.
 
-A reply that can't be delivered after all, because the session was archived meanwhile or Send was taken away, gets one line in the thread that says so, as a notice. In the same transaction its row goes and `asked` is cleared, and then the run stands as its session does.
+A reply that can't be delivered after all, because the session was archived meanwhile or Send was taken away, gets one line in the thread that says so, as a notice. Before it is called unreachable the transcript is searched for it: a try that got no answer in time may have placed it. In the same transaction as the line its row goes and `asked` is cleared, and then the run stands as its session does.
 
 **Two texts.** The transcript draws the person's words and the message's chip from the entry's data. The agent reads the `text` of the send (`agent-text.ts`): a block, then the digest, then the person's words. The block says only what is true: where the message comes from, and that the agent's last message, once everything is done, goes to that thread and should open with a paragraph that stands by itself. Where the channel gives a link, it says that instead. From the slice that makes it so, also:
 
@@ -518,6 +518,7 @@ Untried. The message names one project with Pi Roam's workspace mention, and the
 
 - An answer to an agent that wrote unasked can reach the thread.
 - So can the result of work that someone started by typing in the session, when it comes back from another session after a settling.
+- If someone in the session starts a helper within the quiet after the thread's own answer, the helper's result goes to the thread. It is the other side of the rule that saves a helper's result for it.
 - After a failure or a Stop, the next thing answered in the session goes to the thread, even if it has nothing to do with it.
 - The result of work handed to another session is lost to the thread if it comes back in a stretch in which someone only typed in the session.
 

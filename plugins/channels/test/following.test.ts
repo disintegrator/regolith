@@ -260,6 +260,16 @@ describe("a thread", () => {
 			}),
 		));
 
+	it("isn't told of a failure when nothing was heard since it was told last", () =>
+		followed(
+			Effect.fnUntraced(function* ({ see, wait, written, state }) {
+				state.said = [];
+				yield* see(known(STOPPED));
+				yield* wait(QUIET_MS);
+				assert.deepEqual([written, state.told], [["stopped aborted (waiting)"], []]);
+			}),
+		));
+
 	it("still gets the answer when what failed goes on: only a settling moves on from what was asked", () =>
 		followed(
 			Effect.fnUntraced(function* ({ see, wait, state }) {

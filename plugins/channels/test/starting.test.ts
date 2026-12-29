@@ -15,8 +15,11 @@ import { mentionPart } from "@earendil-works/pi-roam/v1/mentions";
 import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { fromRoam, runRoam } from "../../../shared/roam.ts";
 import { type Author, type HandleId, HandleKind, HandleMention, type RunCard, type Standing } from "../contract.ts";
+import { ACCESS_MS } from "../pace.ts";
 import { ChannelLog, say } from "../posting.ts";
 import { handlesIn, Kickoff, sessionName } from "../starting.ts";
 
@@ -126,6 +129,47 @@ it("a reply that names the run's handle goes to its session, whether that works,
 		const { steps, answer } = await posted({}, BACKGROUND_CONTEXT, run(standing));
 		assert.deepEqual([steps, answer], [["follow up", "seen", "publish"], 8], standing);
 	}
+});
+
+it("a reply waits for a session that is being made, and is refused when there is none in time", async () => {
+	/** What came of a reply when the run is as `runs` say, one look after the other, and how long that took. */
+	const replied = async (...runs: readonly RunCard[]) => {
+		let looks = 0;
+		const stored: unknown[] = [];
+		const kickoff = {
+			run: () => Effect.sync(() => runs[Math.min(looks++, runs.length - 1)]),
+			maySend: (session: SessionId) => Effect.sync(() => (stored.push(session), true)),
+			followUp: () => Effect.succeed(8),
+		} as unknown as Kickoff["Service"];
+		const log = ChannelLog.of({ add: () => Effect.die("add"), seen: () => Effect.void, publish: Effect.void });
+		const reply = say(ANN, { root: 3, parts: [BUILDER, " go"], audience: "everyone" }).pipe(
+			Effect.provideService(ChannelLog, log),
+			Effect.provideService(Kickoff, kickoff),
+			Effect.catch(({ cause }) => Effect.succeed(cause)),
+		);
+		return runRoam(
+			Effect.gen(function* () {
+				const fiber = yield* Effect.forkChild(reply);
+				let waited = 0;
+				for (; fiber.pollUnsafe() === undefined; waited += 100) {
+					assert.ok(waited <= ACCESS_MS, "it ends");
+					yield* TestClock.adjust(100);
+				}
+				return { answer: yield* Fiber.join(fiber), waited, stored };
+			}).pipe(Effect.provide(TestClock.layer())),
+			BACKGROUND_CONTEXT,
+		);
+	};
+	const making = run("starting", null);
+	const late = await replied(making, making, making, run("starting"));
+	assert.deepEqual([late.answer, late.stored], [8, ["s1"]]);
+	assert.ok(late.waited < ACCESS_MS);
+	const never = await replied(making);
+	assert.match(JSON.stringify(never.answer), /stillStarting/);
+	assert.ok(never.waited >= ACCESS_MS);
+	const failed = await replied(making, making, run("could-not-start", null));
+	assert.match(JSON.stringify(failed.answer), /tryFromCard/);
+	assert.deepEqual([never.stored, failed.stored], [[], []]);
 });
 
 it("a reply that can't reach its session is refused by what is in its way, and stored nowhere", async () => {
