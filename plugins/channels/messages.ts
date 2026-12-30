@@ -47,6 +47,7 @@ export const messages = channelsPlugin.messages({
 		channelView: "Messages",
 		newChannel: "New channel",
 		newChannelIn: "New channel in",
+		channelName: "Name",
 		channelMessages: "Messages in this channel",
 		thread: "Thread",
 		threadMessages: "Messages in this thread",

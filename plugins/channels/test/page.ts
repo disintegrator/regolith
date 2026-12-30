@@ -46,6 +46,3 @@ export async function ask(browser: OpenedPage["browser"], name: string, words: s
 	await browser.type(FIELD, words);
 	await browser.click("[data-composer-send]");
 }
-
-/** Writes `words` where the cursor is, in place of what is selected, as a person's keys do. */
-export const written = (words: string) => `document.execCommand("insertText", false, ${JSON.stringify(words)})`;
