@@ -36,7 +36,6 @@
 
 /* A long label takes a second line at a phone's width. */
 .button {
-	--semantic-color-border-information: var(--semantic-color-border-secondary);
 	min-block-size: var(--semantic-dimension-size-medium);
 	max-inline-size: 100%;
 	font: var(--semantic-typography-ui-secondary);

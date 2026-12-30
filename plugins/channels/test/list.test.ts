@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context, PI_WORKSPACE, SelectionList, until } from "@earendil-works/pi-roam/v1";
 import { DESKTOP, owner, PHONE, within } from "@earendil-works/pi-roam/v1/testing";
-import { ChannelKind, ChannelsBelow, ReadUpTo } from "../contract.ts";
+import { ChannelKind, ChannelsBelow, PAGE, ReadUpTo } from "../contract.ts";
 import { dotted, FIELD, GROUP, inView, is, isNot, LIST, message, numbers, topOf } from "./page.ts";
 import { picture, sharedPage } from "./shared-page.ts";
 
@@ -86,6 +86,10 @@ for (const [width, opened] of WIDTHS)
 		await browser.wait(is(`${message(linked)}[data-shown]`));
 		await browser.wait(inView(linked));
 		assert.ok((await browser.evaluate<string>("location.href")).endsWith(`/-/${root}/${linked}?app=pi.coding.app`));
+		// The first of those loaded at once: it waits for the one before it, and is shown then.
+		const first = replies.at(-PAGE)!;
+		await page.open(at(`/-/${root}/${first}`));
+		await browser.wait(`${is(`${message(first)}[data-shown]`)} && ${inView(first)}`);
 		assert.deepEqual(browser.errors, []);
 	});
 

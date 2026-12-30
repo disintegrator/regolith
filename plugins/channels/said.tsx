@@ -12,7 +12,7 @@ import styles from "./channel.module.css";
 
 export function Said({ parts, where }: { readonly parts: readonly SendPart[]; readonly where: MentionWhere }) {
 	return (
-		<p className={styles.said}>
+		<p className={styles.said} dir="auto">
 			{parts.map((part, at) =>
 				// oxlint-disable-next-line react/no-array-index-key -- a message's parts never change their order.
 				Predicate.isString(part) ? part : <SaidMention key={at} part={part} where={where} />,
