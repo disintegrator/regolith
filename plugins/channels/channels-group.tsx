@@ -60,6 +60,7 @@ export function ChannelsGroup({ root, model }: { readonly root: WorkspaceId; rea
 	const { t } = useMessages(messages);
 	const heading = useId();
 	const list = useId();
+	const news = useId();
 	const [folded, setFolded] = usePageSlot(Folded, "group");
 	const places = useRolePlaces(root, CONTAINERS);
 	const top = useMemo(() => (places.kind === "ready" ? topmost(places.rows) : NO_PLACES), [places]);
@@ -76,6 +77,7 @@ export function ChannelsGroup({ root, model }: { readonly root: WorkspaceId; rea
 		<SideNavigation.Root aria-labelledby={heading} data-channels-group="">
 			<div className={styles.heading}>
 				<Button
+					aria-describedby={folded ? news : undefined}
 					aria-controls={folded ? undefined : list}
 					aria-expanded={!folded}
 					className={styles.fold}
@@ -86,7 +88,7 @@ export function ChannelsGroup({ root, model }: { readonly root: WorkspaceId; rea
 				>
 					<span id={heading}>{t("channels")}</span>
 				</Button>
-				{folded ? <FoldedEnd rows={below.rows} /> : null}
+				{folded ? <FoldedEnd id={news} rows={below.rows} /> : null}
 				<NewChannel root={root} />
 			</div>
 			<ErrorLine text={error} />
@@ -123,11 +125,11 @@ export function ChannelRowEnd({ row }: { readonly row: RailRow }) {
 }
 
 /** What the folded group has to say of its channels together, so that folding it hides no news. */
-function FoldedEnd({ rows }: { readonly rows: readonly SelectionRow[] }) {
+function FoldedEnd({ id, rows }: { readonly id: string; readonly rows: readonly SelectionRow[] }) {
 	const readings = rows.map(readingOf);
 	const needsYou = readings.reduce((sum, reading) => sum + reading.needsYou, 0);
 	return (
-		<span className={styles.end} data-folded-end="">
+		<span className={styles.end} data-folded-end="" id={id}>
 			{needsYou === 0 ? null : <NeedsYou count={needsYou} />}
 			{readings.some(isUnread) ? <SessionMark status="unread" /> : null}
 		</span>
@@ -217,9 +219,10 @@ function railRows(
 			thingKind: kind,
 			name,
 			from: null,
-			// What the reader may do there the menu asks of the place itself.
+			// What the reader may do there the menu asks of the place itself, all but whether they may share this one. The
+			// list doesn't say, so no "Move…" here that would be refused: the row in its place's own list has it.
 			letIn: true,
-			shares: true,
+			shares: false,
 			places: true,
 			fixed: false,
 			kept: false,

@@ -64,7 +64,8 @@ message, the project's name too.
 
 Whoever can open a project can read its channels: Viewers read, Participants post, Editors manage. That includes the
 agents of its sessions, and people invited to a single session: they have no **Channels** group, and **Show thread** in
-the session is their way in. Whoever has a role in a project can also read the channels in Global, and find them under **Channels**. A link to one that somebody with a role in Global copied doesn't open for someone without.
+the session is their way in. Whoever has a role in a project can also read the channels in Global, and find them under
+**Channels**. A link to one that somebody with a role in Global copied doesn't open for someone without.
 
 ## What agents can do
 

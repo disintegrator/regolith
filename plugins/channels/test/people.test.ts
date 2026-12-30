@@ -99,6 +99,11 @@ describe("the Channels group", () => {
 		assert.equal(await browser.evaluate(is(news)), false);
 		await say("Something new");
 		await browser.wait(is(news));
+		const described = `document.getElementById(document.querySelector('${GROUP} button[aria-expanded="false"]').getAttribute("aria-describedby"))`;
+		assert.equal(
+			await browser.evaluate(`${described} === document.querySelector('${GROUP} [data-folded-end]')`),
+			true,
+		);
 		await picture(browser, "folded");
 		await page.open(home);
 		await browser.wait(is(news));
@@ -106,6 +111,21 @@ describe("the Channels group", () => {
 		// Unfolded again, also for the cases after this one: it is the browser that remembers.
 		await browser.click(`${GROUP} button[aria-expanded="false"]`);
 		await browser.wait(`${dotted(channel)} && ${isNot(news)}`);
+		assert.deepEqual(browser.errors, []);
+	});
+
+	it("offers no move to an editor, who may not share the channel", async () => {
+		const { page, browser, home, give, mia, project, channel } = await asMia();
+		await give(mia, project, "editor");
+		await page.open(home);
+		await browser.wait(is(rowOf(channel)));
+		await browser.evaluate(
+			`document.querySelector('${rowOf(channel)}').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 130 }))`,
+		);
+		const items = `[...document.querySelectorAll('[role="menuitem"]')].map((item) => item.innerText.trim())`;
+		// Delete asks for the same right as a move, less the sharing: the menu knows what they may do.
+		await browser.wait(`${items}.includes("Delete…")`);
+		assert.ok(!(await browser.evaluate<string[]>(items)).includes("Move…"));
 		assert.deepEqual(browser.errors, []);
 	});
 
