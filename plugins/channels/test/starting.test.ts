@@ -76,7 +76,12 @@ async function posted(
 		isArchived: () => Effect.succeed(at["archived"] !== undefined),
 		couldNotStart: (root, reason) => Effect.asVoid(step(`could not start ${root}: ${reason}`)),
 	});
-	const log = ChannelLog.of({ add: () => Effect.die("add"), seen: () => step("seen"), publish: step("publish") });
+	const log = ChannelLog.of({
+		sent: () => Effect.succeed(null),
+		add: () => Effect.die("add"),
+		seen: () => step("seen"),
+		publish: step("publish"),
+	});
 	const answer = await runRoam(
 		say(ANN, { root: run?.root ?? 0, parts: [BUILDER, " go"], audience: "everyone" }).pipe(
 			Effect.provideService(ChannelLog, log),
@@ -151,7 +156,12 @@ it("a reply waits for a session that is being made, and is refused when there is
 			maySend: (session: SessionId) => Effect.sync(() => (stored.push(session), true)),
 			followUp: () => Effect.succeed(8),
 		} as unknown as Kickoff["Service"];
-		const log = ChannelLog.of({ add: () => Effect.die("add"), seen: () => Effect.void, publish: Effect.void });
+		const log = ChannelLog.of({
+			sent: () => Effect.succeed(null),
+			add: () => Effect.die("add"),
+			seen: () => Effect.void,
+			publish: Effect.void,
+		});
 		const reply = say(ANN, { root: 3, parts: [BUILDER, " go"], audience: "everyone" }).pipe(
 			Effect.provideService(ChannelLog, log),
 			Effect.provideService(Kickoff, kickoff),

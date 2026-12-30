@@ -1,0 +1,938 @@
+// What may happen to a team, as functions over its record. They change the record they are given and answer what became of
+// the act, or why it was refused; `team-rows.ts` reads and writes it in the store's transaction. What only the server can
+// look up (`World`) is looked up before, and as old as that look.
+import { createHash } from "node:crypto";
+import type { ColumnsOf, EpochMs, RowOf, SessionId } from "@earendil-works/pi-roam/v1";
+import type { Teams, TeamEvents, TeamSeats, TeamTexts, TeamWakes, TeamWorks } from "./team-tables.ts";
+
+type Of<Row> = Omit<Row, "channel" | "root">;
+export type TeamRow = RowOf<ColumnsOf<typeof Teams>>;
+export type SeatRow = RowOf<ColumnsOf<typeof TeamSeats>>;
+export type Seat = Of<SeatRow>;
+export type Work = Omit<Of<RowOf<ColumnsOf<typeof TeamWorks>>>, "goal">;
+export type Texts = Pick<RowOf<ColumnsOf<typeof TeamTexts>>, "n" | "brief" | "result">;
+export type Wake = Omit<Of<RowOf<ColumnsOf<typeof TeamWakes>>>, "goal">;
+export type Event = Omit<Of<RowOf<ColumnsOf<typeof TeamEvents>>>, "goal" | "n" | "at" | "lastAt" | "count"> & {
+	/** Its number once it is stored; 0: it is new. */
+	n: number;
+};
+export type Person = { readonly person: string; readonly name: string };
+
+/** A team as an act has it: all of its goal now, but of its events those alone that are open. */
+export type Team = {
+	readonly now: EpochMs;
+	readonly team: TeamRow;
+	seats: Seat[];
+	works: Work[];
+	/** The words of its works: read for the acts that need them (`WORDS` in `team-rows.ts`). */
+	texts: Texts[];
+	wakes: Wake[];
+	events: Event[];
+};
+
+/** A right someone lost, and on which seat; `seat` "": in the project. */
+export type Lost = Person & { readonly right: string; readonly seat: string };
+/** A seat whose session isn't where the team was made: `archived`, `moved` or `gone`. */
+export type Away = { readonly seat: string; readonly why: string };
+export type World = {
+	/** This start of the server. */
+	readonly boot: string;
+	/** The main conversation of the calling session, as the server has it; null: it can't be told. */
+	readonly main: string | null;
+	readonly lost: readonly Lost[];
+	readonly away: readonly Away[];
+};
+/** What a seat's worker read of the calling conversation as its model called a tool. */
+export type Proof = {
+	readonly conversation: string;
+	readonly stops: number;
+	/** Inputs from outside the team since the last look. `entry` 0: it still waits in the queue. */
+	readonly heard: readonly { readonly entry: number; readonly by: string; readonly who: string }[];
+	readonly upTo: number;
+	/** The wakes its run was given. */
+	readonly wakes: readonly { readonly goal: number; readonly work: number; readonly attempt: number }[];
+};
+export type Refused = { readonly refused: string };
+const refused = (why: string): Refused => ({ refused: why });
+
+export const FACILITATOR = "facilitator";
+const NOBODY = "" as SessionId;
+const NEVER = 0 as EpochMs;
+
+export const versionOf = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+
+export const seatNamed = ({ seats }: Pick<Team, "seats">, name: string) =>
+	seats.find(({ seat, retired }) => seat === name && !retired);
+const isOf = (work: Work, { seat, generation }: Pick<Seat, "seat" | "generation">) =>
+	work.seat === seat && work.generation === generation;
+const OPEN = ["queued", "claimed", "held"];
+const isOut = ({ state }: Work) => state === "waiting" || OPEN.includes(state);
+
+/** Writes down that something happened. The same again only counts (`team-rows.ts`). */
+export function note(
+	team: Team,
+	about: string,
+	seat: string,
+	more: Partial<Omit<Event, "n" | "about" | "seat">> = {},
+): void {
+	team.events.push({
+		n: 0,
+		about,
+		seat,
+		person: "",
+		who: "",
+		by: null,
+		work: 0,
+		attempt: 0,
+		open: false,
+		text: "",
+		...more,
+	});
+}
+
+/** Has something wait for a person, once however often it is seen. */
+export function attend(team: Team, about: string, seat: string, more: { person?: string; who?: string } = {}): void {
+	const { person = "", who = "" } = more;
+	const there = team.events.some(
+		(each) => each.open && each.about === about && each.seat === seat && each.person === person && each.who === who,
+	);
+	if (!there) note(team, about, seat, { person, who, open: true });
+}
+
+const named = ({ person, name }: Person): Person => ({ person, name });
+
+const settle = ({ events }: Team, seat: string, ...abouts: string[]) => {
+	for (const each of events) if (each.seat === seat && abouts.includes(each.about)) each.open = false;
+};
+
+/** What keeps a seat from getting anything until a person looked. */
+const HOLDS = ["outside-input", "stopped", "main-changed", "seat-archived", "seat-moved", "seat-gone"];
+/** What only a try failed at: looking again is all there is to it. */
+const TRIES = ["unclaimed", "undelivered", "unreachable"];
+const holdOf = ({ events }: Team, seat: string) =>
+	events.find((each) => each.open && each.seat === seat && HOLDS.includes(each.about));
+
+/** Holds each seat that is away. The others go on. */
+export function awaySeen(team: Team, away: readonly Away[]): void {
+	for (const { seat, why } of away) hold(team, `seat-${why}`, seat);
+}
+
+function hold(team: Team, about: string, seat: string, who = ""): void {
+	attend(team, about, seat, { who });
+	for (const wake of wakesOf(team, seat)) if (wake.state === "ready") wake.state = "held";
+}
+
+const wakesOf = ({ wakes, works }: Team, seat: string) =>
+	wakes.filter(({ work }) => works.some((each) => each.n === work && each.seat === seat));
+
+/** Stops handing out work. `by`: null where the server does, for `why`. */
+export function pause({ team, wakes, now }: Team, by: Person | null, why = ""): void {
+	for (const wake of wakes) if (wake.state === "ready") wake.state = "held";
+	if (team.dispatch === "paused") return;
+	Object.assign(team, { dispatch: "paused", pausedBy: by, pausedWhy: why, pausedAt: now });
+}
+
+export function pauseFor(team: Team, lost: readonly Lost[]): void {
+	pause(team, null, "right-lost");
+	for (const { person, name, right, seat } of lost) attend(team, `right-lost:${right}`, seat, { person, who: name });
+}
+
+function wake(team: Team, work: Work): void {
+	const seat = seatNamed(team, work.seat);
+	team.wakes = team.wakes.filter((each) => each.work !== work.n);
+	// One without a session yet is woken for as it gets it.
+	if (seat?.setup !== "ready") return;
+	const may = team.team.dispatch === "open" && holdOf(team, work.seat) === undefined;
+	team.wakes.push({ work: work.n, attempt: work.attempt, state: may ? "ready" : "held", at: team.now });
+}
+
+type New = Pick<Work, "purpose" | "input"> & Partial<Pick<Work, "check" | "required" | "inputs" | "authors" | "batch">>;
+
+function addWork(team: Team, { seat, generation }: Seat, brief: string, state: "queued" | "waiting", more: New): Work {
+	const n = (team.works.at(-1)?.n ?? 0) + 1;
+	const work: Work = {
+		n,
+		seat,
+		generation,
+		attempt: 1,
+		state,
+		batch: 0,
+		check: "",
+		required: false,
+		inputs: [],
+		version: "",
+		authors: [],
+		releasedAt: state === "queued" ? team.now : NEVER,
+		claimedAt: NEVER,
+		endedAt: NEVER,
+		...more,
+	};
+	team.works.push(work);
+	team.texts.push({ n, brief, result: "" });
+	if (state === "queued") wake(team, work);
+	return work;
+}
+
+const textOf = ({ texts }: Team, n: number) => {
+	const text = texts.find((each) => each.n === n);
+	if (text === undefined) throw new Error(`channels: the words of work ${n} weren't read`);
+	return text;
+};
+const together = (one: readonly Person[], more: readonly Person[]) => [
+	...new Map([...one, ...more].map((each) => [each.person, { person: each.person, name: each.name }])).values(),
+];
+
+/** Asks the facilitator for one more decision: with the one that waits for them already, if there is one. */
+function askFacilitator(team: Team, brief: string, inputs: readonly number[] = [], authors: readonly Person[] = []) {
+	const seat = seatNamed(team, FACILITATOR);
+	const { input } = team.team;
+	if (seat === undefined) return attend(team, "no-facilitator", "");
+	const waiting = team.works.find((work) => isOf(work, seat) && work.state === "queued");
+	if (waiting === undefined) {
+		addWork(team, seat, brief, "queued", { purpose: "", input, inputs: [...inputs], authors: together([], authors) });
+		return;
+	}
+	textOf(team, waiting.n).brief += `\n${brief}`;
+	waiting.inputs = [...new Set([...waiting.inputs, ...inputs])];
+	waiting.authors = together(waiting.authors, authors);
+	waiting.input = input;
+	if (!team.events.some((each) => each.open && each.about === "unclaimed" && each.seat === FACILITATOR)) return;
+	// Its wake is spent: no other comes by itself.
+	settle(team, FACILITATOR, "unclaimed");
+	waiting.attempt++;
+	wake(team, waiting);
+}
+
+/** Has the team begin on its goal, which `brief` says. */
+export function go(team: Team, brief: string): { readonly done: true } | Refused {
+	const its = team.team;
+	if (its.outcome !== "none") return refused("over");
+	if (its.wokenAt !== NEVER) return refused("started");
+	if (team.seats.some(({ retired, setup }) => !retired && setup !== "ready")) return refused("not-ready");
+	its.wokenAt = team.now;
+	its.input = its.startedWith;
+	askFacilitator(team, brief, [], [its.startedBy]);
+	return { done: true };
+}
+
+/** From here on a session may be made that nobody has written down yet. `anew`: who has it made though one may have been. */
+export function making(team: Team, name: string, anew: Person | null): { readonly setup: string } | Refused {
+	const seat = seatNamed(team, name);
+	if (seat === undefined) return refused("no-such-seat");
+	if (team.team.outcome !== "none") return refused("over");
+	if (seat.setup === "making") {
+		const shown = team.events.some((each) => each.open && each.about === "seat-uncertain" && each.seat === name);
+		// Whoever makes it now may still come back with it.
+		if (!shown) return refused("being-made");
+		if (anew === null) return refused("seat-uncertain");
+		settle(team, name, "seat-uncertain");
+		note(team, "made-anew", name, { by: named(anew) });
+	}
+	if (seat.setup === "unmade") seat.setup = "making";
+	return { setup: seat.setup };
+}
+
+/** Writes down the session made for a seat; false: nobody waits for it any more. */
+export function linked(team: Team, name: string, generation: number, session: SessionId): boolean {
+	const seat = seatNamed(team, name);
+	if (seat?.setup !== "making" || seat.generation !== generation) return false;
+	Object.assign(seat, { session, setup: "made" });
+	return true;
+}
+
+/** A seat that isn't ready stays one a person sees. `unmade`: it is known that there is no session. */
+export function notReady(team: Team, name: string, why: string, unmade: boolean): void {
+	const seat = seatNamed(team, name);
+	if (seat === undefined || seat.setup === "ready" || seat.setup === "gone") return;
+	if (unmade && seat.setup === "making") seat.setup = "unmade";
+	settle(team, name, "not-ready", "seat-uncertain");
+	attend(team, seat.setup === "making" ? "seat-uncertain" : "not-ready", name, { who: why });
+}
+
+/** Its session is there, its maker has no rights of their own there, and its main conversation is known. */
+export function ready(team: Team, name: string, conversation: string): void {
+	const seat = seatNamed(team, name);
+	if (seat?.setup !== "made") return;
+	Object.assign(seat, { conversation, setup: "ready" });
+	settle(team, name, "not-ready", "seat-uncertain");
+	for (const work of team.works) if (isOf(work, seat) && work.state === "queued") wake(team, work);
+}
+
+/** Takes note of a Stop, once: the attempts it ended are over, and only a person has them begin again. */
+function stopsSeen(team: Team, seat: Seat, stops: number): void {
+	const news = stops > seat.stops;
+	seat.stops = stops;
+	// Once it is over the team stops its seats itself.
+	if (!news || team.team.outcome !== "none") return;
+	for (const work of team.works)
+		if (isOf(work, seat) && (work.state === "queued" || work.state === "claimed")) {
+			end(team, work, "stopped");
+			dropWaiting(team, work.n);
+		}
+	hold(team, "stopped", seat.seat);
+}
+
+function end(team: Team, work: Work, state: "submitted" | "blocked" | "stopped" | "cancelled" | "seen"): void {
+	Object.assign(work, { state, endedAt: team.now });
+	team.wakes = team.wakes.filter((each) => each.work !== work.n);
+}
+
+/** Who the caller is, by its link and what its worker read; and what that says of its seat. */
+export function admitted(team: Team, session: SessionId, proof: Proof, { main, away }: World): Seat | Refused {
+	const seat = team.seats.find((each) => each.session === session);
+	if (seat === undefined) return refused("not-a-seat");
+	if (seat.retired) return refused("retired");
+	if (seat.setup !== "ready") return refused("not-ready");
+	awaySeen(team, away);
+	if (main !== seat.conversation) {
+		pause(team, null, "main-changed");
+		hold(team, "main-changed", seat.seat);
+		return refused("main-changed");
+	}
+	if (proof.conversation !== seat.conversation) return refused("not-the-main-conversation");
+	stopsSeen(team, seat, proof.stops);
+	for (const { entry, by, who } of proof.heard)
+		if (entry === 0 || entry > seat.heardUpTo) hold(team, "outside-input", seat.seat, `${by}:${who}`);
+	seat.heardUpTo = Math.max(seat.heardUpTo, proof.upTo);
+	return seat;
+}
+
+/** Why a seat may get or do nothing now. */
+function mayNot(team: Team, seat: Seat, { boot, lost }: World): Refused | undefined {
+	const its = team.team;
+	if (its.recheckedBy !== boot) return refused("not-rechecked");
+	if (its.outcome !== "none") return refused("over");
+	const held = holdOf(team, seat.seat);
+	if (held !== undefined) return refused(held.about);
+	if (lost.length > 0) {
+		pauseFor(team, lost);
+		return refused("right-lost");
+	}
+	return its.dispatch === "open" ? undefined : refused("paused");
+}
+
+export type Brief = {
+	readonly work: number;
+	readonly attempt: number;
+	/** What the team is for, as it was first said: for the facilitator, whose later work doesn't say it again. */
+	readonly goal: string;
+	readonly brief: string;
+	/** Results that go with it, as they were handed in. */
+	readonly given: readonly { readonly from: string; readonly version: string; readonly text: string }[];
+	/** What people wrote to the team before this work, up to `input`: for the facilitator, who may not remember it. */
+	readonly said: readonly string[];
+	/** The newest message of a person's that it tells of: what `finish` has to name. */
+	readonly input: number;
+	readonly duplicate: boolean;
+};
+
+/** Gives a seat what waits for it; asked again, the newest it has. */
+export function claim(team: Team, seat: Seat, proof: Proof, world: World): Brief | Refused {
+	const no = mayNot(team, seat, world);
+	if (no !== undefined) return no;
+	const { goal } = team.team;
+	const mine = team.works.filter((work) => isOf(work, seat));
+	const work =
+		mine.find(
+			({ n, state, attempt }) =>
+				state === "queued" &&
+				proof.wakes.some((each) => each.goal === goal && each.work === n && each.attempt === attempt),
+		) ?? mine.findLast(({ state }) => state === "claimed");
+	if (work === undefined) return refused("nothing");
+	const duplicate = work.state === "claimed";
+	settle(team, seat.seat, "unclaimed");
+	if (!duplicate) {
+		Object.assign(work, { state: "claimed", claimedAt: team.now });
+		team.wakes = team.wakes.filter((each) => each.work !== work.n);
+		if (seat.role === FACILITATOR) {
+			team.team.turns++;
+			// What it decides from here on it decides by this one.
+			for (const each of mine) if (each !== work && each.state === "claimed") end(team, each, "seen");
+		}
+	}
+	const given = work.inputs.map((n) => {
+		const from = team.works.find((each) => each.n === n)!;
+		return { from: from.seat, version: from.version, text: textOf(team, n).result };
+	});
+	const first = team.works[0]!;
+	return {
+		work: work.n,
+		attempt: work.attempt,
+		goal: seat.role === FACILITATOR ? textOf(team, first.n).brief : "",
+		brief: textOf(team, work.n).brief,
+		given,
+		said: seat.role === FACILITATOR ? saidBefore(team, work) : [],
+		input: work.input,
+		duplicate,
+	};
+}
+
+/** The briefs of the facilitator's works before `work` that brought words of people's: `input` rose with each. */
+function saidBefore(team: Team, { n }: Work): string[] {
+	const its = team.works.filter((each) => each.seat === FACILITATOR && each.n < n);
+	return its.flatMap((each, at) => (at > 0 && each.input > its[at - 1]!.input ? [textOf(team, each.n).brief] : []));
+}
+
+/** Takes back a claim whose brief wasn't given after all: a right went between the claim and the answer. */
+export function takenBack(team: Team, { work: n, attempt }: Attempt, lost: readonly Lost[]): void {
+	const work = team.works.find((each) => each.n === n);
+	if (work?.state === "claimed" && work.attempt === attempt)
+		Object.assign(work, { state: "queued", claimedAt: NEVER });
+	pauseFor(team, lost);
+}
+
+/**
+ * Takes a result as handed in, and hands on what that releases: each work that waited for it and has all it waits for;
+ * where none does, the facilitator decides once its batch is over.
+ */
+function release(team: Team, work: Work): void {
+	end(team, work, "submitted");
+	const isIn = (n: number) => team.works.find((each) => each.n === n)?.state === "submitted";
+	const next = team.works.filter((each) => each.state === "waiting" && each.inputs.includes(work.n));
+	for (const each of next)
+		if (each.inputs.every(isIn)) {
+			each.authors = together(each.authors, authorsOf(team, each.inputs));
+			Object.assign(each, { state: "queued", releasedAt: team.now });
+			wake(team, each);
+		}
+	if (next.length === 0) batchOver(team, work.batch);
+}
+
+/**
+ * Once nothing of a batch is out and no step follows it, asks the facilitator, once, with every result of it, and says
+ * what of it won't come: whichever of them was last.
+ */
+function batchOver(team: Team, batch: number): void {
+	const its = team.works.filter((each) => each.batch === batch);
+	if (batch === 0 || its.some(isOut)) return;
+	const nameOf = ({ seat, generation }: Work) =>
+		team.seats.find((each) => each.seat === seat && each.generation === generation)!.handleName;
+	const ns = its.map(({ n }) => n);
+	const lines = [
+		...its.flatMap((each) => {
+			if (each.state === "blocked") return [`${nameOf(each)} is blocked: ${textOf(team, each.n).result}`];
+			if (each.state === "cancelled") return [`${nameOf(each)} left the team before its work was done.`];
+			return each.state === "stopped" ? [`${nameOf(each)} was stopped.`] : [];
+		}),
+		...team.works
+			.filter(({ state, inputs }) => state === "cancelled" && inputs.some((n) => ns.includes(n)))
+			.map((each) => `What ${nameOf(each)} was to do next is dropped.`),
+	];
+	const all = its.filter(({ state }) => state === "submitted").map(({ n }) => n);
+	const brief = lines.length === 0 ? "All you asked for is in." : lines.join("\n");
+	askFacilitator(team, brief, all, authorsOf(team, ns));
+}
+
+const authorsOf = ({ works }: Team, ns: readonly number[]) =>
+	works.filter(({ n }) => ns.includes(n)).flatMap(({ authors }) => authors);
+
+export type Attempt = { readonly work: number; readonly attempt: number };
+
+export function submit(
+	team: Team,
+	seat: Seat,
+	{ result, ...its }: Attempt & { readonly result: string },
+	{ boot, lost }: World,
+): { readonly state: string } | Refused {
+	const work = team.works.find((each) => each.n === its.work && isOf(each, seat));
+	if (work === undefined) return refused("not-yours");
+	const version = versionOf(result);
+	const same = work.attempt === its.attempt && work.version === version;
+	if (same && (work.state === "submitted" || work.state === "held")) return { state: work.state };
+	if (work.attempt !== its.attempt || work.state !== "claimed" || team.team.outcome !== "none") {
+		note(team, "aside", seat.seat, { ...its, text: result });
+		return { state: "aside" };
+	}
+	work.version = version;
+	textOf(team, work.n).result = result;
+	if (lost.length > 0) pauseFor(team, lost);
+	const may = team.team.dispatch === "open" && team.team.recheckedBy === boot && holdOf(team, seat.seat) === undefined;
+	if (may) release(team, work);
+	else work.state = "held";
+	return { state: work.state };
+}
+
+export function block(
+	team: Team,
+	seat: Seat,
+	{ why, ...its }: Attempt & { readonly why: string },
+): { readonly state: string } | Refused {
+	const work = team.works.find((each) => each.n === its.work && isOf(each, seat));
+	if (work === undefined || work.attempt !== its.attempt || work.state !== "claimed") return refused("not-yours");
+	textOf(team, work.n).result = why;
+	end(team, work, "blocked");
+	dropWaiting(team, work.n);
+	batchOver(team, work.batch);
+	return { state: work.state };
+}
+
+/** What waited for work `n`, which won't be handed in, waits for nothing any more: the facilitator plans anew. */
+function dropWaiting(team: Team, n: number): void {
+	for (const each of team.works)
+		if (each.state === "waiting" && each.inputs.includes(n)) {
+			end(team, each, "cancelled");
+			dropWaiting(team, each.n);
+		}
+}
+
+export type Step = Pick<Work, "seat" | "purpose" | "check" | "required"> & { readonly brief: string };
+
+/** Gives out a batch at once, and the one step approved to follow it, which gets all its results. */
+export function assign(
+	team: Team,
+	seat: Seat,
+	{ steps, next }: { readonly steps: readonly Step[]; readonly next: Step | null },
+	world: World,
+): { readonly works: readonly number[] } | Refused {
+	if (seat.role !== FACILITATOR) return refused("not-the-facilitator");
+	const no = mayNot(team, seat, world);
+	if (no !== undefined) return no;
+	const all = next === null ? steps : [...steps, next];
+	if (steps.length === 0 || new Set(steps.map((each) => each.seat)).size !== steps.length)
+		return refused("no-such-batch");
+	if (all.some((each) => seatNamed(team, each.seat)?.role !== "member")) return refused("no-such-member");
+	if (all.some(({ required, check }) => required && check.trim() === "")) return refused("unnamed-check");
+	const isBusy = (name: string) =>
+		team.works.some((work) => work.seat === name && (work.state === "queued" || work.state === "claimed"));
+	if (steps.some((each) => isBusy(each.seat))) return refused("busy");
+	const its = team.works.findLast((work) => isOf(work, seat) && work.state === "claimed");
+	const { input } = team.team;
+	const batch = Math.max(0, ...team.works.map((work) => work.batch)) + 1;
+	// Whoever's words the facilitator has before it may be in what it writes: their rights go along.
+	const authors = its?.authors ?? [];
+	const add = ({ seat: name, brief, ...step }: Step, state: "queued" | "waiting", inputs: number[], at: number) =>
+		addWork(team, seatNamed(team, name)!, brief, state, { ...step, input, authors, inputs, batch: at }).n;
+	const works = steps.map((step) => add(step, "queued", [], batch));
+	team.team.assigned += all.length;
+	return { works: next === null ? works : [...works, add(next, "waiting", works, batch + 1)] };
+}
+
+/** The required checks that aren't done, each with the state it is in: by the newest batch that was to do it. */
+export function missing({ works }: Team): { readonly check: string; readonly why: string; readonly seat: string }[] {
+	const checks = [...new Set(works.flatMap(({ check, required }) => (required && check !== "" ? [check] : [])))];
+	return checks.flatMap((check) => {
+		const all = works.filter((work) => work.check === check);
+		const newest = Math.max(...all.map(({ batch }) => batch));
+		const its = all.filter(({ batch }) => batch === newest);
+		if (its.some(({ state }) => state === "submitted")) return [];
+		const { seat, state } = its.at(-1)!;
+		return [{ check, why: state, seat }];
+	});
+}
+
+const OUTCOMES = ["complete", "partial", "failed"];
+
+export function finish(
+	team: Team,
+	seat: Seat,
+	{ first, input, outcome }: { readonly first: number; readonly input: number; readonly outcome: string },
+	world: World,
+): { readonly state: string } | Refused {
+	if (seat.role !== FACILITATOR) return refused("not-the-facilitator");
+	const its = team.team;
+	if (its.finish !== null && its.finish.generation === seat.generation && its.finish.first === first)
+		return { state: its.finish.state };
+	if (!OUTCOMES.includes(outcome)) return refused("no-such-outcome");
+	const no = mayNot(team, seat, world);
+	if (no !== undefined) return no;
+	if (input !== its.input) return refused("newer-input");
+	if (team.events.some(({ open, about }) => open && about === "decision")) return refused("open-decision");
+	// Stopped work is nobody's to forget: what is complete has none.
+	const isLeft = (work: Work) => isOut(work) || (outcome === "complete" && work.state === "stopped");
+	if (team.works.some((work) => work.seat !== seat.seat && isLeft(work))) return refused("work-open");
+	if (outcome === "complete" && missing(team).length > 0) return refused("checks-missing");
+	its.finish = { generation: seat.generation, first, input, outcome, state: "accepted" };
+	return { state: "accepted" };
+}
+
+/** Whether the answer of the run whose first entry is `first` is still to come. */
+const awaited = ({ team: { finish: its } }: Team, seat: Seat | undefined, first: number) =>
+	its !== null && seat?.role === FACILITATOR && its.generation === seat.generation && its.first === first;
+
+export function unconfirm(team: Team): { readonly state: string } {
+	const its = team.team;
+	its.finish = { ...its.finish!, state: "unconfirmed" };
+	Object.assign(its, { outcome: "unconfirmed", endedAt: team.now });
+	attend(team, "answer-unconfirmed", FACILITATOR);
+	return { state: "unconfirmed" };
+}
+
+/** `post`: how the thread gets it, which is the store's to know. */
+export type End = {
+	readonly first: number;
+	readonly text: string;
+	readonly whole: boolean;
+	readonly post?: unknown;
+};
+
+/**
+ * Takes the exact end of the run that called `finish`, or says why it is none. `posted`: from this act on it is the
+ * answer, for the store to post with the outcome in the same transaction.
+ */
+export function answered(
+	team: Team,
+	seat: Seat,
+	{ first, text, whole }: End,
+	{ boot, lost }: World,
+): { readonly state: string; readonly missing?: ReturnType<typeof missing> } {
+	const its = team.team;
+	const { finish: its_finish } = its;
+	if (its_finish === null || !awaited(team, seat, first)) return { state: "none" };
+	if (its_finish.state !== "accepted") return { state: its_finish.state };
+	if (its.recheckedBy !== boot) return { state: "wait" };
+	if (!whole || text.trim() === "") return unconfirm(team);
+	if (lost.length > 0) pauseFor(team, lost);
+	if (its.dispatch !== "open" || its.input !== its_finish.input || holdOf(team, seat.seat) !== undefined) {
+		its.finish = { ...its_finish, state: "overtaken" };
+		note(team, "overtaken", seat.seat, { text });
+		return { state: "overtaken" };
+	}
+	its.finish = { ...its_finish, state: "posted" };
+	Object.assign(its, { outcome: its_finish.outcome, endedAt: team.now });
+	return { state: "posted", missing: missing(team) };
+}
+
+/** The run that called `finish` is over and told no answer, or may tell none any more. */
+export function unanswered(team: Team, session: SessionId, first: number): { readonly state: string } {
+	const seat = team.seats.find((each) => each.session === session);
+	if (!awaited(team, seat, first)) return { state: "none" };
+	const { state } = team.team.finish!;
+	return state === "accepted" ? unconfirm(team) : { state };
+}
+
+export type Told = {
+	readonly now: string;
+	/** What its agent waits for a person to answer in its own session. */
+	readonly asks: readonly string[];
+	readonly stops: number;
+	readonly at: EpochMs;
+};
+
+export function told(team: Team, session: SessionId, { now, asks, stops, at }: Told, boot: string): void {
+	const seat = team.seats.find((each) => each.session === session);
+	if (seat === undefined || seat.retired) return;
+	const name = seat.seat;
+	Object.assign(seat, { now, toldAt: at, toldTo: boot });
+	stopsSeen(team, seat, stops);
+	settle(team, name, "unreachable");
+	for (const each of team.events)
+		if (each.seat === name && each.about === "asks" && !asks.includes(each.who)) each.open = false;
+	for (const who of asks) attend(team, "asks", name, { who });
+	if (now !== "idle") return;
+	settle(team, name, "stop-unconfirmed");
+	const { dispatch, recheckedBy } = team.team;
+	// Its wake went out and its turn is over, and nobody claimed: no wake comes again by itself.
+	if (hasSpent(team, name) && dispatch === "open" && recheckedBy === boot && holdOf(team, name) === undefined)
+		attend(team, "unclaimed", name);
+}
+
+/** Whether a seat has work whose wake went out and which still waits to be claimed. */
+const hasSpent = (team: Team, seat: string) => wakesOf(team, seat).some(({ state }) => state === "sent");
+
+/** Whether a seat has something under way that only its worker can bring on: without one it has to be started. */
+export function needsWorker(team: Team, session: SessionId): boolean {
+	const seat = team.seats.find((each) => each.session === session);
+	const { finish: its, outcome } = team.team;
+	if (seat === undefined || seat.retired || seat.setup !== "ready" || holdOf(team, seat.seat) !== undefined)
+		return false;
+	if (its?.state === "accepted" && awaited(team, seat, its.first)) return true;
+	// What it waits for starts one: Pi does, with the answer.
+	if (outcome !== "none" || seat.now === "parked") return false;
+	const seen = team.events.some((each) => each.open && each.seat === seat.seat && TRIES.includes(each.about));
+	return seat.now === "running" || (!seen && hasSpent(team, seat.seat));
+}
+
+/** Lets go on what waited: held results hand on what they release, and what is still to be done is woken for anew. */
+function goOn(team: Team, sameWakes = false): void {
+	const its = team.team;
+	if (its.dispatch !== "open" || its.outcome !== "none") return;
+	// As they are now: what they release is woken for already.
+	for (const work of team.works.slice()) {
+		if (holdOf(team, work.seat) !== undefined || seatNamed(team, work.seat)?.setup !== "ready") continue;
+		if (work.state === "held") release(team, work);
+		else if (work.state === "queued") {
+			const its_wake = team.wakes.find((each) => each.work === work.n);
+			// Only a person has one tried again that couldn't be sent.
+			if (its_wake?.state === "failed" && sameWakes) continue;
+			// One that never went out still may, as itself.
+			if (its_wake !== undefined && its_wake.state !== "sent" && sameWakes) {
+				its_wake.state = "ready";
+				continue;
+			}
+			// A wake for it may lie in the seat's queue, or was answered with nothing: this is another attempt.
+			work.attempt++;
+			settle(team, work.seat, "undelivered");
+			wake(team, work);
+		}
+	}
+	if (its.finish?.state !== "overtaken") return;
+	its.finish = null;
+	askFacilitator(team, "Your answer came too late to be posted. Look again and finish.");
+}
+
+/** What someone is to a team: who started it, a manager of its channel, or anybody else who may write there. */
+export type Standing = "starter" | "manager" | "writer";
+const answersForIt = (standing: Standing) => standing === "starter" || standing === "manager";
+
+/**
+ * Has a paused team go on. `lost`: the rights lacking now. For someone else's, whoever has it go on answers: what that
+ * person wrote is theirs from here on, and the record says so. But only for what they were shown; else it stays paused,
+ * and shows it.
+ */
+export function resume(
+	team: Team,
+	by: Person,
+	standing: Standing,
+	lost: readonly Lost[],
+): { readonly done: true } | Refused {
+	const its = team.team;
+	if (!answersForIt(standing)) return refused("not-theirs");
+	if (its.outcome !== "none") return refused("over");
+	const own = lost.filter(({ person }) => person === its.startedBy.person);
+	const isShown = ({ person, right, seat }: Lost) =>
+		team.events.some(
+			(each) => each.open && each.about === `right-lost:${right}` && each.seat === seat && each.person === person,
+		);
+	if (own.length > 0 || !lost.every(isShown)) {
+		pauseFor(team, lost);
+		return refused("right-lost");
+	}
+	for (const each of team.events) if (each.about.startsWith("right-lost:")) each.open = false;
+	for (const work of team.works) {
+		if (!isOut(work)) continue;
+		const gone = work.authors.filter(({ person }) => lost.some((each) => each.person === person));
+		if (gone.length === 0) continue;
+		work.authors = work.authors.filter((each) => !gone.includes(each));
+		for (const { person, name } of gone)
+			note(team, "vouched", work.seat, { person, who: name, work: work.n, by: named(by) });
+	}
+	Object.assign(its, { dispatch: "open", pausedBy: null, pausedWhy: "", pausedAt: NEVER });
+	note(team, "resumed", "", { by: named(by) });
+	goOn(team);
+	return { done: true };
+}
+
+/**
+ * Lets a seat go on after someone looked at what holds it: not while it still does, and what somebody said to it from
+ * outside only on the word of who answers for the team, or whoever said it could approve it themselves.
+ */
+export function review(
+	team: Team,
+	name: string,
+	by: Person,
+	standing: Standing,
+	{ main, away }: Pick<World, "main" | "away">,
+): { readonly done: true } | Refused {
+	const seat = seatNamed(team, name);
+	if (seat === undefined) return refused("no-such-seat");
+	if (team.team.outcome !== "none") return refused("over");
+	const its = away.find((each) => each.seat === name);
+	if (its !== undefined) return refused(`seat-${its.why}`);
+	if (seat.setup !== "ready") return refused("not-ready");
+	if (main !== seat.conversation) return refused("main-changed");
+	const heard = team.events.some((each) => each.open && each.seat === name && each.about === "outside-input");
+	if (heard && !answersForIt(standing)) return refused("not-theirs");
+	const seen = team.events.filter(
+		(each) => each.open && each.seat === name && [...HOLDS, ...TRIES].includes(each.about),
+	);
+	note(team, "reviewed", name, {
+		by: named(by),
+		text: seen.map(({ about, who }) => `${about} ${who}`.trim()).join("\n"),
+	});
+	settle(team, name, ...HOLDS, ...TRIES);
+	for (const work of team.works)
+		if (isOf(work, seat) && work.state === "stopped") Object.assign(work, { state: "queued", endedAt: NEVER });
+	goOn(team);
+	return { done: true };
+}
+
+export function cancel(team: Team, by: Person): { readonly done: true } | Refused {
+	const its = team.team;
+	if (its.outcome !== "none") return refused("over");
+	Object.assign(its, { outcome: "cancelled", endedBy: { person: by.person, name: by.name }, endedAt: team.now });
+	for (const work of team.works) if (isOut(work) || work.state === "stopped") end(team, work, "cancelled");
+	if (its.finish?.state === "accepted") its.finish = { ...its.finish, state: "overtaken" };
+	return { done: true };
+}
+
+/** These seats were asked to stop, and nobody knows that they did. `who`: what is known to go on. */
+export function unstopped(team: Team, seats: readonly { readonly seat: string; readonly who: string }[]): void {
+	for (const { seat, who } of seats) attend(team, "stop-unconfirmed", seat, { who });
+}
+
+/**
+ * Takes a seat's authority away. `again`: another session is to take its place, and its open work waits for that one. A
+ * result that is held is set aside: nobody is left whose looking could let it go.
+ */
+export function retire(team: Team, name: string, by: Person, again: boolean): { readonly done: true } | Refused {
+	const old = seatNamed(team, name);
+	if (old === undefined) return refused("no-such-seat");
+	if (team.team.outcome !== "none") return refused("over");
+	old.retired = true;
+	note(team, "retired", name, { by: named(by), text: again ? "again" : "" });
+	settle(team, name, ...HOLDS, ...TRIES, "not-ready", "seat-uncertain", "asks");
+	const left = team.works.filter((work) => isOf(work, old) && (isOut(work) || work.state === "stopped"));
+	const released = new Set(left.filter(({ state }) => state !== "waiting").map(({ batch }) => batch));
+	const generation = old.generation + 1;
+	if (again) team.seats.push({ ...newSeat(old), generation });
+	for (const work of left) {
+		if (work.state === "held") {
+			const text = textOf(team, work.n);
+			note(team, "aside", name, { work: work.n, attempt: work.attempt, text: text.result });
+			text.result = "";
+			work.version = "";
+		}
+		team.wakes = team.wakes.filter((each) => each.work !== work.n);
+		if (!again) {
+			end(team, work, "cancelled");
+			dropWaiting(team, work.n);
+			continue;
+		}
+		const state = work.state === "waiting" ? "waiting" : "queued";
+		Object.assign(work, { generation, state, attempt: work.attempt + 1, claimedAt: NEVER, endedAt: NEVER });
+	}
+	if (team.team.finish?.state === "accepted" && old.role === FACILITATOR)
+		team.team.finish = { ...team.team.finish, state: "overtaken" };
+	// What only waited is told of as the batch it waited for is over.
+	if (!again) for (const batch of released) batchOver(team, batch);
+	return { done: true };
+}
+
+export function newSeat({
+	seat,
+	role,
+	handle,
+	handleName,
+	instructions,
+	model,
+}: Pick<Seat, "seat" | "role" | "handle" | "handleName" | "instructions" | "model">): Seat {
+	return {
+		seat,
+		generation: 1,
+		role,
+		handle,
+		handleName,
+		instructions,
+		model,
+		session: NOBODY,
+		conversation: "",
+		setup: "unmade",
+		retired: false,
+		readyOn: "",
+		heardUpTo: 0,
+		stops: 0,
+		now: "idle",
+		toldAt: NEVER,
+		toldTo: "",
+	};
+}
+
+/** A person wrote message `n` to the team. */
+export function said(team: Team, by: Person, n: number, words: string): { readonly done: true } | Refused {
+	const its = team.team;
+	if (its.outcome !== "none") return refused("over");
+	if (its.wokenAt === NEVER) return refused("not-ready");
+	its.input = n;
+	askFacilitator(team, `${by.name}: ${words}`, [], [by]);
+	return { done: true };
+}
+
+/** Compares the record with what the server looked up as it started; from then on it counts. */
+export function reconciled(
+	team: Team,
+	mains: Readonly<Record<SessionId, string | null>>,
+	{ boot, lost, away }: Omit<World, "main">,
+): void {
+	if (lost.length > 0) pauseFor(team, lost);
+	awaySeen(team, away);
+	for (const { session, seat, conversation, retired, setup } of team.seats) {
+		if (retired) continue;
+		// Whoever was making it is gone.
+		if (setup !== "ready") {
+			notReady(team, seat, "interrupted", false);
+			continue;
+		}
+		if (away.some((each) => each.seat === seat) || mains[session] === conversation) continue;
+		pause(team, null, "main-changed");
+		hold(team, "main-changed", seat);
+	}
+	team.team.recheckedBy = boot;
+	goOn(team, true);
+}
+
+/** Whether a wake may go out now. */
+export function mayWake(team: Team, { work: n, attempt }: Attempt, boot: string): boolean {
+	const its = team.wakes.find((each) => each.work === n);
+	const work = team.works.find((each) => each.n === n);
+	return (
+		team.team.recheckedBy === boot &&
+		team.team.outcome === "none" &&
+		its?.state === "ready" &&
+		its.attempt === attempt &&
+		work !== undefined &&
+		seatNamed(team, work.seat)?.setup === "ready"
+	);
+}
+
+export function woken(team: Team, { work, attempt }: Attempt): void {
+	const its = team.wakes.find((each) => each.work === work && each.attempt === attempt);
+	if (its !== undefined) Object.assign(its, { state: "sent", at: team.now });
+}
+
+/** A wake couldn't be sent: a person sees it, and nothing else waits for it. */
+export function undelivered(team: Team, { work, attempt }: Attempt, why: string): void {
+	const its = team.wakes.find((each) => each.work === work && each.attempt === attempt);
+	if (its?.state !== "ready") return;
+	Object.assign(its, { state: "failed", at: team.now });
+	attend(team, "undelivered", team.works.find(({ n }) => n === work)!.seat, { who: why });
+}
+
+/** A session of the team's was removed for good: its seat says so, whether or not anybody still sat there. */
+export function sessionGone(team: Team, session: SessionId): void {
+	const seat = team.seats.find((each) => each.session === session);
+	if (seat === undefined) return;
+	seat.setup = "gone";
+	if (seat.retired || team.team.outcome !== "none") return;
+	settle(team, seat.seat, "not-ready", "seat-uncertain", "asks");
+	hold(team, "seat-gone", seat.seat);
+}
+
+/** What a seat's worker may have done in its name. */
+export type SeatActs = {
+	readonly claim: null;
+	readonly submit: Parameters<typeof submit>[2];
+	readonly block: Parameters<typeof block>[2];
+	readonly assign: Parameters<typeof assign>[2];
+	readonly finish: Parameters<typeof finish>[2];
+	readonly answered: End;
+};
+
+/** Does `act` for whoever called from `session`: who that is comes first, and what is refused is written down too. */
+export function bySeat<A extends keyof SeatActs>(
+	team: Team,
+	session: SessionId,
+	proof: Proof,
+	world: World,
+	act: A,
+	args: SeatActs[A],
+): object {
+	const seat = admitted(team, session, proof, world);
+	if ("refused" in seat) {
+		note(team, `refused:${act}:${seat.refused}`, "", { who: session });
+		// Nobody may post it any more: it isn't left as one that may still come.
+		return act === "answered" && !["none", "posted"].includes(unanswered(team, session, (args as End).first).state)
+			? { state: "unconfirmed" }
+			: seat;
+	}
+	const all: { readonly [K in keyof SeatActs]: (args: SeatActs[K]) => object } = {
+		claim: () => claim(team, seat, proof, world),
+		submit: (its) => submit(team, seat, its, world),
+		block: (its) => block(team, seat, its),
+		assign: (its) => assign(team, seat, its, world),
+		finish: (its) => finish(team, seat, its, world),
+		answered: (its) => answered(team, seat, its, world),
+	};
+	const done = all[act](args) as object | Refused;
+	if ("refused" in done) note(team, `refused:${act}:${String(done.refused)}`, seat.seat);
+	return done;
+}

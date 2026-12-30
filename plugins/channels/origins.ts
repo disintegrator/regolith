@@ -77,14 +77,17 @@ export function serveOrigins(host: FacetHost<PiRoamPrincipal>): void {
 			const store = self.get(ChannelStore, {});
 			const things = self.get(Things, {});
 			const runtime = self.registry(ServerRuntime);
-			const started = self.liveQuery(store.origins.newest, {}, { first: ORIGINS_MAX });
+			const ofRuns = self.liveQuery(store.origins.newest, {}, { first: ORIGINS_MAX });
+			const ofTeams = self.liveQuery(store.teamOrigins.newest, {}, { first: ORIGINS_MAX });
 			const list = self.writable<readonly Origin[]>([]);
 			self.onLive((ctx) =>
 				principal.kind !== "person"
 					? Promise.resolve()
 					: runRoam(
 							follow(
-								Stream.map(valuesOf(started), ({ rows }) => rows),
+								Stream.map(Stream.zipLatest(valuesOf(ofRuns), valuesOf(ofTeams)), ([runs, teams]) =>
+									newestOf(runs.rows, teams.rows),
+								),
 								{
 									placeOf: (session) =>
 										fromRoam((call) =>
@@ -147,6 +150,12 @@ const children = (host: Pick<Host<PiRoamPrincipal>, "root">, workspace: Workspac
 			),
 		),
 	);
+
+/** The newest sessions of both lists, a session's id saying when it was made. */
+const newestOf = (runs: readonly Origin[], teams: readonly Origin[]): readonly Origin[] =>
+	teams.length === 0
+		? runs
+		: [...runs, ...teams].toSorted((a, b) => (a.session < b.session ? 1 : -1)).slice(0, ORIGINS_MAX);
 
 /** What following needs of the server. */
 export type Reach = {

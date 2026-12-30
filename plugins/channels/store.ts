@@ -5,6 +5,7 @@ import {
 	arr,
 	bool,
 	type ColumnsOf,
+	type Context,
 	eq,
 	EpochMs,
 	epochNow,
@@ -22,6 +23,7 @@ import {
 	type PiRoamPrincipal,
 	queries,
 	query,
+	type Reference,
 	type RowOf,
 	SessionId,
 	type Static,
@@ -29,6 +31,7 @@ import {
 	str,
 	type Tx,
 	union,
+	unknown,
 } from "@earendil-works/pi-roam/v1";
 import { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -76,8 +79,23 @@ import {
 	Stood,
 	takeAsTold,
 	tell,
+	type Tables,
 	Waiting,
 } from "./run-rows.ts";
+import type { answered } from "./team-rules.ts";
+import { keepSent, Lookup, lookUp, Request, sentAs } from "./sends.ts";
+import {
+	actOn,
+	type ActArgs,
+	clearTeams,
+	hasTeam,
+	putTeam,
+	readTeam,
+	type TeamActs,
+	TeamBeginning,
+	type Thread,
+} from "./team-rows.ts";
+import { MissingChecks, Sends, TeamEvents, Teams, TeamSeats, TeamTexts, TeamWakes, TeamWorks } from "./team-tables.ts";
 import { Actions, Facts, type MessageRow, Messages, Outbox, Runs } from "./tables.ts";
 
 /** The audiences whose messages count as unread. */
@@ -97,6 +115,8 @@ export const NewMessage = obj({
 	answer: nullable(AnswerSpot),
 	/** The button its author pressed to send it, which this uses up. */
 	pressed: opt(Button),
+	/** What its author's client calls it, if it does: the same again is stored once. */
+	request: opt(Request),
 });
 
 /** What a thread is told of its session: an answer, or a line of the plugin's own. */
@@ -133,8 +153,18 @@ export const ChannelStore = channelsPlugin.local("store", {
 		top: queries(TopMessage, { of: obj({ channel: ChannelId }), one: obj({ channel: ChannelId, n: int() }) }),
 		/** The replies of a thread, newest first. */
 		replies: queries(Message, { of: obj({ channel: ChannelId, root: int() }) }),
-		/** Adds a message with the channel's next number, and answers it; 0: it is a reply and its thread isn't there. */
+		/**
+		 * Adds a message with the channel's next number, and answers it; 0: it is a reply and its thread isn't there. One
+		 * sent again answers the number it has.
+		 */
 		add: method(NewMessage, int()),
+		/** Where the message a post became before is; null: it became none. Refused as in `sends.ts`. */
+		sent: method(
+			obj({ channel: ChannelId, author: Author, request: Request }),
+			nullable(obj({ root: int(), n: int() })),
+		),
+		/** Which message a post became; 0: it never came, which is final. */
+		lookup: method(Lookup, int()),
 		/** The messages of thread `root` before number `before`, newest first; the thread's first one last, if there is room. */
 		older: method(obj({ ...RUN, before: int(), limit: int() }), arr(TopMessage)),
 		/** The thread message `n` is a reply in; 0: it is at the top level; null: there is no such message. */
@@ -148,6 +178,17 @@ export const ChannelStore = channelsPlugin.local("store", {
 		/** Adds a message with the run it begins, or neither. A run of a top-level message is its own thread's. */
 		begin: method(obj({ message: NewMessage, beginning: Beginning }), Begun),
 		beginAgain: method(obj({ ...RUN, cap: int() }), oneOf("begun", "full", "not-waiting")),
+		/**
+		 * Adds a message with the team it begins, its seats not made yet, or neither. A thread has a run, a team, or none of
+		 * the two. Nothing calls this yet but its tests.
+		 */
+		beginTeam: method(obj({ message: NewMessage, beginning: TeamBeginning }), Begun),
+		/** Does something to the team of a thread (`actOnTeam`); null: there is none. */
+		actOnTeam: method(obj({ ...RUN, act: str(), args: arr(unknown()) }), unknown()),
+		/** All of a thread's team for its goal now, with its open events (`Team`), for the server alone; null: it has none. */
+		team: method(obj(RUN), unknown()),
+		/** The checks answer `n` says are missing. */
+		missingOf: method(obj({ channel: ChannelId, n: int() }), arr(obj({ check: str(), why: str(), seat: str() }))),
 		link: method(obj({ ...RUN, session: SessionId })),
 		queue: method(obj({ ...RUN, n: int(), whenBusy: oneOf("steer", "followUp") })),
 		couldNotStart: method(obj({ ...RUN, reason: str() })),
@@ -169,8 +210,9 @@ export const ChannelStore = channelsPlugin.local("store", {
 		declare: method(obj({ session: SessionId, running: str(), waitingFor: str() }), bool()),
 		/** The run of a session, for following it; null: no channel started the session. */
 		runOf: method(obj({ session: SessionId }), nullable(FollowedRun)),
-		/** The sessions channels started, the newest first. */
+		/** The sessions channels started, the newest first: those of runs, and those of teams. */
 		origins: queries(Origin, { newest: obj({}) }),
+		teamOrigins: queries(Origin, { newest: obj({}) }),
 		/** The sessions whose runs are at work, or wait for a person. */
 		atWork: method(obj({}), arr(SessionId)),
 		/** Writes where a run stands; false: its worker told something newer meanwhile, and nothing was written. */
@@ -239,7 +281,15 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				// by_root
 				{ of: ({ channel, root }: { channel: ChannelId; root: number }) => inThread(channel, root) },
 			),
-			add: (message, ctx) => self.tx((tx) => addMessage(tx, tables, message), ctx),
+			add: (message, ctx) => self.tx((tx) => addOnce(tx, tables, message), ctx),
+			sent: ({ channel, author, request }, ctx) =>
+				self.tx(async (tx) => {
+					const n = await sentAs(tx, tables, channel, author, request);
+					if (n === 0) return null;
+					const root = (await tx.get(messages, { channel, n }))?.root ?? 0;
+					return { root: root === 0 ? n : root, n };
+				}, ctx),
+			lookup: (its, ctx) => self.tx((tx) => lookUp(tx, tables, its), ctx),
 			older: ({ channel, root, before, limit }, ctx) =>
 				self.tx(async (tx) => {
 					// by_root, from its end
@@ -253,10 +303,13 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			begin: ({ message, beginning }, ctx) =>
 				self.tx(async (tx) => {
 					const { channel, root, pressed } = message;
+					const sent = await sentAs(tx, tables, channel, message.author, message.request);
+					if (sent !== 0) return { kind: "sent", n: sent };
 					const thread = root === 0 ? undefined : { channel, root };
 					// Decided here, with the write: of two at once the second finds the first one's run.
 					if (thread !== undefined && (await tx.get(tables.runs, thread)) !== undefined)
 						return { kind: "not", why: "has-run" };
+					if (thread !== undefined && (await hasTeam(tx, tables, thread))) return { kind: "not", why: "has-team" };
 					if (await isFull(tx, tables, channel, beginning.cap)) return { kind: "not", why: "full" };
 					if (!(await isOpen(tx, tables, pressed))) return { kind: "not", why: "pressed" };
 					const n = await addMessage(tx, tables, message);
@@ -264,6 +317,33 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					use(tx, tables, pressed, message.author);
 					putRun(tx, tables, { channel, root: root === 0 ? n : root, startedWith: n }, beginning);
 					return { kind: "begun", n };
+				}, ctx),
+			beginTeam: ({ message, beginning }, ctx) =>
+				self.tx(async (tx) => {
+					const { channel, root } = message;
+					const sent = await sentAs(tx, tables, channel, message.author, message.request);
+					if (sent !== 0) return { kind: "sent", n: sent };
+					if (root !== 0 && (await tx.get(tables.runs, { channel, root })) !== undefined)
+						return { kind: "not", why: "has-run" };
+					if (root !== 0 && (await hasTeam(tx, tables, { channel, root })))
+						return { kind: "not", why: "has-team" };
+					// All its places or none.
+					if (await isFull(tx, tables, channel, beginning.cap, beginning.seats.length))
+						return { kind: "not", why: "full" };
+					const n = await addMessage(tx, tables, message);
+					if (n === 0) return { kind: "not", why: "no-thread" };
+					putTeam(tx, tables, { channel, root: root === 0 ? n : root }, n, beginning);
+					return { kind: "begun", n };
+				}, ctx),
+			actOnTeam: ({ act, args, ...thread }, ctx) => self.tx((tx) => doOnTeam(tx, tables, thread, act, args), ctx),
+			team: (thread, ctx) => self.tx(async (tx) => (await readTeam(tx, tables, thread, true)) ?? null, ctx),
+			missingOf: ({ channel, n }, ctx) =>
+				self.tx(async (tx) => {
+					const found: { check: string; why: string; seat: string }[] = [];
+					const its = query(MissingChecks).where((row) => and(eq(row.channel, channel), eq(row.n, n)));
+					for await (const { check, why, seat } of tx.rows(tables.missingChecks, its))
+						found.push({ check, why, seat });
+					return found;
 				}, ctx),
 			beginAgain: (run, ctx) => self.tx((tx) => beginAgain(tx, tables, run), ctx),
 			link: (run, ctx) => self.tx((tx) => linkSession(tx, tables, run), ctx).then(none),
@@ -288,6 +368,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			followUp: (message, ctx) =>
 				self.tx(async (tx) => {
 					const { channel, root, author, pressed } = message;
+					const sent = await sentAs(tx, tables, channel, author, message.request);
+					if (sent !== 0) return sent;
 					const run = await tx.get(tables.runs, { channel, root });
 					if (run === undefined || run.standing === "gone" || author.kind !== "person") return "gone";
 					if (run.standing === "could-not-start") return "not-started";
@@ -346,6 +428,20 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					newest: (_args: Record<string, never>) =>
 						query(Runs)
 							.where((row) => and(gt(row.session, "" as SessionId), ne(row.standing, "gone")))
+							.orderBy((row) => row.session, "desc"),
+				},
+			),
+			teamOrigins: self.queries(
+				tables.teamSeats,
+				{
+					map: ({ session, channel, root }) => ({ session, channel, root }),
+					reads: ["session", "channel", "root"],
+				},
+				{
+					// by_session, from its end, as those of runs: also of who sat there before.
+					newest: (_args: Record<string, never>) =>
+						query(TeamSeats)
+							.where((row) => and(gt(row.session, "" as SessionId), ne(row.setup, "gone")))
 							.orderBy((row) => row.session, "desc"),
 				},
 			),
@@ -471,12 +567,50 @@ function toldFacts({ wakeAt, ...told }: Omit<RowOf<ColumnsOf<typeof Facts>>, "se
 	return { ...told, wakeAt: wakeAt === 0 ? null : wakeAt };
 }
 
+/** As `addMessage`; one its author sent before answers the number it has. */
+async function addOnce(tx: Tx, tables: Tables, message: Static<typeof NewMessage>): Promise<number> {
+	const sent = await sentAs(tx, tables, message.channel, message.author, message.request);
+	return sent !== 0 ? sent : addMessage(tx, tables, message);
+}
+
+/** What a thread's team is told or does, and what of it the thread gets in the same transaction. */
+async function doOnTeam(
+	tx: Tx,
+	tables: Tables,
+	thread: Thread,
+	act: string,
+	args: readonly unknown[],
+): Promise<unknown> {
+	const acted = await actOn(tx, tables, thread, act, args);
+	if (acted === undefined) return null;
+	const { team, done } = acted;
+	const { state, missing } = (done ?? {}) as ReturnType<typeof answered>;
+	if (act !== "bySeat" || args[3] !== "answered" || state !== "posted" || missing === undefined) return done ?? null;
+	// The one time it says so with what is missing: its answer goes with it, and the checks with that.
+	const { post } = args[4] as { readonly post: Told };
+	const n = await addMessage(tx, tables, { ...post, ...thread });
+	tx.update(tables.teams, thread, { answer: n });
+	for (const [at, each] of missing.entries())
+		tx.put(tables.missingChecks, { channel: thread.channel, n, at, ...each });
+	return { state, n, team: team.team.outcome };
+}
+
+/** Does `act` to the team of `thread`, typed by what may be done (`team-rules.ts`). */
+export const actOnTeam = <A extends keyof TeamActs>(
+	store: Reference<typeof ChannelStore>,
+	thread: Thread,
+	act: A,
+	args: ActArgs<A>,
+	ctx: Context,
+) => store.actOnTeam({ ...thread, act, args: [...args] }, ctx) as Promise<ReturnType<TeamActs[A]> | null>;
+
 /** Adds `message` with the channel's next number, and answers it; 0: it is a reply and its thread isn't there. */
 async function addMessage(
 	tx: Tx,
-	{ messages }: ReturnType<typeof openTables>,
-	{ channel, root, author, kind, parts, audience, answer, pressed }: Static<typeof NewMessage>,
+	tables: Tables,
+	{ channel, root, author, kind, parts, audience, answer, pressed, request }: Static<typeof NewMessage>,
 ): Promise<number> {
+	const { messages } = tables;
 	const first = root === 0 ? undefined : await tx.get(messages, { channel, n: root });
 	if (root !== 0 && first?.root !== 0) return 0;
 	// The key, from its end.
@@ -507,6 +641,7 @@ async function addMessage(
 		replies: 0,
 	});
 	if (first !== undefined) tx.update(messages, { channel, n: root }, { replies: first.replies + 1 });
+	keepSent(tx, tables, channel, author, request, n);
 	return n;
 }
 
@@ -518,15 +653,20 @@ export function openTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 		runs: self.table(Runs),
 		outbox: self.table(Outbox),
 		facts: self.table(Facts),
+		teams: self.table(Teams),
+		teamSeats: self.table(TeamSeats),
+		teamWorks: self.table(TeamWorks),
+		teamTexts: self.table(TeamTexts),
+		teamWakes: self.table(TeamWakes),
+		teamEvents: self.table(TeamEvents),
+		missingChecks: self.table(MissingChecks),
+		sends: self.table(Sends),
 	};
 }
 
 /** Removes all there is of `channel` in `tables`. */
-export async function clearChannel(
-	tx: Tx,
-	{ messages, actions, runs, outbox, facts }: ReturnType<typeof openTables>,
-	channel: ChannelId,
-): Promise<null> {
+export async function clearChannel(tx: Tx, tables: Tables, channel: ChannelId): Promise<null> {
+	const { messages, actions, runs, outbox, facts } = tables;
 	// Facts name their session alone: read which are this channel's before its runs go.
 	const ofChannel = query(Runs).where((row) => eq(row.channel, channel));
 	const sessions: SessionId[] = [];
@@ -536,6 +676,7 @@ export async function clearChannel(
 	tx.deleteWhere(actions, (row) => eq(row.channel, channel));
 	tx.deleteWhere(runs, (row) => eq(row.channel, channel));
 	tx.deleteWhere(outbox, (row) => eq(row.channel, channel));
+	clearTeams(tx, tables, channel);
 	return null;
 }
 

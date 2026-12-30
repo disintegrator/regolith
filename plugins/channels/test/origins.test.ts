@@ -2,7 +2,13 @@
 // real server: whose rights reach where is Pi Roam's to say.
 import assert from "node:assert/strict";
 import { after, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type SessionId, until, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	epochNow,
+	type SessionId,
+	until,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -10,7 +16,8 @@ import * as Stream from "effect/Stream";
 import { ids, type PagePerson, person, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import { type ChannelId, type Origin, Origins } from "../contract.ts";
 import { follow, type Reach } from "../origins.ts";
-import { ChannelStore } from "../store.ts";
+import { actOnTeam, ChannelStore } from "../store.ts";
+import { FACILITATOR, type Team } from "../team-rules.ts";
 import { runs } from "./runs.ts";
 
 const r = await runs();
@@ -120,6 +127,81 @@ it("a person is told of the sessions whose channel they may read, and of no othe
 		await things.setArchived({ parent: r.project, workspace: ours, archived: true }, context);
 		await things.unsetRole({ workspace: r.project, party: roleOf(member, r.project, "viewer").party }, context);
 		await once([]);
+	});
+});
+
+it("a person is told of every session of a team by the same rules, and one that is removed leaves the team there", async () => {
+	const channel = await r.makeChannel("team", r.project);
+	const single = await started(channel, r.project);
+	const by = { kind: "person", person: r.by.person } as const;
+	const make = { kind: SessionWorkspace.name, workspace: r.project, name: "seat", input: {}, by };
+	const [chair, member] = [
+		(await things.makeWorkspace(make, context)) as SessionId,
+		(await things.makeWorkspace(make, context)) as SessionId,
+	];
+	const thread = await r.asServer(async (ctx) => {
+		const store = await ctx.get(ChannelStore, {});
+		const startedBy = { person: r.by.person, name: r.by.name };
+		const seat = { handle: "h", handleName: "h", instructions: "", model: { provider: "", model: "", thinking: "" } };
+		const begun = await store.beginTeam(
+			{
+				message: {
+					channel,
+					root: 0,
+					author: { kind: "person", ...startedBy },
+					kind: "said",
+					parts: ["go"],
+					audience: "everyone",
+					answer: null,
+				},
+				beginning: {
+					project: r.project,
+					startedBy,
+					deadline: epochNow(),
+					boot: "",
+					seats: [
+						{ ...seat, seat: FACILITATOR, role: FACILITATOR },
+						{ ...seat, seat: "h", role: "member" },
+					],
+					cap: 1000,
+				},
+			},
+			ctx,
+		);
+		const at = { channel, root: begun.kind === "begun" ? begun.n : 0 };
+		for (const [name, session] of [[FACILITATOR, chair] as const, ["h", member] as const]) {
+			await actOnTeam(store, at, "making", [name, null], ctx);
+			await actOnTeam(store, at, "linked", [name, 1, session], ctx);
+		}
+		return at;
+	});
+	await until(things.madePending, (pending) => pending.length === 0, within("the sessions made", context));
+	const nobody = await person(r.server(), { name: "Noel" }, context);
+	await told(nobody, async (once) => assert.deepEqual(await once([]), []));
+	const viewer = await person(r.server(), { name: "Vic", in: [r.project], role: "viewer" }, context);
+	await r.as(viewer, async (ctx) => {
+		const { list } = await ctx.get(Origins, {});
+		const has = (...wanted: SessionId[]) =>
+			until(
+				list,
+				(now) =>
+					[single, chair, member].every(
+						(each) => now.some(({ session }) => session === each) === wanted.includes(each),
+					),
+				within(`${wanted.length} sessions`, ctx),
+			);
+		const now = await has(single, chair, member);
+		assert.deepEqual(
+			now.find(({ session }) => session === member),
+			{ session: member, ...thread },
+		);
+		await things.removeWorkspace({ workspace: member }, context);
+		await has(single, chair);
+	});
+	const team = (await r.asServer(async (ctx) => (await ctx.get(ChannelStore, {})).team(thread, ctx))) as Team;
+	assert.deepEqual(Object.fromEntries(team.seats.map(({ seat, setup }) => [seat, setup])), {
+		[FACILITATOR]: "made",
+		h: "gone",
 	});
 });
 

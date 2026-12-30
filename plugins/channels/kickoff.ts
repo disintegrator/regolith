@@ -161,11 +161,17 @@ export function kickoff(
 				Effect.map(({ items }) => items[0] ?? null),
 			),
 		threadOf: (n, id) => fromRoam((call) => store.threadOf({ channel, n, id }, call)),
-		begin: ({ parts, pressed, ...message }, by, { handle, name, cap }) =>
+		begin: ({ parts, pressed, request, ...message }, by, { handle, name, cap }) =>
 			fromRoam((call) =>
 				store.begin(
 					{
-						message: { ...message, ...buttonOf(channel, pressed), channel, parts: [...parts] },
+						message: {
+							...message,
+							...buttonOf(channel, pressed),
+							...(request === null ? {} : { request }),
+							channel,
+							parts: [...parts],
+						},
 						beginning: {
 							handle,
 							handleName: name,
@@ -175,7 +181,11 @@ export function kickoff(
 					},
 					call,
 				),
-			).pipe(Effect.map((begun) => (begun.kind === "begun" ? begun.n : begun.why))),
+			).pipe(
+				Effect.map((begun) =>
+					begun.kind === "begun" ? begun.n : begun.kind === "sent" ? { sent: begun.n } : begun.why,
+				),
+			),
 		beginAgain: (root, cap) => fromRoam((call) => store.beginAgain({ channel, root, cap }, call)),
 		words: (n) => fromRoam((call) => store.words({ channel, n }, call)),
 		makeSession: Effect.fnUntraced(function* (name, { place, brief: { model } }) {
@@ -206,9 +216,18 @@ export function kickoff(
 			);
 		}),
 		queue: (root, n) => done((call) => store.queue({ channel, root, n, whenBusy: "followUp" }, call)),
-		followUp: ({ parts, pressed, ...message }) =>
+		followUp: ({ parts, pressed, request, ...message }) =>
 			fromRoam((call) =>
-				store.followUp({ ...message, ...buttonOf(channel, pressed), channel, parts: [...parts] }, call),
+				store.followUp(
+					{
+						...message,
+						...buttonOf(channel, pressed),
+						...(request === null ? {} : { request }),
+						channel,
+						parts: [...parts],
+					},
+					call,
+				),
 			),
 		maySend: (session, person) => mayInTime(host, session, person),
 		isArchived: (session) =>

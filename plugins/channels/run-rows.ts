@@ -30,6 +30,7 @@ import type { WorkerFacts } from "./own.ts";
 import { expire, NOTHING } from "./action-rows.ts";
 import { type MessageRow, Messages, Outbox, Runs } from "./tables.ts";
 import type { openTables } from "./store.ts";
+import { actOn, placesOfTeams, threadsOf } from "./team-rows.ts";
 
 export type Tables = ReturnType<typeof openTables>;
 export type RunRow = RowOf<ColumnsOf<typeof Runs>>;
@@ -50,14 +51,21 @@ export type Beginning = Static<typeof Beginning>;
 
 /**
  * Why a run wasn't begun: the thread isn't there, has a run already, too many are going in the channel, or the button that
- * asks for it isn't open any more.
+ * asks for it isn't open any more. `has-team`: a team does the thread's work, or did.
  */
-export const NotBegun = oneOf("no-thread", "has-run", "full", "pressed");
+export const NotBegun = oneOf("no-thread", "has-run", "has-team", "full", "pressed");
 export type NotBegun = Static<typeof NotBegun>;
-export const Begun = union([obj({ kind: lit("begun"), n: int() }), obj({ kind: lit("not"), why: NotBegun })]);
+export const Begun = union([
+	obj({ kind: lit("begun"), n: int() }),
+	/** Its message was stored as `n` before: the same post, sent again. */
+	obj({ kind: lit("sent"), n: int() }),
+	obj({ kind: lit("not"), why: NotBegun }),
+]);
 
-export async function isFull(tx: Tx, { runs }: Tables, channel: ChannelId, cap: number): Promise<boolean> {
-	let going = 0;
+/** Whether `more` runs or seats of a team are too many for `channel`, beside those that take a place there. */
+export async function isFull(tx: Tx, tables: Tables, channel: ChannelId, cap: number, more = 1): Promise<boolean> {
+	const { runs } = tables;
+	let going = await placesOfTeams(tx, tables, channel);
 	for (const standing of GOING) {
 		// by_standing
 		const { items } = await tx.page(
@@ -67,7 +75,7 @@ export async function isFull(tx: Tx, { runs }: Tables, channel: ChannelId, cap: 
 		);
 		going += items.length;
 	}
-	return going >= cap;
+	return going + more > cap;
 }
 
 /** Puts the run of the thread `root`, which message `startedWith` begins. */
@@ -414,6 +422,10 @@ export async function forget(tx: Tx, tables: Tables, session: SessionId): Promis
 	))
 		tx.delete(outbox, { channel, n });
 	tx.delete(facts, { session });
+	for (const thread of await threadsOf(tx, tables, session)) {
+		await actOn(tx, tables, thread, "sessionGone", [session]);
+		channels.push(thread.channel);
+	}
 	return channels;
 }
 

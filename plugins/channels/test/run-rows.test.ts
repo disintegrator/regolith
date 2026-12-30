@@ -46,7 +46,7 @@ const messages = () => store(async (held, ctx) => (await held.top.of.page({ chan
 
 it("a channel takes five runs at once, and the sixth is stored with neither run nor message", async () => {
 	const begun = await Promise.all(Array.from({ length: 7 }, () => begin()));
-	assert.deepEqual(begun.map((each) => (each.kind === "begun" ? each.kind : each.why)).toSorted(), [
+	assert.deepEqual(begun.map((each) => ("why" in each ? each.why : each.kind)).toSorted(), [
 		...Array.from({ length: 5 }, () => "begun"),
 		"full",
 		"full",

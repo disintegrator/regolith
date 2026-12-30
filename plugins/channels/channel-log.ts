@@ -30,8 +30,12 @@ export const channelLog = Effect.fnUntraced(function* (
 	// Only a person has marks.
 	const marks = ctx.principal?.kind === "person" ? yield* fromRoam(() => ctx.get(MyMarks, {})) : undefined;
 	return ChannelLog.of({
-		add: ({ parts, pressed: _pressed, ...message }) =>
-			fromRoam((call) => store.add({ ...message, channel, parts: [...parts] }, call)),
+		add: ({ parts, pressed: _pressed, request, ...message }) =>
+			fromRoam((call) =>
+				store.add({ ...message, ...(request === null ? {} : { request }), channel, parts: [...parts] }, call),
+			),
+		sent: (author, request) =>
+			request === null ? Effect.succeed(null) : fromRoam((call) => store.sent({ channel, author, request }, call)),
 		seen: (n) =>
 			marks === undefined
 				? Effect.void

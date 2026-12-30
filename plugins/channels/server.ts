@@ -24,6 +24,7 @@ import { ChannelLog, say, sayAsAgent } from "./posting.ts";
 import { serveOrigins } from "./origins.ts";
 import { press } from "./pressing.ts";
 import { Library, read } from "./reading.ts";
+import { authorKey } from "./sends.ts";
 import { serveSettings, SettingsOf } from "./settings.ts";
 import { Kickoff, tryAgain } from "./starting.ts";
 import { ChannelStore, serveStore } from "./store.ts";
@@ -47,6 +48,8 @@ export default defineFacet((host) => {
 	serveMarks(host, [ReadUpTo]);
 	serveSelections(host, [ChannelsBelow]);
 	thingServer(host, ChannelKind, {
+		// Of a page from before: what it leaves out is left out still.
+		accepts: { 1: { methods: { post: { args: (post) => post }, press: { args: (button) => button } } } },
 		values: [SettingsOf],
 		implement: ({ thing: channel, workspace, self }) => {
 			const store = self.get(ChannelStore, {});
@@ -100,6 +103,10 @@ export default defineFacet((host) => {
 						).pipe(postingFor(ctx)),
 						ctx,
 					),
+				lookup: async ({ requestId }, ctx) => {
+					const n = await store.lookup({ channel, author: authorKey(authorOf(ctx.principal)), requestId }, ctx);
+					return n === 0 ? null : n;
+				},
 				press: (button, ctx) =>
 					runRoam(press(authorOf(ctx.principal), button, workspace).pipe(postingFor(ctx)), ctx),
 			};

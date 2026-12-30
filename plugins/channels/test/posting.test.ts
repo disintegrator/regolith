@@ -35,6 +35,7 @@ it("a message whose author goes away as it is stored is marked and published all
 	const { context, cancel } = withCancel(BACKGROUND_CONTEXT);
 	const happened: string[] = [];
 	const log = ChannelLog.of({
+		sent: () => Effect.succeed(null),
 		add: () =>
 			call(() => {
 				happened.push("stored");
@@ -50,6 +51,7 @@ it("a message whose author goes away as it is stored is marked and published all
 it("a stored message's number is answered though its mark and its row fail, and both are reported", async (t) => {
 	const reported = t.mock.method(console, "error", () => {});
 	const log = ChannelLog.of({
+		sent: () => Effect.succeed(null),
 		add: () => Effect.succeed(7),
 		seen: () => Effect.fail(refusal("no mark")),
 		publish: Effect.fail(refusal("no row")),
@@ -63,6 +65,7 @@ it("an agent's eleventh post in ten minutes is told when it may again, and one t
 	const posts = allowance();
 	let there = true;
 	const log = ChannelLog.of({
+		sent: () => Effect.succeed(null),
 		add: () => Effect.succeed(there ? 7 : 0),
 		seen: () => Effect.die("an agent has no mark"),
 		publish: Effect.void,

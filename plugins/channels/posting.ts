@@ -18,6 +18,7 @@ import { type Allowance, POSTS_MAX, POSTS_MS } from "./allowance.ts";
 import { wordsOf } from "./agent-text.ts";
 import { messages } from "./messages.ts";
 import { background, reported } from "./reported.ts";
+import { payloadOf, type Request } from "./sends.ts";
 import { handlesIn, type Pressed, start } from "./starting.ts";
 import { bytesOf } from "./telling.ts";
 import { overLimit } from "./wording.ts";
@@ -32,16 +33,27 @@ export type NewMessage = {
 	readonly answer: AnswerSpot | null;
 	/** The button its author pressed to send it. */
 	readonly pressed: Pressed | null;
+	/** What its author's client calls it, if it does. */
+	readonly request: Request | null;
 };
 
 /** What a caller posts. */
-export type Post = Pick<NewMessage, "root" | "parts" | "audience">;
+export type Post = Pick<NewMessage, "root" | "parts" | "audience"> & { readonly requestId?: string | undefined };
+
+/** The id of a post, if it has one, with a digest of `sent`: all that its caller asked for. */
+export const requestOf = (requestId: string | undefined, sent: unknown): Request | null =>
+	requestId === undefined ? null : { requestId, payload: payloadOf(sent) };
+
+/** A message's number, and its thread's: its own at the top level. */
+export type Place = { readonly root: number; readonly n: number };
 
 export class ChannelLog extends Context.Service<
 	ChannelLog,
 	{
 		/** Adds a message and answers its number; 0 when its thread isn't there. */
 		add(message: NewMessage): Effect.Effect<number, RoamError>;
+		/** Where the post `request` of `author` is already; null: it is a new one, or has no id. */
+		sent(author: Author, request: Request | null): Effect.Effect<Place | null, RoamError>;
 		/** Raises the caller's own mark to message `n`; only a person has one. */
 		seen(n: number): Effect.Effect<void, RoamError>;
 		/** Has every list say what is newest in the channel now. */
@@ -52,9 +64,14 @@ export class ChannelLog extends Context.Service<
 /** Posts what `author` said and answers its number. */
 export const say = Effect.fnUntraced(function* (
 	author: Author,
-	{ root, parts, audience }: Post,
-	pressed: Pressed | null = null,
+	{ root, parts, audience, requestId }: Post,
+	pressed: { readonly button: Pressed; readonly request: Request | null } | null = null,
 ) {
+	const log = yield* ChannelLog;
+	const request = pressed === null ? requestOf(requestId, ["post", root, parts, audience]) : pressed.request;
+	// First of all: what it was allowed to do then it needn't be now.
+	const sent = yield* log.sent(author, request);
+	if (sent !== null) return sent.n;
 	if (author.kind === "plugin")
 		return yield* denial("channels: only people and agents post", { message: messages.message("notYours") });
 	if (parts.every((part) => Predicate.isString(part) && part.trim() === ""))
@@ -65,12 +82,20 @@ export const say = Effect.fnUntraced(function* (
 		});
 	// People write to everyone; an agent says whom it writes to.
 	const audienceOf = author.kind === "person" ? "everyone" : audience;
-	const message: NewMessage = { root, author, kind: "said", parts, audience: audienceOf, answer: null, pressed };
+	const message: NewMessage = {
+		root,
+		author,
+		kind: "said",
+		parts,
+		audience: audienceOf,
+		answer: null,
+		pressed: pressed?.button ?? null,
+		request,
+	};
 	// Only a person starts work: a handle an agent names is a word.
 	const [handle, second] = author.kind === "person" ? handlesIn(parts) : [];
 	if (second !== undefined)
 		return yield* refusal("channels: two handles", { message: messages.message("twoHandles") });
-	const log = yield* ChannelLog;
 	if (author.kind === "person" && handle !== undefined)
 		return yield* start(message, author, handle, (n) => told(log, n, true));
 	return yield* store(message);
@@ -86,6 +111,11 @@ export const sayAsAgent = Effect.fnUntraced(function* (
 	channel: ChannelId,
 ) {
 	const { session } = author;
+	const sent = yield* (yield* ChannelLog).sent(
+		author,
+		requestOf(post.requestId, ["post", post.root, post.parts, post.audience]),
+	);
+	if (sent !== null) return sent.n;
 	// The agent reads the refusal itself, so the words are for it.
 	const problem = overLimit(wordsOf(post.parts), post.audience);
 	if (problem !== undefined) return yield* refusal(`channels: ${problem}`, { message: messages.message("tooLong") });

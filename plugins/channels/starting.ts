@@ -62,8 +62,12 @@ export class Kickoff extends Context.Service<
 		 * That is the channel's own place, and for a Global one the project they name.
 		 */
 		ready(handle: HandleId, parts: readonly SendPart[]): Effect.Effect<Ready, RoamError>;
-		/** Stores the message and its run at once; answers its number, or why there is no run. */
-		begin(message: NewMessage, by: Person, ready: Ready): Effect.Effect<number | NotBegun, RoamError>;
+		/** Stores the message and its run at once; answers its number, or why there is no run. `sent`: it was before. */
+		begin(
+			message: NewMessage,
+			by: Person,
+			ready: Ready,
+		): Effect.Effect<number | NotBegun | { readonly sent: number }, RoamError>;
 		/** Has a run that could not start begin again, once however many ask at a time. */
 		beginAgain(root: number, cap: number): Effect.Effect<"begun" | "full" | "not-waiting", RoamError>;
 		/** Button `id` of message `n`; null: there is none. */
@@ -209,8 +213,12 @@ export const start = Effect.fnUntraced(function* (
 		});
 	return yield* Effect.gen(function* () {
 		const n = yield* kickoff.begin({ ...message, parts: labelled(message.parts, ready) }, by, ready);
+		// Two of the same at once: the other one makes the session.
+		if (Predicate.isObject(n)) return n.sent;
 		if (n === "no-thread")
 			return yield* refusal(`channels: no thread ${message.root}`, { message: messages.message("threadGone") });
+		if (n === "has-team")
+			return yield* refusal("channels: a team's thread", { message: messages.message("teamThread") });
 		if (n === "full") return yield* full(ready.cap);
 		if (n === "pressed") return yield* notOpen(message.pressed);
 		if (n === "has-run") {

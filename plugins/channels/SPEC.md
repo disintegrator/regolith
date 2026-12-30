@@ -23,7 +23,7 @@ Channels are things in a project or in Global, shown in the Coding app, where pe
 
 ## 1. The code
 
-- **Contract and stored shapes:** `contract.ts`, `own.ts` (between worker and server), `tables.ts`, `settings.ts`, `handles.ts`. `store.ts` owns every table; `run-rows.ts` and `action-rows.ts` are the steps of its transactions.
+- **Contract and stored shapes:** `contract.ts`, `own.ts` (between worker and server), `tables.ts`, `settings.ts`, `handles.ts`. `store.ts` owns every table; `run-rows.ts`, `action-rows.ts`, `team-rows.ts` and `sends.ts` are the steps of its transactions. `team-tables.ts` and `team-rules.ts` are for work by several sessions, which nothing starts yet.
 - **A post and what it starts:** `posting.ts`, `starting.ts`, `pressing.ts`; what they need of Pi Roam is in `channel-log.ts` and `kickoff.ts`.
 - **The server's own work:** `mailroom.ts` and `delivering.ts` (messages to sessions), `keeper.ts`, `following.ts` and `standing.ts` (where a run stands), `transcript.ts`, `answers.ts` and `telling.ts` (what the thread gets), `origins.ts` (which sessions came from channels).
 - **The worker:** `worker.ts`, `watching.ts` (what it tells), `agent-tools.ts`. What agents read and may write: `agent-text.ts`, `reading.ts`, `wording.ts`, `offering.ts`, `allowance.ts`.
@@ -84,6 +84,18 @@ Names are stored, so changing one takes a migration.
 - `state`: `waiting`, `failed`, or `held`, a follow-up of a run that hasn't started: it becomes `waiting` as the first message is delivered. A delivered message's row is deleted, and so is that of a follow-up that couldn't be. A failed kick-off's row stays, for Try again.
 - The words aren't here: they are the message's `parts`. The digest is built at delivery, from what lies after `heardUpTo` and before `n`; then `heardUpTo` becomes `n`.
 
+**`sends`**, key (`channel`, `author`, `requestId`): what a post became whose client gave it an id (section 4)
+
+- `author`: `person:<id>` or `agent:<session>`, so an id is its author's own. `payload`, a digest of all that was sent.
+- `n`: the message; `0`: somebody was told that it never came. `at`. Rows stay as long as their channel.
+
+**`teams`**, **`team-seats`**, **`team-works`**, **`team-texts`**, **`team-wakes`**, **`team-events`** and **`missing-checks`** are tables of work by several sessions in one thread. Nothing writes them yet but tests: no contract, tool or page leads there. What each holds is said in `team-tables.ts`, the rules are `team-rules.ts`, and `team-rows.ts` has the steps of the store's transactions. What already holds of them:
+
+- A thread has a run or a team, decided in one transaction, and never the other after it.
+- Every seat of a team that isn't over counts under the cap, also one that has no session yet and those of a paused team. A team gets all its places at once, or none.
+- What a brief, a result or a reason for a block says is in `team-texts` alone. What a late result said, and what was found wrong, is in `team-events`, and a handle's instructions are in `team-seats`: none of it is for a channel's readers.
+- Each time a person has a team or a seat go on, or has a seat leave, `team-events` keeps who did.
+
 **`facts`**, key (`session`): the last facts the worker told
 
 - `active`, `wakeAt`, `open` (`request`, `type`), `at`, `incarnation`, `told`.
@@ -107,12 +119,15 @@ Editors make one, and the add sheet asks for its name (`channel-make.tsx`): with
 | Tick     | Who                                         | Gives                                             |
 | -------- | ------------------------------------------- | ------------------------------------------------- |
 | `read`   | people from Viewer, agents from Participant | `messages`, `runs`, `settings`, `more`, `history` |
-| `write`  | people and agents from Participant          | `read`, `post`, `press`, `tryAgain`               |
+| `write`  | people and agents from Participant          | `read`, `post`, `press`, `tryAgain`, `lookup`     |
 | `manage` | people from Editor                          | `write`, `configure`                              |
 
-- `post({ root, parts, audience })` answers the message's `n`. A person's is always for `everyone`. More than 30,000 bytes are refused, for a page of a list carries whole messages.
+- `post({ root, parts, audience, requestId })` answers the message's `n`. A person's is always for `everyone`. More than 30,000 bytes are refused, for a page of a list carries whole messages.
 - `tryAgain({ root })` begins a run that could not start again. Only the author of its message may, since it goes out in their name. (Pi Roam keeps the name `retry`.)
-- `press({ n, action })` answers where the text went, `{ root, n }`. People only, as `tryAgain`: agents have the tick, and each method checks.
+- `press({ n, action, requestId })` answers where the text went, `{ root, n }`. People only, as `tryAgain`: agents have the tick, and each method checks.
+- `requestId` is the caller's own name for a post or a press, new for each, and may be left out. The same again is the post there is: it answers the first number and does nothing more, whatever has changed since, but the caller still needs Write. The same id with other content is refused. A refused post keeps none. Our page sends none yet.
+- `lookup({ requestId })` answers the `n` the caller's post became, or null: it never came. That is final, so one still on its way is refused when it arrives.
+- **Version 2** of the contract brought these; a page of version 1 is served as before, each post one of its own.
 - `configure({ answers, cap })` changes the settings given, the cap from 1 to 100.
 - `history({ root, before, limit })` is for a session's agents alone (section 8). `more({ to })` asks a page's lists for older messages, or for as many as it takes to have message `to`.
 
@@ -153,6 +168,8 @@ The composer keeps a refused message, with the reason above it. A missing role i
 | A button was pressed already                       | @Anna already pressed this.                                                                    |
 | Its handle was renamed                             | This button's handle has changed.                                                              |
 | A button expired                                   | This button has expired, because the work went on.                                             |
+| Sent again under its id with other content         | Another message was sent in its place. Send it again.                                          |
+| Its id was looked up before it came                | This message came too late: it was already said not to have arrived. Send it again.            |
 
 ## 5. A run
 
@@ -350,7 +367,7 @@ A message carries no mentions to the agent: a document named in it arrives as it
 
 **As the server starts**, every run at `working` or `needs-you` is worked out anew, the outbox is delivered, a run that is `starting` with nothing in the outbox becomes `could-not-start`, and a channel's row that differs from the store is published again.
 
-**A session is removed:** its run is `gone`, its facts, its outbox rows and its open buttons end, and the thread stays. **A channel is deleted:** its rows go from every table. A write to a run changes only one that is still there, so nothing comes back to a channel deleted meanwhile.
+**A session is removed:** its run, or its seat in a team, is `gone`, its facts, its outbox rows and its open buttons end, and the thread stays. **A channel is deleted:** its rows go from every table. A write to a run changes only one that is still there, so nothing comes back to a channel deleted meanwhile.
 
 ## 11. Known limits
 

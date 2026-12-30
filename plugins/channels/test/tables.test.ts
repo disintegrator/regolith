@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+	arr,
 	BACKGROUND_CONTEXT as context,
 	defineFacet,
 	type EpochMs,
@@ -14,14 +15,18 @@ import {
 	obj,
 	query,
 	type SessionId,
+	str,
 	unknown,
+	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { type KindServer, kindServer } from "@earendil-works/pi-roam/v1/testing";
 import { type ChannelId, HandleKind } from "../contract.ts";
 import { serveHandles } from "../handles.ts";
 import { channelsPlugin } from "../plugin.ts";
 import { clearChannel, openTables } from "../store.ts";
+import { actOn } from "../team-rows.ts";
 import { Actions, Facts, Messages, Outbox, Runs } from "../tables.ts";
+import { MissingChecks, Sends, TeamEvents, Teams, TeamSeats, TeamTexts, TeamWakes, TeamWorks } from "../team-tables.ts";
 
 const TestOwner = channelsPlugin.local("test-owner", {
 	version: 1,
@@ -30,6 +35,7 @@ const TestOwner = channelsPlugin.local("test-owner", {
 		write: method(unknown()),
 		read: method(obj({}), unknown()),
 		clear: method(obj({ channel: unknown() })),
+		act: method(obj({ name: str(), args: arr(unknown()) })),
 	},
 });
 
@@ -40,6 +46,14 @@ type Rows = {
 	runs: Row<typeof Runs>[];
 	outbox: Row<typeof Outbox>[];
 	facts: Row<typeof Facts>[];
+	teams: Row<typeof Teams>[];
+	teamSeats: Row<typeof TeamSeats>[];
+	teamWorks: Row<typeof TeamWorks>[];
+	teamTexts: Row<typeof TeamTexts>[];
+	teamWakes: Row<typeof TeamWakes>[];
+	teamEvents: Row<typeof TeamEvents>[];
+	missingChecks: Row<typeof MissingChecks>[];
+	sends: Row<typeof Sends>[];
 };
 
 const testServer = defineFacet((host) => {
@@ -55,6 +69,14 @@ const testServer = defineFacet((host) => {
 					for (const row of all.runs) tx.put(tables.runs, row);
 					for (const row of all.outbox) tx.put(tables.outbox, row);
 					for (const row of all.facts) tx.put(tables.facts, row);
+					for (const row of all.teams) tx.put(tables.teams, row);
+					for (const row of all.teamSeats) tx.put(tables.teamSeats, row);
+					for (const row of all.teamWorks) tx.put(tables.teamWorks, row);
+					for (const row of all.teamTexts) tx.put(tables.teamTexts, row);
+					for (const row of all.teamWakes) tx.put(tables.teamWakes, row);
+					for (const row of all.teamEvents) tx.put(tables.teamEvents, row);
+					for (const row of all.missingChecks) tx.put(tables.missingChecks, row);
+					for (const row of all.sends) tx.put(tables.sends, row);
 					return null;
 				}, ctx),
 			read: async (_args, ctx) => ({
@@ -63,7 +85,20 @@ const testServer = defineFacet((host) => {
 				runs: (await tables.runs.page(query(Runs), 100, ctx)).items,
 				outbox: (await tables.outbox.page(query(Outbox), 100, ctx)).items,
 				facts: (await tables.facts.page(query(Facts), 100, ctx)).items,
+				teams: (await tables.teams.page(query(Teams), 100, ctx)).items,
+				teamSeats: (await tables.teamSeats.page(query(TeamSeats), 100, ctx)).items,
+				teamWorks: (await tables.teamWorks.page(query(TeamWorks), 100, ctx)).items,
+				teamTexts: (await tables.teamTexts.page(query(TeamTexts), 100, ctx)).items,
+				teamWakes: (await tables.teamWakes.page(query(TeamWakes), 100, ctx)).items,
+				teamEvents: (await tables.teamEvents.page(query(TeamEvents), 100, ctx)).items,
+				missingChecks: (await tables.missingChecks.page(query(MissingChecks), 100, ctx)).items,
+				sends: (await tables.sends.page(query(Sends), 100, ctx)).items,
 			}),
+			act: ({ name, args }, ctx) =>
+				self.tx(async (tx) => {
+					await actOn(tx, tables, { channel: "c1" as ChannelId, root: 1 }, name, args);
+					return null;
+				}, ctx),
 			clear: ({ channel }, ctx) => self.tx((tx) => clearChannel(tx, tables, channel as ChannelId), ctx),
 		};
 	});
@@ -112,6 +147,7 @@ function rowsOf(channel: ChannelId, session: SessionId): Rows {
 		usedBy: null,
 		usedAt: NONE,
 	};
+	const thread = { channel, root: 1 };
 	return {
 		messages: [
 			said,
@@ -165,6 +201,100 @@ function rowsOf(channel: ChannelId, session: SessionId): Rows {
 				told: 3,
 			},
 		],
+		teams: [
+			{
+				...thread,
+				goal: 2,
+				project: "w1" as WorkspaceId,
+				startedWith: 1,
+				startedBy: ANN,
+				startedAt: AT,
+				goalAt: AT,
+				deadline: AT,
+				wokenAt: AT,
+				dispatch: "paused",
+				pausedBy: ANN,
+				pausedWhy: "",
+				pausedAt: AT,
+				input: 3,
+				outcome: "partial",
+				endedBy: null,
+				endedAt: AT,
+				answer: 2,
+				finish: { generation: 1, first: 9, input: 3, outcome: "partial", state: "posted" },
+				recheckedBy: "b1",
+				assigned: 2,
+				turns: 1,
+				reminders: 1,
+			},
+		],
+		teamSeats: [
+			{
+				...thread,
+				seat: "h1",
+				generation: 1,
+				role: "member",
+				handle: "h1",
+				handleName: "builder",
+				instructions: "You are Builder.",
+				model: { provider: "p", model: "m", thinking: "off" },
+				session,
+				conversation: "1",
+				setup: "ready",
+				retired: false,
+				readyOn: "i1",
+				heardUpTo: 4,
+				stops: 1,
+				now: "idle",
+				toldAt: AT,
+				toldTo: "b1",
+			},
+		],
+		teamWorks: [
+			{
+				...thread,
+				goal: 2,
+				n: 1,
+				seat: "h1",
+				generation: 1,
+				attempt: 2,
+				state: "submitted",
+				purpose: "Check the contrast",
+				batch: 1,
+				check: "contrast",
+				required: true,
+				inputs: [1, 2],
+				input: 3,
+				version: "v",
+				authors: [ANN],
+				releasedAt: AT,
+				claimedAt: AT,
+				endedAt: AT,
+			},
+		],
+		teamTexts: [{ ...thread, goal: 2, n: 1, brief: "Look closely.", result: "Nine of nine." }],
+		teamWakes: [{ ...thread, goal: 2, work: 1, attempt: 2, state: "sent", at: AT }],
+		teamEvents: [
+			{
+				...thread,
+				n: 1,
+				goal: 2,
+				about: "outside-input",
+				seat: "h1",
+				person: "p1",
+				who: "Ann",
+				by: ANN,
+				work: 1,
+				attempt: 2,
+				open: true,
+				at: AT,
+				lastAt: AT,
+				count: 3,
+				text: "",
+			},
+		],
+		missingChecks: [{ channel, n: 2, at: 0, check: "contrast", why: "blocked", seat: "h1" }],
+		sends: [{ channel, author: "person:p1", requestId: "r1", payload: "x", n: 1, at: AT }],
 	};
 }
 
@@ -181,4 +311,26 @@ it("clears a channel from every table, its sessions' facts too, and no other cha
 	await write(OTHER);
 	await k.host.root(async (ctx) => (await ctx.get(TestOwner, {})).clear({ channel: "c1" }, ctx), context);
 	assert.deepEqual(await read(), OTHER);
+});
+
+it("counts a refusal of a team's said again, and writes down each time a person acts", async () => {
+	await write({ ...ONE, teams: ONE.teams.map((team) => ({ ...team, outcome: "none", dispatch: "open" })) });
+	const act = (name: string, args: unknown[]) =>
+		k.host.root(async (ctx) => (await ctx.get(TestOwner, {})).act({ name, args }, ctx), context);
+	const world = { boot: "b1", main: "1", lost: [], away: [] };
+	const { session } = ONE.teamSeats[0]!;
+	const proof = { conversation: "1", stops: 1, heard: [], upTo: 4, wakes: [] };
+	for (let again = 0; again < 5; again++) await act("bySeat", [session, proof, world, "claim", null]);
+	for (let again = 0; again < 2; again++) await act("review", ["h1", ANN, "starter", world]);
+	await act("review", ["h1", ANN, "starter", world]);
+	assert.deepEqual(
+		(await read()).teamEvents.map(({ about, by, count, text }) => [about, by, count, text]),
+		[
+			["outside-input", ANN, 3, ""],
+			["refused:claim:outside-input", null, 5, ""],
+			["reviewed", ANN, 1, "outside-input Ann"],
+			["reviewed", ANN, 1, ""],
+			["reviewed", ANN, 1, ""],
+		],
+	);
 });

@@ -227,7 +227,8 @@ export type ChannelSummary = Static<typeof ChannelSummary.schema>;
 
 export const ChannelView = channelsPlugin.view("channel");
 
-export const ChannelKind = channelsPlugin.thing("channel", {
+/** The channel of pages from before posts had an id of their client's: they stay open through an update, and go on. */
+export const ChannelKindV1 = channelsPlugin.thing("channel", {
 	version: 1,
 	make: { atLeast: editor },
 	summary: ChannelSummary,
@@ -276,6 +277,31 @@ export const ChannelKind = channelsPlugin.thing("channel", {
 		manage: { label: messages.message("tickManage"), for: "people", gives: ["write", "configure"], atLeast: editor },
 	},
 });
+/**
+ * What a client calls one of its posts, new for each: sent again with the same words under it, as when the answer to the
+ * first was lost, it is the post there is. Left out, each is a post of its own.
+ */
+const RequestId = opt(str({ min: 1, max: 200 }));
+
+export const ChannelKind = ChannelKindV1.evolve((e) =>
+	e
+		.args(
+			"post",
+			obj({
+				root: int({ min: 0 }),
+				parts: arr(SendPart, { max: 200 }),
+				audience: Audience,
+				requestId: RequestId,
+			}),
+		)
+		.args("press", obj({ n: int({ min: 1 }), action: str({ max: 10 }), requestId: RequestId }))
+		/**
+		 * The message the caller's post `requestId` became; null: it never came. That is final: should it come after all, it
+		 * is refused.
+		 */
+		.addMethod("lookup", obj({ requestId: str({ min: 1, max: 200 }) }), nullable(int()))
+		.changeTick("write", { gives: ["read", "post", "tryAgain", "press", "lookup"] }),
+);
 export type ChannelId = IdOf<typeof ChannelKind>;
 export const ChannelId = str<ChannelId>();
 
