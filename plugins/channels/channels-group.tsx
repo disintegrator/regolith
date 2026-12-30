@@ -2,7 +2,7 @@
 // haven't seen. Pi Roam refuses a list of all of Global to anyone without a role there, so there is a list for each of
 // the reader's topmost places, and what comes down to those from above, which has no dot: such a list says nothing of
 // what was read. The group stays mounted as long as the sidebar does, and keeps what the page knows of unread channels.
-import { IconButton, SideNavigation } from "@earendil-works/elanor-react";
+import { Button, IconButton, SideNavigation } from "@earendil-works/elanor-react";
 import {
 	bool,
 	compareNames,
@@ -75,19 +75,17 @@ export function ChannelsGroup({ root, model }: { readonly root: WorkspaceId; rea
 	return (
 		<SideNavigation.Root aria-labelledby={heading} data-channels-group="">
 			<div className={styles.heading}>
-				<button
+				<Button
 					aria-controls={folded ? undefined : list}
 					aria-expanded={!folded}
 					className={styles.fold}
+					hierarchy="tertiary"
+					iconEnd={folded ? <ChevronRightIcon /> : <ExpandMoreIcon />}
+					iconStart={<ForumIcon />}
 					onClick={() => setFolded(!folded)}
-					type="button"
 				>
-					<span className={styles.lead}>
-						<ForumIcon />
-					</span>
 					<span id={heading}>{t("channels")}</span>
-					{folded ? <ChevronRightIcon /> : <ExpandMoreIcon />}
-				</button>
+				</Button>
 				{folded ? <FoldedEnd rows={below.rows} /> : null}
 				<NewChannel root={root} />
 			</div>

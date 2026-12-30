@@ -174,51 +174,24 @@
 	align-items: center;
 	justify-content: space-between;
 	min-block-size: var(--semantic-dimension-size-medium);
-	padding-inline: var(--rail-row-start, 0) var(--rail-row-end, 0);
+	padding-inline-end: var(--rail-row-end, 0);
 	color: var(--semantic-color-text-secondary);
 }
 
-/* The heading's words fold the group; what stands behind them, and the +, keep their place at the end. Its icon and words
- * stand in the columns of New and Search above it. */
+/* The button that New and Search are, with the inset and the gap that the sidebar gives those. */
 .fold {
-	display: flex;
 	flex: 1;
-	align-items: center;
+	justify-content: flex-start;
 	gap: var(--semantic-dimension-space-control-gap-large);
-	min-inline-size: 0;
-	min-block-size: inherit;
-	padding: 0;
-	border: none;
-	border-radius: var(--semantic-dimension-radius-small);
-	background: transparent;
+	padding-inline: var(--rail-row-start, 0) 0;
 	color: inherit;
-	font: inherit;
-	text-align: start;
-	cursor: pointer;
-}
-
-.fold:hover {
-	color: var(--semantic-color-text-primary);
-}
-
-.fold:focus-visible {
-	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
-}
-
-.lead {
-	display: inline-flex;
-	flex: none;
-	justify-content: center;
-	inline-size: var(--semantic-dimension-size-icon);
-	block-size: var(--semantic-dimension-size-icon);
-	color: var(--semantic-color-icon-secondary);
 }
 
 .rowIcon {
 	display: contents;
 }
 
-:is(.lead, .rowIcon) > svg {
+.rowIcon > svg {
 	inline-size: 100%;
 	block-size: 100%;
 }
