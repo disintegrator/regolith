@@ -307,7 +307,7 @@ A message carries no mentions to the agent: a document named in it arrives as it
 ### Where it shows
 
 - **The view** opens in the Coding app. Its address is nothing for the top level and `<root>/<n>` for a thread at one of its messages (`spot-route.ts`).
-- **The "Channels" group** (`channels-group.tsx`) holds one Selection for each topmost place the reader has a role in. Pi Roam refuses one at Global to who has no role there, so for them a Global channel comes from the list of what comes down to their places: without a dot, for those rows have no marks. Its heading folds it, remembered on the device; folded, the heading has the dot and the number of its channels together.
+- **The "Channels" group** (`channels-group.tsx`) holds one Selection for each topmost place the reader has a role in. Pi Roam refuses one at Global to who has no role there, so for them a Global channel comes from the list of what comes down to their places: without a dot, for those rows have no marks. Its heading has the icon for all its rows, whose names start under its own, in the columns of New and Search. It folds the group, remembered on the device; folded, the heading has the dot and the number of its channels together.
 - **A row** has a dot when unread, and an inbox icon with the number of sessions that wait for a person. A screen reader hears it in words. Two channels of one name say their place.
 
 ### Messages

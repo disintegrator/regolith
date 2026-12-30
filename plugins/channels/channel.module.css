@@ -178,12 +178,13 @@
 	color: var(--semantic-color-text-secondary);
 }
 
-/* The heading's words fold the group; what stands behind them, and the +, keep their place at the end. */
+/* The heading's words fold the group; what stands behind them, and the +, keep their place at the end. Its icon and words
+ * stand in the columns of New and Search above it. */
 .fold {
 	display: flex;
 	flex: 1;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small);
+	gap: var(--semantic-dimension-space-control-gap-large);
 	min-inline-size: 0;
 	min-block-size: inherit;
 	padding: 0;
@@ -204,8 +205,31 @@
 	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
 }
 
+.lead {
+	display: inline-flex;
+	flex: none;
+	justify-content: center;
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+	color: var(--semantic-color-icon-secondary);
+}
+
+.rowIcon {
+	display: contents;
+}
+
+:is(.lead, .rowIcon) > svg {
+	inline-size: 100%;
+	block-size: 100%;
+}
+
 .rows {
 	gap: 0;
+}
+
+/* The heading has the icon for them all. Its column stays, so that the names start under the heading's. */
+.rows .rowIcon {
+	display: none;
 }
 
 .end {

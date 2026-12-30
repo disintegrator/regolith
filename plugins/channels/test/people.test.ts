@@ -40,6 +40,17 @@ async function asMia() {
 	return { page, home, mia, things, give, ...made };
 }
 
+/** Where the words of the element `selector` finds start, and the icon before them; null: none is shown. */
+const columnsOf = (selector: string) => `(() => {
+	const at = document.querySelector(${JSON.stringify(selector)});
+	const words = document.createRange();
+	words.selectNodeContents(document.createTreeWalker(at, NodeFilter.SHOW_TEXT).nextNode());
+	const { left } = words.getBoundingClientRect();
+	const icons = [...at.closest("li, button").querySelectorAll("svg")].filter((each) => each.checkVisibility());
+	const icon = icons.map((each) => each.getBoundingClientRect().left).find((each) => each < left);
+	return [icon === undefined ? null : Math.round(icon), Math.round(left)];
+})()`;
+
 const names = `[...document.querySelectorAll('${GROUP} [data-coding-thing]')].map((each) => each.querySelector('[data-coding-row-name]').innerText)`;
 
 describe("the Channels group", () => {
@@ -52,6 +63,10 @@ describe("the Channels group", () => {
 		await page.open(home);
 		await browser.wait(`${names}.length === 3`);
 		assert.deepEqual(await browser.evaluate(names), ["announcements", "general", "random"]);
+		// The heading has the icon for them all; its icon and words, and their names, stand in the columns of Search above.
+		const [icon, words] = await browser.evaluate<[number, number]>(columnsOf("[data-command-menu-button]"));
+		assert.deepEqual(await browser.evaluate(columnsOf(`${GROUP} button[aria-expanded]`)), [icon, words]);
+		assert.deepEqual(await browser.evaluate(columnsOf(rowOf(announcements))), [null, words]);
 		// Open, it is marked, though it lives where she has no role.
 		await browser.click(rowOf(announcements));
 		await browser.wait(is(`${rowOf(announcements)}[aria-current="page"]`));
