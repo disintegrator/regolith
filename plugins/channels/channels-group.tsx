@@ -4,6 +4,7 @@
 // what was read. The group stays mounted as long as the sidebar does, and keeps what the page knows of unread channels.
 import { IconButton, SideNavigation } from "@earendil-works/elanor-react";
 import {
+	bool,
 	compareNames,
 	type Context,
 	type RolePlaceRow,
@@ -17,13 +18,17 @@ import {
 import {
 	AddIcon,
 	AddThing,
+	ChevronRightIcon,
 	ErrorLine,
+	ExpandMoreIcon,
 	InboxIcon,
 	Menu,
+	plugin,
 	useAction,
 	useHeldEach,
 	useMessages,
 	useNames,
+	usePageSlot,
 	useRolePlaces,
 } from "@earendil-works/pi-roam/v1/web";
 import { type RailModel, type RailRow, RailRowView } from "@earendil-works/pi-roam/v1/web/coding";
@@ -33,6 +38,7 @@ import styles from "./channel.module.css";
 import { ChannelKind, ChannelsBelow } from "./contract.ts";
 import { writingPlace } from "./home.ts";
 import { messages } from "./messages.ts";
+import { channelsPlugin } from "./plugin.ts";
 import { type Reading, isUnread, noteReadings, readingOf, useReading } from "./unread.ts";
 
 const LIST = ["list"] as const;
@@ -41,11 +47,19 @@ const MAKES = { containers: true, makes: ChannelKind } as const;
 
 const NO_PLACES: readonly RolePlaceRow[] = [];
 
+/** Whether the group is folded, per person on this device. */
+const Folded = plugin(channelsPlugin.name).pageSlot<boolean>("folded", {
+	initial: false,
+	stored: { version: 1, schema: bool() },
+});
+
 type ThingRow = Extract<RailRow, { readonly kind: "thing" }>;
 
 export function ChannelsGroup({ root, model }: { readonly root: WorkspaceId; readonly model: RailModel }) {
 	const { t } = useMessages(messages);
 	const heading = useId();
+	const list = useId();
+	const [folded, setFolded] = usePageSlot(Folded, "group");
 	const places = useRolePlaces(root, CONTAINERS);
 	const top = useMemo(() => (places.kind === "ready" ? topmost(places.rows) : NO_PLACES), [places]);
 	const below = useBelow(top);
@@ -60,15 +74,27 @@ export function ChannelsGroup({ root, model }: { readonly root: WorkspaceId; rea
 	return (
 		<SideNavigation.Root aria-labelledby={heading} data-channels-group="">
 			<div className={styles.heading}>
-				<span id={heading}>{t("channels")}</span>
+				<button
+					aria-controls={folded ? undefined : list}
+					aria-expanded={!folded}
+					className={styles.fold}
+					onClick={() => setFolded(!folded)}
+					type="button"
+				>
+					<span id={heading}>{t("channels")}</span>
+					{folded ? <ChevronRightIcon /> : <ExpandMoreIcon />}
+				</button>
+				{folded ? <FoldedEnd rows={below.rows} /> : null}
 				<NewChannel root={root} />
 			</div>
 			<ErrorLine text={error} />
-			<SideNavigation.List className={styles.rows}>
-				{rows.map((row) => (
-					<ChannelItem key={row.thing} model={model} row={row} />
-				))}
-			</SideNavigation.List>
+			{folded ? null : (
+				<SideNavigation.List className={styles.rows} id={list}>
+					{rows.map((row) => (
+						<ChannelItem key={row.thing} model={model} row={row} />
+					))}
+				</SideNavigation.List>
+			)}
 		</SideNavigation.Root>
 	);
 }
@@ -90,6 +116,18 @@ export function ChannelRowEnd({ row }: { readonly row: RailRow }) {
 			{which === undefined ? null : <span className={styles.which}>{which}</span>}
 			{reading === undefined || reading.needsYou === 0 ? null : <NeedsYou count={reading.needsYou} />}
 			{reading !== undefined && isUnread(reading) ? <SessionMark status="unread" /> : null}
+		</span>
+	);
+}
+
+/** What the folded group has to say of its channels together, so that folding it hides no news. */
+function FoldedEnd({ rows }: { readonly rows: readonly SelectionRow[] }) {
+	const readings = rows.map(readingOf);
+	const needsYou = readings.reduce((sum, reading) => sum + reading.needsYou, 0);
+	return (
+		<span className={styles.end} data-folded-end="">
+			{needsYou === 0 ? null : <NeedsYou count={needsYou} />}
+			{readings.some(isUnread) ? <SessionMark status="unread" /> : null}
 		</span>
 	);
 }

@@ -3,7 +3,7 @@
 ### Added
 
 - Channels: people and agents talk in threads, in a project or in Global.
-- A Channels group in the sidebar, with a dot on the channels that have something new for you.
+- A Channels group in the sidebar that folds, with a dot on the channels that have something new for you.
 - Handles: a name with instructions and a model. A message that names one starts a session.
 - A card on the thread says where its session stands and leads to it; the session shows the message, with a way back.
 - A mark on the channels whose sessions wait for a person, and a limit on how many work at once.

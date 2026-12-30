@@ -20,6 +20,8 @@ You need to be an Editor in the project.
 - **`@`** names a person or a handle.
 - **A dot** beside a channel says it has messages you haven't seen. A channel from Global has one only if you have a
   role in Global.
+- **Fold the list:** press **Channels** in the sidebar. Folded, it still shows a dot, and how many sessions wait for a
+  person.
 
 ## Hand over work
 

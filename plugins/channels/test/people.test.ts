@@ -87,6 +87,28 @@ describe("the Channels group", () => {
 		assert.deepEqual(browser.errors, []);
 	});
 
+	it("folds to its heading, which still says what is new, and stays so over a reload", async () => {
+		const { page, browser, home, give, mia, project, channel, makeChannel, say } = await asMia();
+		await give(mia, project, "participant");
+		const other = await makeChannel("other", project);
+		await page.open(home);
+		await browser.wait(`${is(rowOf(channel))} && ${is(rowOf(other))}`);
+		await browser.click(`${GROUP} button[aria-expanded="true"]`);
+		await browser.wait(isNot(rowOf(channel)));
+		const news = `${GROUP} [data-folded-end] [data-session-mark="unread"]`;
+		assert.equal(await browser.evaluate(is(news)), false);
+		await say("Something new");
+		await browser.wait(is(news));
+		await picture(browser, "folded");
+		await page.open(home);
+		await browser.wait(is(news));
+		assert.equal(await browser.evaluate(is(rowOf(channel))), false);
+		// Unfolded again, also for the cases after this one: it is the browser that remembers.
+		await browser.click(`${GROUP} button[aria-expanded="false"]`);
+		await browser.wait(`${dotted(channel)} && ${isNot(news)}`);
+		assert.deepEqual(browser.errors, []);
+	});
+
 	it("shows no dot for the reader's own message, not for a moment", async () => {
 		const { page, browser, at, give, mia, project, channel, makeChannel } = await asMia();
 		await give(mia, project, "participant");

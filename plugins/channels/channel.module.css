@@ -178,6 +178,32 @@
 	color: var(--semantic-color-text-secondary);
 }
 
+/* The heading's words fold the group; what stands behind them, and the +, keep their place at the end. */
+.fold {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	min-block-size: inherit;
+	padding: 0;
+	border: none;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.fold:hover {
+	color: var(--semantic-color-text-primary);
+}
+
+.fold:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}
+
 .rows {
 	gap: 0;
 }
