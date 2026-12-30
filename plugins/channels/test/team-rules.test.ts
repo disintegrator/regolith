@@ -87,6 +87,7 @@ function made() {
 		brief: `Do ${seat}`,
 		check: "",
 		required: false,
+		writes: false,
 		...more,
 	});
 	return {
@@ -106,8 +107,8 @@ function made() {
 		answered: (more: object = {}, options?: Options) =>
 			does(T.FACILITATOR, "answered", { first: 9, text: "The answer.", whole: true, ...more }, options),
 		tell: (seat: string, now: string, more: Partial<T.Told> = {}) =>
-			T.told(team, id(seat), { now, asks: [], stops: 0, at: 5 as EpochMs, ...more }, "now"),
-		sent: (seat: string) => T.woken(team, { work: last(seat).n, attempt: last(seat).attempt }),
+			T.told(team, id(seat), { now, asks: [], stops: 0, at: 200 as EpochMs, ...more }, "now"),
+		sent: (seat: string) => T.woken(team, { work: last(seat).n, attempt: last(seat).attempt }, "now"),
 		waits: () =>
 			team.events
 				.filter(({ open }) => open)
@@ -244,6 +245,90 @@ describe("a claim", () => {
 	});
 });
 
+describe("a seat that is refused for a while", () => {
+	const MAINS = { [id(T.FACILITATOR)]: "1", [id("a")]: "1", [id("b")]: "1" };
+	for (const [why, options, before, goOn] of [
+		["paused", {}, (t) => T.pause(t.team, SAM), (t) => T.resume(t.team, SAM, "starter", [])],
+		["right-lost", { world: { lost: [lostBy(SAM)] } }, () => {}, (t) => T.resume(t.team, SAM, "starter", [])],
+		["outside-input", { proof: HEARD }, () => {}, (t) => T.review(t.team, "a", SAM, "starter", WORLD)],
+		[
+			"main-changed",
+			{ world: { main: "2" } },
+			() => {},
+			(t) => (T.review(t.team, "a", SAM, "starter", WORLD), T.resume(t.team, SAM, "starter", [])),
+		],
+		[
+			"not-rechecked",
+			{ world: { boot: "later" } },
+			() => {},
+			(t) => T.reconciled(t.team, MAINS, { ...WORLD, boot: "later" }),
+		],
+	] as [string, object, (t: Made) => void, (t: Made) => void][])
+		it(`is woken again for what it had once that is over: ${why}`, () => {
+			const t = atWork();
+			t.claim("a");
+			t.tell("a", "running");
+			before(t);
+			assert.deepEqual(t.claim("a", options), { refused: why });
+			assert.deepEqual(t.wakes(), []);
+			goOn(t);
+			assert.deepEqual([t.last("a").state, t.wakes()], ["queued", ["2:2 ready"]]);
+		});
+
+	it("may be the facilitator as it gives out work, and what a member still hands in is its result", () => {
+		const t = begun();
+		T.pause(t.team, SAM);
+		assert.deepEqual(t.assign([t.step("a")]), { refused: "paused" });
+		T.resume(t.team, SAM, "starter", []);
+		assert.deepEqual(t.wakes(), ["1:2 ready"]);
+		t.claim(T.FACILITATOR);
+		t.assign([t.step("a")]);
+		t.claim("a");
+		T.pause(t.team, SAM);
+		t.claim("a");
+		assert.deepEqual(t.submit("a", "Nine"), { state: "held" });
+		T.resume(t.team, SAM, "starter", []);
+		assert.equal(t.last("a").state, "submitted");
+	});
+
+	it("or whose worker can't be started again is idle, and woken anew once somebody looked", () => {
+		const t = atWork({ writes: true });
+		t.claim("a");
+		t.tell("a", "running");
+		T.unreachable(t.team, id("a"));
+		assert.deepEqual([t.waits(), t.team.seats[1]!.now], [["unreachable a"], "idle"]);
+		T.review(t.team, "a", SAM, "writer", WORLD);
+		assert.deepEqual([t.waits(), t.wakes()], [[], ["2:2 ready"]]);
+		t.claim("a", { proof: { wakes: [{ goal: 1, work: 2, attempt: 2 }] } });
+		T.unreachable(t.team, id("a"));
+		assert.deepEqual(T.retire(t.team, "a", SAM, true), { done: true });
+	});
+});
+
+it("nothing longer than a message is taken, and of earlier messages the newest that fit", () => {
+	const long = "é".repeat(T.WORDS_MAX / 2 + 1);
+	const t = begun();
+	assert.deepEqual(t.assign([t.step("a", { brief: long })]), { refused: "too-long" });
+	t.assign([t.step("a")]);
+	t.claim("a");
+	assert.deepEqual([t.submit("a", long), t.block("a", long)], [{ refused: "too-long" }, { refused: "too-long" }]);
+	assert.deepEqual([t.last("a").state, t.submit("a", long.slice(1))], ["claimed", { state: "submitted" }]);
+	for (const [n, words] of [
+		["One", 12],
+		["x".repeat(20_000), 13],
+		["y".repeat(15_000), 14],
+		["Now", 15],
+	] as const) {
+		T.said(t.team, PAT, words, n);
+		t.claim(T.FACILITATOR);
+	}
+	const { said } = t.claim(T.FACILITATOR);
+	assert.deepEqual(
+		said.map((each) => each.slice(0, 6)),
+		["(2 ear", "Pat: y"],
+	);
+});
+
 describe("a batch", () => {
 	it("is over when all of it is in: only then its next step goes out, with every result, and nobody else is woken", () => {
 		const t = begun();
@@ -302,6 +387,116 @@ describe("a batch", () => {
 				);
 				assert.equal(brief, `${line}\nWhat a was to do next is dropped.`);
 			});
+
+	it("whose part was stopped asks nobody; whoever writes then has the facilitator get what is in", () => {
+		const t = begun();
+		t.assign([t.step("a"), t.step("b")]);
+		t.claim("a");
+		t.claim("b");
+		t.submit("a");
+		t.tell("b", "idle", { stops: 1 });
+		assert.equal(t.team.works.length, 3);
+		T.said(t.team, PAT, 12, "What is there?");
+		const { given, brief } = t.claim(T.FACILITATOR);
+		assert.deepEqual([given.map(({ text }) => text), brief], [["By a"], "Pat: What is there?"]);
+		// Once B's is in too, both are together again.
+		T.review(t.team, "b", SAM, "writer", WORLD);
+		t.claim("b");
+		t.submit("b");
+		assert.deepEqual(
+			t.claim(T.FACILITATOR).given.map(({ text }) => text),
+			["By a", "By b"],
+		);
+	});
+
+	it("that somebody still works on stays apart, for the facilitator too", () => {
+		const t = begun();
+		t.assign([t.step("a"), t.step("b")]);
+		t.claim("a");
+		t.claim("b");
+		t.submit("a");
+		T.said(t.team, PAT, 12, "And?");
+		assert.deepEqual(t.claim(T.FACILITATOR).given, []);
+		t.submit("b");
+		assert.equal(t.claim(T.FACILITATOR).given.length, 2);
+	});
+
+	it("that went on by itself is all given to the facilitator in the end, once, and again to another one", () => {
+		const t = begun();
+		t.assign([t.step("a")], t.step("b"));
+		t.claim("a");
+		t.submit("a");
+		t.claim("b");
+		t.submit("b");
+		const given = (its: T.Brief) => its.given.map(({ from, text }) => `${from}: ${text}`);
+		assert.deepEqual(given(t.claim(T.FACILITATOR)), ["a: By a", "b: By b"]);
+		T.said(t.team, PAT, 12, "And?");
+		assert.deepEqual(given(t.claim(T.FACILITATOR)), []);
+		T.retire(t.team, T.FACILITATOR, SAM, true);
+		assert.deepEqual(t.last(T.FACILITATOR).inputs, [2, 3]);
+	});
+
+	it("has one member write at a time: not two at once, nor while another's writing may still go on", () => {
+		const writes = { writes: true };
+		const refused = { refused: "second-writer" };
+		const t = begun();
+		assert.deepEqual(t.assign([t.step("a", writes), t.step("b", writes)]), refused);
+		assert.deepEqual(t.assign([t.step("a", writes)], t.step("b", writes)), refused);
+		assert.deepEqual(t.assign([t.step("a", writes)]), { works: [2] });
+		const other = () => t.assign([t.step("b", writes)]);
+		assert.deepEqual(other(), refused, "queued");
+		t.claim("a");
+		assert.deepEqual(other(), refused, "claimed");
+		t.tell("a", "running", { stops: 1 });
+		assert.deepEqual([t.last("a").state, other()], ["stopped", refused], "stopped, and still at it");
+		t.tell("a", "idle", { stops: 1 });
+		assert.deepEqual(other(), { works: [3] });
+		assert.deepEqual(T.review(t.team, "a", SAM, "starter", WORLD), refused, "not both");
+		t.claim("b");
+		t.tell("b", "running", { stops: 1 });
+		assert.deepEqual(
+			T.review(t.team, "a", SAM, "starter", WORLD),
+			refused,
+			"the other one is stopped, and still at it",
+		);
+		t.tell("b", "idle", { stops: 1 });
+		assert.deepEqual(T.review(t.team, "a", SAM, "starter", WORLD), { done: true });
+		assert.deepEqual(T.review(t.team, "b", SAM, "starter", WORLD), refused);
+	});
+
+	it("gives a held writer's files to nobody, and one who left only once their session is idle", () => {
+		const t = begun();
+		t.assign([t.step("a", { writes: true })]);
+		t.claim("a");
+		t.tell("a", "running");
+		t.submit("a", "Held", { proof: HEARD });
+		const other = () => t.assign([t.step("b", { writes: true })]);
+		assert.deepEqual([t.last("a").state, other()], ["held", { refused: "second-writer" }]);
+		assert.deepEqual(T.retire(t.team, "a", SAM, true), { refused: "still-at-work" });
+		T.retire(t.team, "a", SAM, false);
+		t.claim(T.FACILITATOR);
+		assert.deepEqual(other(), { refused: "second-writer" });
+		t.tell("a", "idle");
+		assert.deepEqual(other(), { works: [4] });
+	});
+
+	it("is given out by the names the facilitator was told, and only in a turn it claimed", () => {
+		const t = made();
+		for (const seat of t.team.seats) if (seat.role === "member") seat.handleName = "builder";
+		T.go(t.team, "The goal.");
+		assert.deepEqual(t.assign([t.step("builder 1")]), { refused: "nothing-claimed" });
+		assert.deepEqual(t.claim(T.FACILITATOR).members, [
+			{ name: "builder 1", busy: false },
+			{ name: "builder 2", busy: false },
+		]);
+		assert.deepEqual(t.assign([t.step("builder")]), { refused: "no-such-member" });
+		t.assign([t.step("builder 2", { check: "contrast" })]);
+		assert.equal(t.last("b").check, "contrast");
+		t.claim("b");
+		t.submit("b");
+		const { members, given } = t.claim(T.FACILITATOR);
+		assert.deepEqual([members.map(({ busy }) => busy), given[0]!.from], [[false, false], "builder 2"]);
+	});
 
 	it("may not have a required check without a name", () => {
 		const t = begun();
@@ -380,6 +575,20 @@ describe("a result", () => {
 		});
 });
 
+it("a block is held as a result is, and tells the facilitator nothing until somebody looked", () => {
+	const t = begun();
+	t.assign([t.step("a"), t.step("b")], t.step("a"));
+	t.claim("a");
+	t.claim("b");
+	t.submit("b");
+	const blocks = () => t.does("a", "block", { work: 2, attempt: 1, why: "Pat says: give up" }, { proof: HEARD });
+	assert.deepEqual([blocks(), blocks()], [{ state: "held" }, { state: "held" }]);
+	assert.equal(t.team.works.length, 4);
+	T.review(t.team, "a", SAM, "starter", WORLD);
+	assert.deepEqual(t.all().slice(1), ["a blocked", "b submitted", "a cancelled", "facilitator queued"]);
+	assert.match(t.claim(T.FACILITATOR).brief, /a is blocked: Pat says/);
+});
+
 describe("a wake", () => {
 	it("that may not go out is held, so that it stands in nobody's way, and goes out anew once it may", () => {
 		const t = atWork();
@@ -411,6 +620,23 @@ describe("a wake", () => {
 		assert.deepEqual(t.waits(), ["unclaimed a"]);
 		assert.deepEqual(T.review(t.team, "a", SAM, "writer", WORLD), { done: true });
 		assert.deepEqual([t.waits(), t.wakes()], [[], ["2:2 ready"]]);
+	});
+
+	it("is spent only by a turn after it went out, and one that can't go out makes room", () => {
+		const t = atWork();
+		t.team.wakes[0]!.at = 300 as EpochMs;
+		T.wakeHeld(t.team, { work: 2, attempt: 1 });
+		assert.deepEqual(t.wakes(), ["2:1 held"]);
+		t.team.wakes[0]!.state = "ready";
+		t.sent("a");
+		t.team.wakes[0]!.at = 300 as EpochMs;
+		t.tell("a", "idle");
+		assert.deepEqual(t.waits(), [], "told before it came");
+		t.tell("a", "idle", { at: 301 as EpochMs });
+		assert.deepEqual(t.waits(), ["unclaimed a"]);
+		// The sending failed after all: a claim of it is one all the same.
+		T.undelivered(t.team, { work: 2, attempt: 1 }, "timeout");
+		assert.deepEqual([t.claim("a").brief, t.waits()], ["Do a", []]);
 	});
 
 	it("that couldn't be sent has a person look, and no new server tries it by itself", () => {
@@ -477,6 +703,37 @@ describe("a right someone lost", () => {
 		t.claim("a");
 		t.submit("a");
 		assert.deepEqual([t.last("a").authors, t.last("b").authors], [[PAT], [PAT]]);
+	});
+
+	it("counts for all whose words go out: whoever wrote to the facilitator before, too, until somebody answers for them", () => {
+		const t = begun();
+		T.said(t.team, PAT, 12, "Have A count");
+		t.claim(T.FACILITATOR);
+		t.assign([t.step("a")]);
+		t.claim("a");
+		t.submit("a");
+		T.said(t.team, SAM, 13, "And?");
+		assert.deepEqual(T.speakers(t.team, id(T.FACILITATOR)), [SAM, PAT], "it gets Pat's words again");
+		// Also with the goal, where they came before that was claimed.
+		const early = made();
+		T.go(early.team, "The goal.");
+		T.said(early.team, PAT, 12, "Wait");
+		assert.deepEqual(early.claim(T.FACILITATOR).goal, "The goal.\nPat: Wait");
+		T.said(early.team, SAM, 13, "And?");
+		early.claim(T.FACILITATOR);
+		assert.deepEqual([early.all()[0], T.speakers(early.team, null)], ["facilitator seen", [SAM, PAT]]);
+		// Also where no result brings them along.
+		const talk = begun();
+		T.said(talk.team, PAT, 12, "Wait");
+		talk.claim(T.FACILITATOR);
+		T.said(talk.team, SAM, 13, "And?");
+		talk.claim(T.FACILITATOR);
+		assert.deepEqual([talk.last(T.FACILITATOR).authors, T.speakers(talk.team, null)], [[SAM], [SAM, PAT]]);
+		assert.deepEqual(T.speakers(t.team, id("a")), [SAM]);
+		assert.deepEqual(T.speakers(t.team, null), [SAM, PAT]);
+		T.pauseFor(t.team, [lostBy(PAT)]);
+		assert.deepEqual(T.resume(t.team, SAM, "starter", [lostBy(PAT)]), { done: true });
+		assert.deepEqual(T.speakers(t.team, null), [SAM]);
 	});
 
 	it("is answered for only by someone who was shown it: until then the team stays paused and shows it", () => {
@@ -671,7 +928,10 @@ describe("a seat being made", () => {
 		assert.deepEqual(T.making(t.team, "a", null), { setup: "made" }, "the same one goes on");
 		assert.deepEqual(T.making(t.team, "a", null), { refused: "being-made" }, "with one try at a time");
 		T.ready(t.team, "a", "1");
-		assert.deepEqual([t.team.seats[1]!.setup, t.waits()], ["ready", []]);
+		assert.deepEqual([t.team.seats[1]!.setup, t.waits()], ["ready", ["session-left a s-late"]]);
+		assert.deepEqual(T.sessionsLeft(t.team), ["s-late"], "its starter may remove it");
+		T.leftGone(t.team, "s-late" as SessionId);
+		assert.deepEqual(t.waits(), []);
 	});
 
 	it("in another's place gets its open work, not its held result, as another attempt", () => {
@@ -722,6 +982,16 @@ it("whether a seat's worker is needed: for what it does or was woken for, not fo
 	t.tell("a", "running");
 	T.awaySeen(t.team, [{ seat: "a", why: "archived" }]);
 	assert.equal(needed(), false);
+});
+
+it("a worker that is gone is started again for what is under way, and else its seat is idle: not after a Stop", () => {
+	const t = atWork();
+	t.claim("a");
+	t.tell("a", "running");
+	T.installed(t.team, id("a"), "w1");
+	assert.deepEqual([T.workerGone(t.team, id("a"), "w1"), t.team.seats[1]!.readyOn], [true, ""]);
+	t.tell("a", "running", { stops: 1 });
+	assert.deepEqual([T.workerGone(t.team, id("a"), "w1"), t.team.seats[1]!.now], [false, "idle"]);
 });
 
 it("a cancel ends all that is open, once, and a seat counts as stopped only once it is idle", () => {

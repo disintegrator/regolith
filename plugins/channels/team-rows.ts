@@ -138,7 +138,12 @@ export const TEAM_ACTS = {
 	retire: T.retire,
 	reconciled: T.reconciled,
 	woken: T.woken,
+	wakeHeld: T.wakeHeld,
 	undelivered: T.undelivered,
+	installed: T.installed,
+	workerGone: T.workerGone,
+	unreachable: T.unreachable,
+	leftGone: T.leftGone,
 	said: T.said,
 	sessionGone: T.sessionGone,
 };

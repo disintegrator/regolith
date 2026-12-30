@@ -19,6 +19,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { denial, refusal, type RoamError } from "../../shared/roam.ts";
+import { wordsOf } from "./agent-text.ts";
 import type { Author } from "./contract.ts";
 import { FACILITATOR_BRIEF } from "./facilitator-brief.ts";
 import { messages } from "./messages.ts";
@@ -28,7 +29,7 @@ import type { NotBegun } from "./run-rows.ts";
 import type { Form } from "./settings.ts";
 import { alreadyStarted, cut, handlesIn, Kickoff, labelled, type Ready, sessionName } from "./starting.ts";
 import type { ActArgs, TeamActs, TeamBeginning } from "./team-rows.ts";
-import { FACILITATOR, type Person as Named, type Seat, seatNamed, type Team } from "./team-rules.ts";
+import { FACILITATOR, type Person as Named, type Seat, seatNamed, sessionsLeft, type Team } from "./team-rules.ts";
 
 type Person = Extract<Author, { kind: "person" }>;
 type SeatPlan = TeamBeginning["seats"][number];
@@ -71,6 +72,10 @@ export class TeamKickoff extends Context.Service<
 		isBare(session: SessionId): Effect.Effect<boolean, RoamError>;
 		/** What the caller lacks to have the seat of `session` work: `make`, `send` or `request`; null: nothing. */
 		lacks(place: WorkspaceId, session: SessionId): Effect.Effect<string | null, RoamError>;
+		/** Has the keeper follow where the sessions of the thread's team are. */
+		follow(root: number): Effect.Effect<void, RoamError>;
+		/** Those of `sessions` that are there, by their names. */
+		names(sessions: readonly SessionId[]): Effect.Effect<readonly Stray[], RoamError>;
 		/** The caller's own sessions in `place` of these names, made since `since`, that no thread knows. */
 		strays(place: WorkspaceId, names: readonly string[], since: number): Effect.Effect<readonly Stray[], RoamError>;
 	}
@@ -140,6 +145,7 @@ export const startTeam = Effect.fnUntraced(function* (by: Person, { root, parts,
 		if (typeof n === "string") return yield* notBegun(n, root, seats.length, cap);
 		yield* told(log, n, true);
 		yield* Effect.forEach(seats, ({ seat }) => setUp(root === 0 ? n : root, seat, null, parts), { discard: true });
+		yield* setOff(root === 0 ? n : root);
 		return n;
 	}).pipe(background);
 });
@@ -253,6 +259,29 @@ const steps = Effect.fnUntraced(function* (root: number, name: string, parts: re
 	return null;
 });
 
+/**
+ * Has the team of thread `root` begin once every seat is ready: its facilitator is woken for the goal, which the message
+ * says. Looked at once more before that: whoever started it may have got rights of their own on a seat since.
+ */
+const setOff = Effect.fnUntraced(function* (root: number) {
+	const teams = yield* TeamKickoff;
+	const team = yield* teams.team(root);
+	if (team === null || team.team.outcome !== "none" || team.team.wokenAt !== 0) return;
+	const seats = team.seats.filter(({ retired }) => !retired);
+	if (seats.some(({ setup }) => setup !== "ready")) return;
+	for (const { seat, session } of seats) {
+		if (yield* teams.isBare(session)) continue;
+		yield* Effect.andThen(teams.giveBack(session, "things"), teams.giveBack(session, "session")).pipe(Effect.ignore);
+		if (yield* teams.isBare(session)) continue;
+		yield* teams.act(root, "attend", ["rights-kept", seat]);
+		return;
+	}
+	// As it is stored, with each handle by the name it had.
+	const goal = wordsOf(yield* (yield* Kickoff).words(team.team.startedWith));
+	yield* teams.act(root, "go", [goal]);
+	yield* teams.follow(root);
+}, reportedAs("a team that couldn't begin"));
+
 /** The team of thread `root`, for `by`, who started it. */
 const theirs = Effect.fnUntraced(function* (root: number, by: Author) {
 	const teams = yield* TeamKickoff;
@@ -282,7 +311,12 @@ export const tryTeamAgain = Effect.fnUntraced(function* (root: number, by: Autho
 	const team = yield* theirs(root, by);
 	const [kickoff, teams] = [yield* Kickoff, yield* TeamKickoff];
 	const open = team.seats.filter(({ retired, setup }) => !retired && setup !== "ready" && setup !== "gone");
-	if (open.length === 0) return yield* alreadyStarted;
+	const parts = yield* kickoff.words(team.team.startedWith);
+	if (open.length === 0) {
+		// Ready, and not begun: something was in the way.
+		if (team.team.wokenAt !== 0) return yield* alreadyStarted;
+		return yield* setOff(root).pipe(background);
+	}
 	const those = open.filter((seat) => !isUncertain(team, seat) || anew.includes(seat.seat));
 	if (those.length === 0)
 		return yield* refusal("channels: a session that may be there", { message: messages.message("seatUncertain") });
@@ -293,24 +327,29 @@ export const tryTeamAgain = Effect.fnUntraced(function* (root: number, by: Autho
 			return yield* refusal("channels: a seat's model isn't offered", {
 				message: messages.message("modelGone", handleName),
 			});
-	const parts = yield* kickoff.words(team.team.startedWith);
 	const startedBy = team.team.startedBy;
 	return yield* Effect.forEach(
 		those,
 		(seat) => setUp(root, seat.seat, anew.includes(seat.seat) ? startedBy : null, parts),
 		{ discard: true },
-	).pipe(background);
+	).pipe(Effect.andThen(setOff(root)), background);
 });
 
 /**
- * The sessions that may have been made for the seats of which that isn't known, for `by`, who started the team and may
+ * The sessions made for no seat, and those that may have been made for the seats of which that isn't known, for `by`, who started the team and may
  * remove them: their own, by the name such a session gets, and known to no thread.
  */
 export const straysOf = Effect.fnUntraced(function* (root: number, by: Author) {
 	const team = yield* theirs(root, by);
+	const teams = yield* TeamKickoff;
+	const noted = sessionsLeft(team);
+	const left = yield* teams.names(noted);
+	for (const session of noted)
+		if (!left.some((each) => each.session === session)) yield* teams.act(root, "leftGone", [session]);
 	const uncertain = team.seats.filter((seat) => !seat.retired && isUncertain(team, seat));
-	if (uncertain.length === 0) return [];
+	if (uncertain.length === 0) return left;
 	const parts = yield* (yield* Kickoff).words(team.team.startedWith);
 	const names = uncertain.map((seat) => titleOf(seat, parts));
-	return yield* (yield* TeamKickoff).strays(team.team.project, names, team.team.startedAt);
+	const found = yield* teams.strays(team.team.project, names, team.team.startedAt);
+	return [...left, ...found.filter(({ session }) => !noted.includes(session))];
 });

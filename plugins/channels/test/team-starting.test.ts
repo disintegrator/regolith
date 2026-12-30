@@ -11,6 +11,7 @@ import {
 	withCancel,
 } from "@earendil-works/pi-roam/v1";
 import { mentionPart } from "@earendil-works/pi-roam/v1/mentions";
+import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import * as Effect from "effect/Effect";
 import { fromRoam, refusal, type RoamError, runRoam } from "../../../shared/roam.ts";
@@ -63,7 +64,19 @@ function world({
 			did.push(name);
 			return done();
 		});
-	const settings = { kept, lacks, main, offered, shared, boot };
+	const settings = {
+		kept,
+		lacks,
+		main,
+		offered,
+		shared,
+		boot,
+		there: true,
+		again: "",
+		said: GO as readonly SendPart[],
+	};
+	/** Every seat was ready: what is looked at then is the look before the team begins. */
+	const isWhole = () => team!.seats.every(({ setup }) => setup === "ready");
 	const teams = TeamKickoff.of({
 		boot: Effect.suspend(() => settings.boot),
 		channel: Effect.succeed({ isGlobal: global, form }),
@@ -73,8 +86,9 @@ function world({
 			call("begin", () => {
 				did.push(`says ${message.parts.map((part) => (typeof part === "string" ? part : part.label)).join("")}`);
 				if (typeof begins !== "number") return begins;
+				settings.said = [...message.parts];
 				team = {
-					now: NEVER,
+					now: 100 as EpochMs,
 					team: {
 						channel: "c" as ChannelId,
 						root: 7,
@@ -121,9 +135,17 @@ function world({
 				did.push(`as ${name}`);
 			}),
 		main: (session) => call(`main ${seatOf(session)}`, () => settings.main),
-		giveBack: (session, on) => call(`give-back-${on} ${seatOf(session)}`, () => {}),
-		isBare: () => Effect.sync(() => !settings.kept),
+		giveBack: (session, on) =>
+			call(`give-back-${on} ${seatOf(session)}`, () => {
+				if (isWhole() && settings.again === "until given back") settings.again = "";
+			}),
+		isBare: () => Effect.sync(() => !settings.kept && !(isWhole() && settings.again !== "")),
 		lacks: () => Effect.sync(() => settings.lacks),
+		follow: (root) => call(`follow ${root}`, () => {}),
+		names: (sessions) =>
+			Effect.sync(() =>
+				sessions.filter(() => settings.there).map((session) => ({ session, name: "builder: left" })),
+			),
 		strays: (_place, names) => Effect.succeed(names.map((name) => ({ session: "s-lost" as SessionId, name }))),
 	});
 	const kickoff = {
@@ -137,7 +159,7 @@ function world({
 				place: PLACE,
 				placeName: null,
 			})),
-		words: () => Effect.succeed(GO),
+		words: () => Effect.succeed(settings.said),
 		isArchived: () => Effect.sync(() => fails["archived"] !== undefined),
 	} as unknown as Kickoff["Service"];
 	const log = ChannelLog.of({
@@ -233,7 +255,15 @@ describe("a start", () => {
 			"give-back-session facilitator",
 			"ready facilitator",
 		]);
-		assert.deepEqual([w.team().wakes, w.team().works, w.shows()], [[], [], []]);
+		assert.deepEqual(w.did.slice(-2), ["go @reviewer and @builder fix the filter", "follow 7"]);
+		assert.deepEqual(
+			w.team().wakes.map(({ work, state }) => [work, state]),
+			[[1, "ready"]],
+		);
+		assert.deepEqual(
+			w.team().works.map(({ seat }) => seat),
+			[T.FACILITATOR],
+		);
 	});
 
 	for (const [why, options, parts] of [
@@ -378,6 +408,26 @@ describe("trying again", () => {
 		T.cancel(w.team(), ANN);
 		found.resolve("later");
 		await assert.rejects(again, key("teamOver"));
+	});
+
+	it("begins only once its sponsor has no rights of their own again on a seat, and takes them where it can", async () => {
+		const w = world();
+		w.settings.again = "for good";
+		await w.start();
+		assert.deepEqual([w.shows(), w.team().works], [["rights-kept facilitator "], []]);
+		w.settings.again = "until given back";
+		await w.again();
+		assert.deepEqual([w.shows(), w.team().works.length], [[], 1]);
+		await assert.rejects(w.again(), key("alreadyStarted"));
+	});
+
+	it("lists a session nobody waited for until it is gone", async () => {
+		const w = world();
+		await w.start();
+		T.linked(w.team(), A, 1, "s-late" as SessionId);
+		assert.deepEqual(await w.strays(), [{ session: "s-late", name: "builder: left" }]);
+		w.settings.there = false;
+		assert.deepEqual([await w.strays(), w.shows()], [[], []]);
 	});
 
 	it("by two at once goes on with each seat once", async () => {

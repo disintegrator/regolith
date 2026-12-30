@@ -15,5 +15,8 @@ export const DELIVERY_MS = 90_000;
 /** The pauses before each further try. */
 export const AGAIN_MS = [1000, 5000];
 
+/** How long a seat's worker may take, once it is there, until the tools of its role are. */
+export const TOOLS_MS = 10_000;
+
 /** How long a server's answer of who may send to a session is waited for. */
 export const ACCESS_MS = 5000;

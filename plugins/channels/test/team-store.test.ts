@@ -192,7 +192,9 @@ describe("what is written of a team", () => {
 		await act("go", ["The goal."]);
 		const claimed = await act("bySeat", [chair, proof(1), WORLD, "claim", null]);
 		assert.equal((claimed as T.Brief).brief, "The goal.");
-		const steps = [{ seat: "a", purpose: "Contrast", brief: "Secret.", check: "contrast", required: true }];
+		const steps = [
+			{ seat: "a", purpose: "Contrast", brief: "Secret.", check: "contrast", required: true, writes: false },
+		];
 		await act("bySeat", [chair, proof(1), WORLD, "assign", { steps, next: null }]);
 		await act("bySeat", [its["a"]!, proof(2), WORLD, "claim", null]);
 		await act("bySeat", [its["a"]!, proof(2), WORLD, "block", { work: 2, attempt: 1, why: "No device" }]);
@@ -241,7 +243,7 @@ describe("what is written of a team", () => {
 		const chair = its[T.FACILITATOR]!;
 		await act("go", ["The goal."]);
 		await act("bySeat", [chair, proof(1), WORLD, "claim", null]);
-		const steps = [{ seat: "a", purpose: "Look", brief: "Look.", check: "", required: false }];
+		const steps = [{ seat: "a", purpose: "Look", brief: "Look.", check: "", required: false, writes: false }];
 		await act("bySeat", [chair, proof(1), WORLD, "assign", { steps, next: null }]);
 		await act("bySeat", [its["a"]!, proof(2), WORLD, "claim", null]);
 		const before = await record();

@@ -63,6 +63,9 @@ export const versionOf = (text: string) => createHash("sha256").update(text).dig
 
 export const seatNamed = ({ seats }: Pick<Team, "seats">, name: string) =>
 	seats.find(({ seat, retired }) => seat === name && !retired);
+/** The seats that take part: nothing goes to one that isn't ready or was replaced. */
+export const seatsAtWork = ({ seats }: Pick<Team, "seats">) =>
+	seats.filter(({ retired, setup }) => !retired && setup === "ready");
 const isOf = (work: Work, { seat, generation }: Pick<Seat, "seat" | "generation">) =>
 	work.seat === seat && work.generation === generation;
 const OPEN = ["queued", "claimed", "held"];
@@ -146,7 +149,8 @@ function wake(team: Team, work: Work): void {
 	team.wakes.push({ work: work.n, attempt: work.attempt, state: may ? "ready" : "held", at: team.now });
 }
 
-type New = Pick<Work, "purpose" | "input"> & Partial<Pick<Work, "check" | "required" | "inputs" | "authors" | "batch">>;
+type New = Pick<Work, "purpose" | "input"> &
+	Partial<Pick<Work, "check" | "required" | "writes" | "inputs" | "authors" | "batch">>;
 
 function addWork(team: Team, { seat, generation }: Seat, brief: string, state: "queued" | "waiting", more: New): Work {
 	const n = (team.works.at(-1)?.n ?? 0) + 1;
@@ -159,12 +163,14 @@ function addWork(team: Team, { seat, generation }: Seat, brief: string, state: "
 		batch: 0,
 		check: "",
 		required: false,
+		writes: false,
 		inputs: [],
 		version: "",
 		authors: [],
 		releasedAt: state === "queued" ? team.now : NEVER,
 		claimedAt: NEVER,
 		endedAt: NEVER,
+		remindedAt: NEVER,
 		...more,
 	};
 	team.works.push(work);
@@ -182,14 +188,29 @@ const together = (one: readonly Person[], more: readonly Person[]) => [
 	...new Map([...one, ...more].map((each) => [each.person, { person: each.person, name: each.name }])).values(),
 ];
 
-/** Asks the facilitator for one more decision: with the one that waits for them already, if there is one. */
-function askFacilitator(team: Team, brief: string, inputs: readonly number[] = [], authors: readonly Person[] = []) {
+/**
+ * The results the session in `seat` hasn't been given, nor will be with what waits for it. None of a batch somebody still
+ * works on: what was asked for apart stays apart until all of it is in, for the facilitator too.
+ */
+function notGiven({ works }: Team, seat: Pick<Seat, "seat" | "generation">): number[] {
+	const given = new Set(works.flatMap((work) => (isOf(work, seat) ? work.inputs : [])));
+	const isOpen = (batch: number) => batch === 0 || works.some((work) => work.batch === batch && isOut(work));
+	return works.flatMap(({ n, batch, state }) => (state === "submitted" && !given.has(n) && !isOpen(batch) ? [n] : []));
+}
+
+/**
+ * Asks the facilitator for one more decision: with the one that waits for them already, if there is one. It gets every
+ * result it wasn't given yet, whatever it is asked for.
+ */
+function askFacilitator(team: Team, brief: string, its: readonly number[] = [], by: readonly Person[] = []) {
 	const seat = seatNamed(team, FACILITATOR);
 	const { input } = team.team;
 	if (seat === undefined) return attend(team, "no-facilitator", "");
+	const inputs = [...new Set([...its, ...notGiven(team, seat)])].toSorted((a, b) => a - b);
+	const authors = [...by, ...authorsOf(team, inputs)];
 	const waiting = team.works.find((work) => isOf(work, seat) && work.state === "queued");
 	if (waiting === undefined) {
-		addWork(team, seat, brief, "queued", { purpose: "", input, inputs: [...inputs], authors: together([], authors) });
+		addWork(team, seat, brief, "queued", { purpose: "", input, inputs, authors: together([], authors) });
 		return;
 	}
 	textOf(team, waiting.n).brief += `\n${brief}`;
@@ -209,6 +230,7 @@ export function go(team: Team, brief: string): { readonly done: true } | Refused
 	if (its.outcome !== "none") return refused("over");
 	if (its.wokenAt !== NEVER) return refused("started");
 	if (team.seats.some(({ retired, setup }) => !retired && setup !== "ready")) return refused("not-ready");
+	for (const { seat } of team.seats) settle(team, seat, "rights-kept");
 	its.wokenAt = team.now;
 	its.input = its.startedWith;
 	askFacilitator(team, brief, [], [its.startedBy]);
@@ -241,12 +263,24 @@ export function making(team: Team, name: string, anew: Person | null): { readonl
 	return { setup: seat.setup };
 }
 
-/** Writes down the session made for a seat; false: nobody waits for it any more. */
+/** Writes down the session made for a seat; false: nobody waits for it any more, and who started the team may remove it. */
 export function linked(team: Team, name: string, generation: number, session: SessionId): boolean {
 	const seat = seatNamed(team, name);
-	if (seat?.setup !== "making" || seat.generation !== generation) return false;
+	if (seat?.setup !== "making" || seat.generation !== generation) {
+		attend(team, "session-left", name, { who: session });
+		return false;
+	}
 	Object.assign(seat, { session, setup: "made" });
 	return true;
+}
+
+/** The sessions made for no seat, by `linked`. */
+export const sessionsLeft = ({ events }: Team) =>
+	events.filter(({ open, about }) => open && about === "session-left").map(({ who }) => who as SessionId);
+
+/** A session that was left is gone. */
+export function leftGone(team: Team, session: SessionId): void {
+	for (const each of team.events) if (each.about === "session-left" && each.who === session) each.open = false;
 }
 
 /** A seat that isn't ready stays one a person sees. `unmade`: it is known that there is no session. */
@@ -326,12 +360,33 @@ function mayNot(team: Team, seat: Seat, { boot, lost }: World): Refused | undefi
 	return its.dispatch === "open" ? undefined : refused("paused");
 }
 
+/** What a seat is refused for only as long as it lasts: it is woken again as that is over. */
+const isPassing = (why: string) => HOLDS.includes(why) || ["not-rechecked", "right-lost", "paused"].includes(why);
+
+/**
+ * Has what a seat claimed wait again, for its turn ends with it undone: going on wakes it for that anew. What it hands in
+ * before then is still its result.
+ */
+function putBack(team: Team, session: SessionId): void {
+	const seat = team.seats.find((each) => each.session === session);
+	if (seat === undefined) return;
+	for (const work of team.works) if (isOf(work, seat) && work.state === "claimed") work.state = "queued";
+}
+
+/** The most a result, a reason or a brief may have, in bytes: what a message may. */
+export const WORDS_MAX = 30_000;
+const isLong = (text: string) => Buffer.byteLength(text) > WORDS_MAX;
+
 export type Brief = {
 	readonly work: number;
 	readonly attempt: number;
 	/** What the team is for, as it was first said: for the facilitator, whose later work doesn't say it again. */
 	readonly goal: string;
 	readonly brief: string;
+	readonly check: string;
+	readonly writes: boolean;
+	/** The members as they may be given work: for the facilitator. */
+	readonly members: readonly { readonly name: string; readonly busy: boolean }[];
 	/** Results that go with it, as they were handed in. */
 	readonly given: readonly { readonly from: string; readonly version: string; readonly text: string }[];
 	/** What people wrote to the team before this work, up to `input`: for the facilitator, who may not remember it. */
@@ -355,7 +410,7 @@ export function claim(team: Team, seat: Seat, proof: Proof, world: World): Brief
 		) ?? mine.findLast(({ state }) => state === "claimed");
 	if (work === undefined) return refused("nothing");
 	const duplicate = work.state === "claimed";
-	settle(team, seat.seat, "unclaimed");
+	settle(team, seat.seat, "unclaimed", "undelivered");
 	if (!duplicate) {
 		Object.assign(work, { state: "claimed", claimedAt: team.now });
 		team.wakes = team.wakes.filter((each) => each.work !== work.n);
@@ -367,25 +422,74 @@ export function claim(team: Team, seat: Seat, proof: Proof, world: World): Brief
 	}
 	const given = work.inputs.map((n) => {
 		const from = team.works.find((each) => each.n === n)!;
-		return { from: from.seat, version: from.version, text: textOf(team, n).result };
+		return { from: nameOf(team, from), version: from.version, text: textOf(team, n).result };
 	});
 	const first = team.works[0]!;
+	const leads = seat.role === FACILITATOR;
 	return {
 		work: work.n,
 		attempt: work.attempt,
-		goal: seat.role === FACILITATOR ? textOf(team, first.n).brief : "",
+		goal: leads ? textOf(team, first.n).brief : "",
 		brief: textOf(team, work.n).brief,
+		check: work.check,
+		writes: work.writes,
+		members: leads
+			? membersOf(team).map((each) => ({ name: nameOf(team, each), busy: isBusy(team, each.seat) }))
+			: [],
 		given,
-		said: seat.role === FACILITATOR ? saidBefore(team, work) : [],
+		said: leads
+			? newest(
+					saidBefore(team, work).map(({ n }) => textOf(team, n).brief),
+					WORDS_MAX,
+				)
+			: [],
 		input: work.input,
 		duplicate,
 	};
 }
 
-/** The briefs of the facilitator's works before `work` that brought words of people's: `input` rose with each. */
-function saidBefore(team: Team, { n }: Work): string[] {
-	const its = team.works.filter((each) => each.seat === FACILITATOR && each.n < n);
-	return its.flatMap((each, at) => (at > 0 && each.input > its[at - 1]!.input ? [textOf(team, each.n).brief] : []));
+/** The last of `texts` that fit into `bytes`, and how many didn't. */
+function newest(texts: readonly string[], bytes: number): string[] {
+	let left = bytes;
+	const from = texts.findLastIndex((text) => (left -= Buffer.byteLength(text)) < 0) + 1;
+	return from === 0 ? [...texts] : [`(${from} earlier left out: they are in the thread.)`, ...texts.slice(from)];
+}
+
+const membersOf = ({ seats }: Team) => seats.filter(({ role, retired }) => role === "member" && !retired);
+
+/** What the facilitator calls a seat, and is told of it by: its handle's name, with a number where two have the same. */
+function nameOf({ seats }: Team, { seat, generation }: Pick<Seat, "seat" | "generation">): string {
+	const its = seats.find((each) => each.seat === seat && each.generation === generation)!;
+	const alike = [
+		...new Set(seats.flatMap((each) => (each.handleName === its.handleName ? [each.seat] : []))),
+	].toSorted();
+	return alike.length === 1 ? its.handleName : `${its.handleName} ${alike.indexOf(seat) + 1}`;
+}
+
+/** Whether a member has a piece of work, or one that a person may have it take up again: they have one at a time. */
+const isBusy = ({ works }: Team, name: string) =>
+	works.some((work) => work.seat === name && (isOut(work) || work.state === "stopped"));
+
+/** The facilitator's works before `work` whose briefs brought words of people's: `input` rose with each. */
+function saidBefore({ works }: Team, { n }: Work): Work[] {
+	const its = works.filter((each) => each.seat === FACILITATOR && each.n < n);
+	return its.filter((each, at) => at > 0 && each.input > its[at - 1]!.input);
+}
+
+/**
+ * Everybody whose words go out with what a seat has or gets; `session` null: any seat. Beside who started the team, that
+ * is whose words are in its work, and for the facilitator in the goal and in all that people wrote before.
+ */
+export function speakers(team: Team, session: SessionId | null): Person[] {
+	const its = team.seats.filter((seat) => session === null || seat.session === session);
+	const works = team.works.filter((work) => isOut(work) && its.some((seat) => isOf(work, seat)));
+	const before = works.flatMap((work) =>
+		work.seat === FACILITATOR ? [...saidBefore(team, work), ...team.works.slice(0, 1)] : [],
+	);
+	return together(
+		[team.team.startedBy],
+		[...works, ...before].flatMap(({ authors }) => authors),
+	);
 }
 
 /** Takes back a claim whose brief wasn't given after all: a right went between the claim and the answer. */
@@ -420,18 +524,16 @@ function release(team: Team, work: Work): void {
 function batchOver(team: Team, batch: number): void {
 	const its = team.works.filter((each) => each.batch === batch);
 	if (batch === 0 || its.some(isOut)) return;
-	const nameOf = ({ seat, generation }: Work) =>
-		team.seats.find((each) => each.seat === seat && each.generation === generation)!.handleName;
 	const ns = its.map(({ n }) => n);
 	const lines = [
 		...its.flatMap((each) => {
-			if (each.state === "blocked") return [`${nameOf(each)} is blocked: ${textOf(team, each.n).result}`];
-			if (each.state === "cancelled") return [`${nameOf(each)} left the team before its work was done.`];
-			return each.state === "stopped" ? [`${nameOf(each)} was stopped.`] : [];
+			if (each.state === "blocked") return [`${nameOf(team, each)} is blocked: ${textOf(team, each.n).result}`];
+			if (each.state === "cancelled") return [`${nameOf(team, each)} left the team before its work was done.`];
+			return each.state === "stopped" ? [`${nameOf(team, each)} was stopped.`] : [];
 		}),
 		...team.works
 			.filter(({ state, inputs }) => state === "cancelled" && inputs.some((n) => ns.includes(n)))
-			.map((each) => `What ${nameOf(each)} was to do next is dropped.`),
+			.map((each) => `What ${nameOf(team, each)} was to do next is dropped.`),
 	];
 	const all = its.filter(({ state }) => state === "submitted").map(({ n }) => n);
 	const brief = lines.length === 0 ? "All you asked for is in." : lines.join("\n");
@@ -447,38 +549,56 @@ export function submit(
 	team: Team,
 	seat: Seat,
 	{ result, ...its }: Attempt & { readonly result: string },
-	{ boot, lost }: World,
+	world: World,
 ): { readonly state: string } | Refused {
 	const work = team.works.find((each) => each.n === its.work && isOf(each, seat));
 	if (work === undefined) return refused("not-yours");
 	const version = versionOf(result);
 	const same = work.attempt === its.attempt && work.version === version;
 	if (same && (work.state === "submitted" || work.state === "held")) return { state: work.state };
-	if (work.attempt !== its.attempt || work.state !== "claimed" || team.team.outcome !== "none") {
+	if (isLong(result)) return refused("too-long");
+	if (work.attempt !== its.attempt || !isInHand(work) || team.team.outcome !== "none") {
 		note(team, "aside", seat.seat, { ...its, text: result });
 		return { state: "aside" };
 	}
 	work.version = version;
 	textOf(team, work.n).result = result;
+	return handIn(team, seat, work, world);
+}
+
+/** Whether a seat has a piece of work: also one that waits again because its team or seat has to (`putBack`). */
+const isInHand = ({ state, claimedAt }: Work) => state === "claimed" || (state === "queued" && claimedAt !== NEVER);
+
+/** Hands on what a seat handed in, or holds it for as long as the team or the seat may not go on. */
+function handIn(team: Team, seat: Seat, work: Work, { boot, lost }: World): { readonly state: string } {
 	if (lost.length > 0) pauseFor(team, lost);
 	const may = team.team.dispatch === "open" && team.team.recheckedBy === boot && holdOf(team, seat.seat) === undefined;
-	if (may) release(team, work);
+	if (may) handOn(team, work);
 	else work.state = "held";
 	return { state: work.state };
+}
+
+/** Lets go what was handed in: a result, or without a `version` why there is none. */
+function handOn(team: Team, work: Work): void {
+	if (work.version !== "") return release(team, work);
+	end(team, work, "blocked");
+	dropWaiting(team, work.n);
+	batchOver(team, work.batch);
 }
 
 export function block(
 	team: Team,
 	seat: Seat,
 	{ why, ...its }: Attempt & { readonly why: string },
+	world: World,
 ): { readonly state: string } | Refused {
 	const work = team.works.find((each) => each.n === its.work && isOf(each, seat));
-	if (work === undefined || work.attempt !== its.attempt || work.state !== "claimed") return refused("not-yours");
+	if (work === undefined || work.attempt !== its.attempt) return refused("not-yours");
+	if (work.version === "" && (work.state === "blocked" || work.state === "held")) return { state: work.state };
+	if (!isInHand(work) || team.team.outcome !== "none") return refused("not-yours");
+	if (isLong(why)) return refused("too-long");
 	textOf(team, work.n).result = why;
-	end(team, work, "blocked");
-	dropWaiting(team, work.n);
-	batchOver(team, work.batch);
-	return { state: work.state };
+	return handIn(team, seat, work, world);
 }
 
 /** What waited for work `n`, which won't be handed in, waits for nothing any more: the facilitator plans anew. */
@@ -490,31 +610,52 @@ function dropWaiting(team: Team, n: number): void {
 		}
 }
 
-export type Step = Pick<Work, "seat" | "purpose" | "check" | "required"> & { readonly brief: string };
+export type Step = Pick<Work, "seat" | "purpose" | "check" | "required" | "writes"> & { readonly brief: string };
+
+/**
+ * Whether a member may be changing files: one whose work says so and isn't over, or was ended from outside while its
+ * session isn't known to have stopped. `but`: whose doesn't count. Only of work given out here: anybody else may change them at any time.
+ */
+const isWriting = ({ works, seats }: Team, but?: Seat) =>
+	works.some((work) => {
+		if (!work.writes || (but !== undefined && isOf(work, but))) return false;
+		if (isOut(work)) return true;
+		const seat = seats.find((each) => isOf(work, each));
+		const wasEnded = work.claimedAt !== NEVER && (work.state === "stopped" || work.state === "cancelled");
+		return wasEnded && seat !== undefined && seat.setup !== "gone" && seat.now !== "idle";
+	});
 
 /** Gives out a batch at once, and the one step approved to follow it, which gets all its results. */
 export function assign(
 	team: Team,
 	seat: Seat,
-	{ steps, next }: { readonly steps: readonly Step[]; readonly next: Step | null },
+	args: { readonly steps: readonly Step[]; readonly next: Step | null },
 	world: World,
 ): { readonly works: readonly number[] } | Refused {
 	if (seat.role !== FACILITATOR) return refused("not-the-facilitator");
 	const no = mayNot(team, seat, world);
 	if (no !== undefined) return no;
+	/** The member called so, by the seat's own name from here on. */
+	const meant = (step: Step): Step => ({
+		...step,
+		seat: membersOf(team).find((each) => nameOf(team, each) === step.seat)?.seat ?? "",
+	});
+	const steps = args.steps.map(meant);
+	const next = args.next === null ? null : meant(args.next);
 	const all = next === null ? steps : [...steps, next];
 	if (steps.length === 0 || new Set(steps.map((each) => each.seat)).size !== steps.length)
 		return refused("no-such-batch");
 	if (all.some((each) => seatNamed(team, each.seat)?.role !== "member")) return refused("no-such-member");
+	if (all.some(({ brief }) => isLong(brief))) return refused("too-long");
 	if (all.some(({ required, check }) => required && check.trim() === "")) return refused("unnamed-check");
-	const isBusy = (name: string) =>
-		team.works.some((work) => work.seat === name && (work.state === "queued" || work.state === "claimed"));
-	if (steps.some((each) => isBusy(each.seat))) return refused("busy");
-	const its = team.works.findLast((work) => isOf(work, seat) && work.state === "claimed");
+	if (all.some((each) => isBusy(team, each.seat))) return refused("busy");
+	const writers = all.filter(({ writes }) => writes).length;
+	if (writers > 1 || (writers === 1 && isWriting(team))) return refused("second-writer");
+	if (!team.works.some((work) => isOf(work, seat) && work.state === "claimed")) return refused("nothing-claimed");
 	const { input } = team.team;
 	const batch = Math.max(0, ...team.works.map((work) => work.batch)) + 1;
 	// Whoever's words the facilitator has before it may be in what it writes: their rights go along.
-	const authors = its?.authors ?? [];
+	const authors = speakers(team, seat.session).filter(({ person }) => person !== team.team.startedBy.person);
 	const add = ({ seat: name, brief, ...step }: Step, state: "queued" | "waiting", inputs: number[], at: number) =>
 		addWork(team, seatNamed(team, name)!, brief, state, { ...step, input, authors, inputs, batch: at }).n;
 	const works = steps.map((step) => add(step, "queued", [], batch));
@@ -556,7 +697,7 @@ export function finish(
 	const isLeft = (work: Work) => isOut(work) || (outcome === "complete" && work.state === "stopped");
 	if (team.works.some((work) => work.seat !== seat.seat && isLeft(work))) return refused("work-open");
 	if (outcome === "complete" && missing(team).length > 0) return refused("checks-missing");
-	its.finish = { generation: seat.generation, first, input, outcome, state: "accepted" };
+	its.finish = { generation: seat.generation, first, input, outcome, state: "accepted", at: team.now };
 	return { state: "accepted" };
 }
 
@@ -625,9 +766,11 @@ export type Told = {
 
 export function told(team: Team, session: SessionId, { now, asks, stops, at }: Told, boot: string): void {
 	const seat = team.seats.find((each) => each.session === session);
-	if (seat === undefined || seat.retired) return;
+	if (seat === undefined) return;
 	const name = seat.seat;
 	Object.assign(seat, { now, toldAt: at, toldTo: boot });
+	// Of one that was replaced only that is asked: whether it still works.
+	if (seat.retired) return;
 	stopsSeen(team, seat, stops);
 	settle(team, name, "unreachable");
 	for (const each of team.events)
@@ -637,7 +780,8 @@ export function told(team: Team, session: SessionId, { now, asks, stops, at }: T
 	settle(team, name, "stop-unconfirmed");
 	const { dispatch, recheckedBy } = team.team;
 	// Its wake went out and its turn is over, and nobody claimed: no wake comes again by itself.
-	if (hasSpent(team, name) && dispatch === "open" && recheckedBy === boot && holdOf(team, name) === undefined)
+	const spent = wakesOf(team, name).some((wake) => wake.state === "sent" && at >= wake.at);
+	if (spent && dispatch === "open" && recheckedBy === boot && holdOf(team, name) === undefined)
 		attend(team, "unclaimed", name);
 }
 
@@ -657,6 +801,32 @@ export function needsWorker(team: Team, session: SessionId): boolean {
 	return seat.now === "running" || (!seen && hasSpent(team, seat.seat));
 }
 
+/** Its worker has the tools of its role, and what it needs to say who it is. */
+export function installed(team: Team, session: SessionId, worker: string): void {
+	const seat = team.seats.find((each) => each.session === session);
+	if (seat !== undefined) seat.readyOn = worker;
+}
+
+/** The worker of a seat is gone; answers whether it has to be started again. */
+export function workerGone(team: Team, session: SessionId, worker: string): boolean {
+	const seat = team.seats.find((each) => each.session === session);
+	// Another one is there already.
+	if (seat === undefined || (seat.readyOn !== "" && seat.readyOn !== worker)) return false;
+	seat.readyOn = "";
+	const needs = needsWorker(team, session);
+	// Nothing runs without one, and nothing takes this up again.
+	if (!needs && seat.now === "running") seat.now = "idle";
+	return needs;
+}
+
+/** The worker of a seat couldn't be started again: nothing of it runs, and a person sees that. */
+export function unreachable(team: Team, session: SessionId): void {
+	const seat = team.seats.find((each) => each.session === session);
+	if (seat === undefined) return;
+	seat.now = "idle";
+	attend(team, "unreachable", seat.seat);
+}
+
 /** Lets go on what waited: held results hand on what they release, and what is still to be done is woken for anew. */
 function goOn(team: Team, sameWakes = false): void {
 	const its = team.team;
@@ -664,7 +834,7 @@ function goOn(team: Team, sameWakes = false): void {
 	// As they are now: what they release is woken for already.
 	for (const work of team.works.slice()) {
 		if (holdOf(team, work.seat) !== undefined || seatNamed(team, work.seat)?.setup !== "ready") continue;
-		if (work.state === "held") release(team, work);
+		if (work.state === "held") handOn(team, work);
 		else if (work.state === "queued") {
 			const its_wake = team.wakes.find((each) => each.work === work.n);
 			// Only a person has one tried again that couldn't be sent.
@@ -713,8 +883,8 @@ export function resume(
 		return refused("right-lost");
 	}
 	for (const each of team.events) if (each.about.startsWith("right-lost:")) each.open = false;
+	// Also of what is over: the facilitator gets it again.
 	for (const work of team.works) {
-		if (!isOut(work)) continue;
 		const gone = work.authors.filter(({ person }) => lost.some((each) => each.person === person));
 		if (gone.length === 0) continue;
 		work.authors = work.authors.filter((each) => !gone.includes(each));
@@ -747,6 +917,9 @@ export function review(
 	if (main !== seat.conversation) return refused("main-changed");
 	const heard = team.events.some((each) => each.open && each.seat === name && each.about === "outside-input");
 	if (heard && !answersForIt(standing)) return refused("not-theirs");
+	// Somebody else was given the files since.
+	const again = team.works.filter((work) => isOf(work, seat) && work.state === "stopped");
+	if (again.some(({ writes }) => writes) && isWriting(team, seat)) return refused("second-writer");
 	const seen = team.events.filter(
 		(each) => each.open && each.seat === name && [...HOLDS, ...TRIES].includes(each.about),
 	);
@@ -755,8 +928,9 @@ export function review(
 		text: seen.map(({ about, who }) => `${about} ${who}`.trim()).join("\n"),
 	});
 	settle(team, name, ...HOLDS, ...TRIES);
-	for (const work of team.works)
-		if (isOf(work, seat) && work.state === "stopped") Object.assign(work, { state: "queued", endedAt: NEVER });
+	for (const work of again) Object.assign(work, { state: "queued", endedAt: NEVER });
+	// Its turn is over, or its worker gone for good: nothing brings this on any more.
+	if (seat.now === "idle") putBack(team, seat.session);
 	goOn(team);
 	return { done: true };
 }
@@ -783,6 +957,9 @@ export function retire(team: Team, name: string, by: Person, again: boolean): { 
 	const old = seatNamed(team, name);
 	if (old === undefined) return refused("no-such-seat");
 	if (team.team.outcome !== "none") return refused("over");
+	// Two would write at once.
+	if (again && old.now !== "idle" && team.works.some((work) => isOf(work, old) && work.writes && isBusy(team, name)))
+		return refused("still-at-work");
 	old.retired = true;
 	note(team, "retired", name, { by: named(by), text: again ? "again" : "" });
 	settle(team, name, ...HOLDS, ...TRIES, "not-ready", "seat-uncertain", "asks");
@@ -805,6 +982,12 @@ export function retire(team: Team, name: string, by: Person, again: boolean): { 
 		}
 		const state = work.state === "waiting" ? "waiting" : "queued";
 		Object.assign(work, { generation, state, attempt: work.attempt + 1, claimedAt: NEVER, endedAt: NEVER });
+	}
+	const last = again && name === FACILITATOR ? left.at(-1) : undefined;
+	if (last !== undefined) {
+		// Another session than the one that was given what is in.
+		last.inputs = notGiven(team, { seat: name, generation: 0 });
+		last.authors = together(last.authors, authorsOf(team, last.inputs));
 	}
 	if (team.team.finish?.state === "accepted" && old.role === FACILITATOR)
 		team.team.finish = { ...team.team.finish, state: "overtaken" };
@@ -869,6 +1052,8 @@ export function reconciled(
 		pause(team, null, "main-changed");
 		hold(team, "main-changed", seat);
 	}
+	for (const seat of team.seats) if (seat.session !== NOBODY) workerGone(team, seat.session, seat.readyOn);
+	settle(team, "", "not-rechecked");
 	team.team.recheckedBy = boot;
 	goOn(team, true);
 }
@@ -887,17 +1072,32 @@ export function mayWake(team: Team, { work: n, attempt }: Attempt, boot: string)
 	);
 }
 
-export function woken(team: Team, { work, attempt }: Attempt): void {
-	const its = team.wakes.find((each) => each.work === work && each.attempt === attempt);
-	if (its !== undefined) Object.assign(its, { state: "sent", at: team.now });
+const wakeOf = ({ wakes }: Team, { work, attempt }: Attempt) =>
+	wakes.find((each) => each.work === work && each.attempt === attempt);
+
+/**
+ * A wake is on its way from here on: it is written down before it goes, since the seat may have claimed and be done before
+ * the sending is over. False: it may not go.
+ */
+export function woken(team: Team, its: Attempt, boot: string): boolean {
+	const wake = wakeOf(team, its);
+	if (wake === undefined || !mayWake(team, its, boot)) return false;
+	Object.assign(wake, { state: "sent", at: team.now });
+	return true;
+}
+
+/** A wake can't go out as things are: it makes room for those that can. */
+export function wakeHeld(team: Team, its: Attempt): void {
+	const wake = wakeOf(team, its);
+	if (wake?.state === "ready") wake.state = "held";
 }
 
 /** A wake couldn't be sent: a person sees it, and nothing else waits for it. */
-export function undelivered(team: Team, { work, attempt }: Attempt, why: string): void {
-	const its = team.wakes.find((each) => each.work === work && each.attempt === attempt);
-	if (its?.state !== "ready") return;
-	Object.assign(its, { state: "failed", at: team.now });
-	attend(team, "undelivered", team.works.find(({ n }) => n === work)!.seat, { who: why });
+export function undelivered(team: Team, its: Attempt, why: string): void {
+	const wake = wakeOf(team, its);
+	if (wake?.state !== "ready" && wake?.state !== "sent") return;
+	Object.assign(wake, { state: "failed", at: team.now });
+	attend(team, "undelivered", team.works.find(({ n }) => n === its.work)!.seat, { who: why });
 }
 
 /** A session of the team's was removed for good: its seat says so, whether or not anybody still sat there. */
@@ -932,6 +1132,7 @@ export function bySeat<A extends keyof SeatActs>(
 	const seat = admitted(team, session, proof, world);
 	if ("refused" in seat) {
 		note(team, `refused:${act}:${seat.refused}`, "", { who: session });
+		if (isPassing(seat.refused)) putBack(team, session);
 		// Nobody may post it any more: it isn't left as one that may still come.
 		return act === "answered" && !["none", "posted"].includes(unanswered(team, session, (args as End).first).state)
 			? { state: "unconfirmed" }
@@ -940,12 +1141,16 @@ export function bySeat<A extends keyof SeatActs>(
 	const all: { readonly [K in keyof SeatActs]: (args: SeatActs[K]) => object } = {
 		claim: () => claim(team, seat, proof, world),
 		submit: (its) => submit(team, seat, its, world),
-		block: (its) => block(team, seat, its),
+		block: (its) => block(team, seat, its, world),
 		assign: (its) => assign(team, seat, its, world),
 		finish: (its) => finish(team, seat, its, world),
 		answered: (its) => answered(team, seat, its, world),
 	};
 	const done = all[act](args) as object | Refused;
-	if ("refused" in done) note(team, `refused:${act}:${String(done.refused)}`, seat.seat);
+	if ("refused" in done) {
+		const why = String(done.refused);
+		note(team, `refused:${act}:${why}`, seat.seat);
+		if (isPassing(why)) putBack(team, session);
+	}
 	return done;
 }

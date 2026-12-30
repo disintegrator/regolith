@@ -63,6 +63,8 @@ export const Teams = channelsPlugin.table("teams", {
 					outcome: str(),
 					/** `accepted`, `posted`, `overtaken` or `unconfirmed`. */
 					state: str(),
+					/** When it was accepted. */
+					at: EpochMs,
 				}),
 			),
 			{ version: 1 },
@@ -145,6 +147,8 @@ export const TeamWorks = channelsPlugin.table("team-works", {
 		/** The check it does, "" for none, and whether the goal needs it. */
 		check: str(),
 		required: bool(),
+		/** Whether it changes files: one at a time does. */
+		writes: bool(),
 		/** The works whose results go with it. */
 		inputs: json(arr(int()), { version: 1 }),
 		/** The newest message of a person's its brief tells of. */
@@ -157,6 +161,8 @@ export const TeamWorks = channelsPlugin.table("team-works", {
 		releasedAt: EpochMs,
 		claimedAt: EpochMs,
 		endedAt: EpochMs,
+		/** When its seat was reminded of it, its turn being over with nothing handed in; 0: not yet. */
+		remindedAt: EpochMs,
 	},
 	key: ["channel", "root", "goal", "n"],
 });

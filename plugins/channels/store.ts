@@ -121,6 +121,18 @@ export const NewMessage = obj({
 	request: opt(Request),
 });
 
+const SeatOf = obj({
+	channel: ChannelId,
+	root: int(),
+	role: str(),
+	setup: str(),
+	retired: bool(),
+	heardUpTo: int(),
+	readyOn: str(),
+});
+export const WakeReady = obj({ channel: ChannelId, root: int(), goal: int(), work: int(), attempt: int() });
+export type WakeReady = Static<typeof WakeReady>;
+
 /** What a thread is told of its session: an answer, or a line of the plugin's own. */
 const Told = obj({
 	author: Author,
@@ -191,6 +203,10 @@ export const ChannelStore = channelsPlugin.local("store", {
 		actOnTeam: method(obj({ ...RUN, act: str(), args: arr(unknown()) }), unknown()),
 		/** All of a thread's team for its goal now, with its open events (`Team`), for the server alone; null: it has none. */
 		team: method(obj(RUN), unknown()),
+		/** The seat a session has or had, with its team. */
+		seatOf: queries(SeatOf, { of: obj({ session: SessionId }) }),
+		/** The wakes that may go out, the oldest first. */
+		wakes: queries(WakeReady, { ready: obj({}) }),
 		/** Whether a thread's run or team has `session`, or had it. */
 		isKnown: method(obj({ session: SessionId }), bool()),
 		/** The checks answer `n` says are missing. */
@@ -344,6 +360,40 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			goingTeams: (_args, ctx) => self.tx((tx) => goingTeams(tx, tables), ctx),
 			actOnTeam: ({ act, args, ...thread }, ctx) => self.tx((tx) => doOnTeam(tx, tables, thread, act, args), ctx),
 			team: (thread, ctx) => self.tx(async (tx) => (await readTeam(tx, tables, thread, true)) ?? null, ctx),
+			seatOf: self.queries(
+				tables.teamSeats,
+				{
+					map: ({ channel, root, role, setup, retired, heardUpTo, readyOn }) => ({
+						channel,
+						root,
+						role,
+						setup,
+						retired,
+						heardUpTo,
+						readyOn,
+					}),
+					// Not what its worker tells all the time, which would have it told of its own words.
+					reads: ["channel", "root", "role", "setup", "retired", "heardUpTo", "readyOn"],
+				},
+				{
+					// by_session
+					of: ({ session }: { session: SessionId }) => query(TeamSeats).where((row) => eq(row.session, session)),
+				},
+			),
+			wakes: self.queries(
+				tables.teamWakes,
+				{
+					map: ({ channel, root, goal, work, attempt }) => ({ channel, root, goal, work, attempt }),
+					reads: ["channel", "root", "goal", "work", "attempt"],
+				},
+				{
+					// by_state
+					ready: (_args: Record<string, never>) =>
+						query(TeamWakes)
+							.where((row) => eq(row.state, "ready"))
+							.orderBy((row) => row.at, "asc"),
+				},
+			),
 			isKnown: ({ session }, ctx) =>
 				self.tx(async (tx) => {
 					// by_session

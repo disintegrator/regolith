@@ -8,10 +8,12 @@ import { CHANNEL_TOOLS, runTools } from "./agent-tools.ts";
 import { ChannelKind } from "./contract.ts";
 import { SessionFacts } from "./own.ts";
 import { channelsPlugin } from "./plugin.ts";
+import { serveTeamWorker } from "./team-worker.ts";
 import { watchSession, WorkerSession } from "./watching.ts";
 
 export default defineFacet((host, own) => {
 	thingTools(own, ChannelKind, CHANNEL_TOOLS);
+	serveTeamWorker(host);
 	const work = { seen: 0, told: 0 };
 	contribute(host, channelsPlugin.id("teller"), (self) => {
 		const { session } = self.registry(WorkerRuntime).value;

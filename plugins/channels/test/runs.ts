@@ -37,11 +37,18 @@ import {
 } from "../contract.ts";
 import { world } from "./world.ts";
 
-const REPOSITORY = await pluginRepository("channels");
+export const REPOSITORY = await pluginRepository("channels");
 const QUIET = 150;
 await writeFile(
 	join(REPOSITORY, "plugins/channels/pace.ts"),
-	[`QUIET_MS = ${QUIET}`, "LOOK_MS = 200", "DELIVERY_MS = 5000", "AGAIN_MS = [50, 100]", "ACCESS_MS = 2000"]
+	[
+		`QUIET_MS = ${QUIET}`,
+		"LOOK_MS = 200",
+		"DELIVERY_MS = 5000",
+		"AGAIN_MS = [50, 100]",
+		"ACCESS_MS = 2000",
+		"TOOLS_MS = 2000",
+	]
 		.map((line) => `export const ${line};`)
 		.join("\n"),
 );

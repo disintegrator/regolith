@@ -3,120 +3,56 @@
 // product starts a team, so the tests call it as the server will, in the sponsor's own call. Where each failure leaves a
 // seat is team-starting.test.ts's.
 import assert from "node:assert/strict";
-import { after, before, beforeEach, describe, it } from "node:test";
+import { after, beforeEach, describe, it } from "node:test";
 import {
 	callerKeyOf,
 	BACKGROUND_CONTEXT as context,
-	type Ctx,
-	type PiRoamPrincipal,
 	type SessionId,
-	type ThingId,
 	ThingsList,
 	until,
 	withTicks,
 	Workspace,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
-import { SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
-import { AgentKind, SessionDefaultsKind, type SendPart, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { ids, type PagePerson, person, refused, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
+import { SessionAccess } from "@earendil-works/pi-roam/v1/server";
+import { AgentKind, type SendPart, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { ids, type PagePerson, person, refused, within } from "@earendil-works/pi-roam/v1/testing";
 import * as Effect from "effect/Effect";
-import { fromRoam, type RoamError, runRoam } from "../../../shared/roam.ts";
-import { ChannelRow } from "../channel-row.ts";
-import { channelLog } from "../channel-log.ts";
+import { fromRoam } from "../../../shared/roam.ts";
 import type { ChannelId, HandleId } from "../contract.ts";
 import { FACILITATOR_BRIEF } from "../facilitator-brief.ts";
-import { kickoff } from "../kickoff.ts";
-import type { ChannelLog } from "../posting.ts";
-import { ChannelLog as Log } from "../posting.ts";
-import { Kickoff } from "../starting.ts";
 import { actOnTeam, ChannelStore } from "../store.ts";
 import { TeamKeeper } from "../team-keeper.ts";
-import { teamKickoff } from "../team-kickoff.ts";
-import { FACILITATOR, type Team } from "../team-rules.ts";
-import { startTeam, straysOf, TeamKickoff, tryTeamAgain } from "../team-starting.ts";
-import { NOT_NEEDED, type Runs, runs } from "./runs.ts";
+import { FACILITATOR } from "../team-rules.ts";
+import { startTeam, straysOf, tryTeamAgain } from "../team-starting.ts";
+import { HAND, type Teams, teams } from "./teams.ts";
 
 type Person = PagePerson;
-type Teams = TeamKickoff["Service"];
-const HAND = { kind: "manual" } as const;
 
-let r: Runs;
-let builder: HandleId;
-let reviewer: HandleId;
-/** Whose teams these are: an Editor of the project, not Pi's owner. */
-let sam: Person;
-let channel: ChannelId;
-before(async () => {
-	r = await runs({ leaveOut: NOT_NEEDED });
-	[builder, reviewer] = [
-		await r.handle("builder", [], "You are Builder."),
-		await r.handle("reviewer", [], "You are Reviewer."),
-	];
-	const provider = await r.makeModels(r.project);
-	await setDefaults({ model: { provider, model: ids.model("faux-1"), thinking: "off" } });
-	sam = await person(r.server(), { name: "Sam", in: [r.project] }, context);
-});
+const r = await teams({ asleep: true });
 after(() => r.close());
+await r.facilitator([]);
+const { sam, setDefaults, setRole, agentOf } = r;
+const [builder, reviewer] = [
+	await r.handle("builder", [], "You are Builder."),
+	await r.handle("reviewer", [], "You are Reviewer."),
+];
+let channel: ChannelId;
 beforeEach(async () => {
 	channel = await r.makeChannel("teams", r.project);
 });
 
-const setDefaults = (fields: { model?: ModelChoice; shared?: boolean }) =>
-	r.asServer(async (ctx) => {
-		// The project was made with its own.
-		const at = { workspace: r.project, kind: SessionDefaultsKind.name, from: "here" } as const;
-		const { list } = await ctx.get(ThingsList, at);
-		const { rows } = await until(list, (now) => now.rows.length > 0, within("the defaults", ctx));
-		const its = { workspace: r.project, thing: rows[0]!.thing as never };
-		await withTicks(await ctx.get(SessionDefaultsKind.contract, its), "edit")!.setFields(fields, ctx);
-	});
-
-/** Runs `effect` in `who`'s own call to the channel, with the calls it makes of Pi's changed as `but` says. */
 const called = <A>(
 	who: Person,
-	effect: Effect.Effect<A, RoamError, ChannelLog | Kickoff | TeamKickoff>,
-	but: (teams: Teams) => Partial<Teams> = () => ({}),
+	effect: Parameters<typeof r.called<A>>[2],
+	but?: Parameters<typeof r.called>[3],
 	to = channel,
-): Promise<A> =>
-	r.asServer(async (server) => {
-		const [things, store, row, keeper] = [
-			await server.get(Things, {}),
-			await server.get(ChannelStore, {}),
-			await server.get(ChannelRow, {}),
-			await server.get(TeamKeeper, {}),
-		];
-		// As a method's own call has it: on the server, by whoever calls.
-		const own = async (ctx: Ctx<PiRoamPrincipal>) => {
-			const at = {
-				workspace: r.project,
-				channel: to,
-				host: r.server().host,
-				things,
-				store,
-				settings: () => ({ answers: "", cap: 99 }) as const,
-			};
-			const teams = teamKickoff(at, keeper, ctx, who);
-			return runRoam(
-				effect.pipe(
-					Effect.provideService(TeamKickoff, { ...teams, ...but(teams) }),
-					Effect.provideService(Kickoff, kickoff(at, ctx)),
-					Effect.provideServiceEffect(Log, channelLog({ workspace: r.project, channel: to, store, row }, ctx)),
-				),
-				ctx,
-			);
-		};
-		return r.server().host.root(own, context, { principal: who });
-	});
+) => r.called(to, who, effect, but);
 const parts = (words: string): SendPart[] => [r.at(reviewer, "?"), " ", r.at(builder, "?"), ` ${words}`];
 const start = (words: string, who = sam, but?: (teams: Teams) => Partial<Teams>, requestId?: string) =>
 	called(who, startTeam(who, { root: 0, parts: parts(words), requestId }), but);
-const teamOf = (root: number, to = channel) =>
-	r.asServer(async (ctx) =>
-		(await ctx.get(ChannelStore, {})).team({ channel: to, root }, ctx),
-	) as Promise<Team | null>;
+const teamOf = (root: number, to = channel) => r.teamOf(to, root);
 const seatsOf = async (root: number, to = channel) => {
 	const { seats, events } = (await teamOf(root, to))!;
 	return {
@@ -128,27 +64,17 @@ const seatsOf = async (root: number, to = channel) => {
 	};
 };
 const READY = { seats: { Facilitator: "ready", builder: "ready", reviewer: "ready" }, shows: [] };
-const store = () => thingsStore(r.server().host, context);
+const store = r.things;
 /** The person's own roles: the project's by its name, any other by itself. */
 const ownRoles = async (who: Person) =>
 	(await (await store()).rolesOf({ kind: "person", person: who.person }, context)).map(({ at, role }) =>
 		at === r.project ? `project ${role}` : role,
-	);
-const setRole = async (who: Person, role: "editor" | "participant" | "viewer" | "none") =>
-	(await store()).setRole(
-		{ workspace: r.project, party: { kind: "person", person: who.person }, role, source: HAND, by: HAND },
-		context,
 	);
 /** What `who` may do with the session's agent. */
 const ticks = (session: SessionId, who: Person) =>
 	r.asServer(async (ctx) => {
 		const access = await ctx.get(SessionAccess, { session, callerKey: callerKeyOf(who) });
 		return (await until(access.answer, (now) => now !== undefined, within("their ticks", ctx)))?.ticks ?? [];
-	});
-const agentOf = (session: SessionId) =>
-	r.asServer(async (ctx) => {
-		const access = await ctx.get(SessionAccess, { session, callerKey: callerKeyOf({ kind: "server" }) });
-		return (await until(access.answer, (now) => now != null, within("the agent", ctx)))!.agentThing as ThingId;
 	});
 /** The words of the instructions a session has of its own. */
 const instructionsIn = (session: SessionId) =>
@@ -174,7 +100,10 @@ describe("a team an Editor starts", () => {
 		const root = await start("fix the filter");
 		assert.deepEqual(await seatsOf(root), READY);
 		const { seats, team, works, wakes } = (await teamOf(root))!;
-		assert.deepEqual([team.startedBy.person, works, wakes], [sam.person, [], []]);
+		assert.deepEqual(
+			[team.startedBy.person, works.map(({ state }) => state), wakes.length],
+			[sam.person, ["queued"], 1],
+		);
 		assert.equal(await sessions("fix the filter"), 3);
 		for (const { session, conversation, instructions, model, handleName } of seats) {
 			assert.deepEqual(await instructionsIn(session), [instructions]);

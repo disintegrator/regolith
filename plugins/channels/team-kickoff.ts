@@ -4,7 +4,6 @@
 // Pi makes whoever makes something its Admin, for good: of a session, of its agent, and of the instructions they give it. A sponsor who loses their
 // place in the project would keep both, so they give them back in the same call.
 import {
-	callerKeyOf,
 	type Ctx,
 	type Host,
 	NO_THING,
@@ -18,21 +17,18 @@ import {
 	until,
 	withTicks,
 	Workspace,
-	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { type InstructionsId, InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import { callerKey, SessionAccess } from "@earendil-works/pi-roam/v1/server";
-import { AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import { fromRoam, refusal } from "../../shared/roam.ts";
-import { mayInTime } from "./access.ts";
 import type { Author } from "./contract.ts";
 import { addInstructions, defaultsIn, isOffered, type KickoffAt, sessionBy } from "./kickoff.ts";
-import { ACCESS_MS } from "./pace.ts";
 import { formOf, livesInGlobal } from "./settings.ts";
 import { actOnTeam } from "./store.ts";
 import type { TeamKeeper } from "./team-keeper.ts";
+import { lacking, Sight, sight } from "./team-looking.ts";
 import type { Team } from "./team-rules.ts";
 import { TeamKickoff } from "./team-starting.ts";
 
@@ -82,9 +78,7 @@ export function teamKickoff(
 	ctx: Ctx<PiRoamPrincipal>,
 	by: Person,
 ): TeamKickoff["Service"] {
-	const who = callerKeyOf({ kind: "person", person: by.person });
-	const ticks = (workspace: WorkspaceId) =>
-		fromRoam((call) => things.answerOf({ workspace, thing: workspace, callerKey: who }, call));
+	const sees = sight(host, things);
 	return TeamKickoff.of({
 		boot: fromRoam((call) => keeper.boot({}, call)),
 		channel: Effect.map(livesInGlobal(things, channel), (isGlobal) => ({
@@ -123,18 +117,7 @@ export function teamKickoff(
 			// Those somebody else added are no reason to go without these.
 			if (!there.includes(text)) yield* addInstructions(ctx, session, name, text);
 		}),
-		main: Effect.fnUntraced(function* (session) {
-			const thing = yield* agentOf(host, session);
-			const main = fromRoam((call) =>
-				host.root(async (root) => {
-					// The agent's thing is of this kind.
-					const agent = await root.get(AgentKind.contract, { workspace: session, thing: thing as never });
-					const its = withTicks(agent, "read");
-					return its === undefined ? null : await until(its.main, (now) => now !== null, root);
-				}, call),
-			);
-			return yield* Effect.map(Effect.timeoutOption(main, ACCESS_MS), Option.getOrNull);
-		}),
+		main: sees.main,
 		giveBack: Effect.fnUntraced(function* (session, on) {
 			const party = { kind: "person", person: by.person } as const;
 			for (const thing of on === "things" ? yield* madeIn(host, session) : [NO_THING]) {
@@ -150,10 +133,15 @@ export function teamKickoff(
 				if (yield* ownRow(host, session, thing, by)) return false;
 			return true;
 		}),
-		lacks: Effect.fnUntraced(function* (place, session) {
-			if ((yield* ticks(place))?.makes?.includes(SessionWorkspace.name) !== true) return "make";
-			if (!(yield* mayInTime(host, session, by.person))) return "send";
-			return (yield* ticks(session))?.ticks.includes("request") === true ? null : "request";
+		lacks: (place, session) => Effect.provideService(lacking(place, session, by.person), Sight, sees),
+		follow: (root) => Effect.asVoid(fromRoam((call) => keeper.follow({ channel, root }, call))),
+		names: Effect.fnUntraced(function* (sessions) {
+			const there = yield* fromRoam((call) => things.archivedOf({ workspaces: [...sessions] }, call));
+			return yield* Effect.forEach(there, ({ workspace }) =>
+				fromRoam((call) => things.answerOf({ workspace, thing: workspace, callerKey: SERVER }, call)).pipe(
+					Effect.map((its) => ({ session: sessionOf(workspace), name: its?.name ?? "" })),
+				),
+			);
 		}),
 		strays: Effect.fnUntraced(function* (place, names, since) {
 			const rows = yield* fromRoam(async (call) => {
