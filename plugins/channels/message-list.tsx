@@ -32,11 +32,14 @@ export type MessageListHandle = {
 };
 
 export type MessageListProps<Row> = {
-	/** The rows loaded, the oldest first. An unchanged row is the same object. */
+	/**
+	 * The rows loaded, the oldest first. An unchanged row is the same object. While earlier ones are left to load, the
+	 * first isn't drawn: how it looks hangs on the one before it, and it would change its height under the reader.
+	 */
 	readonly rows: readonly Row[];
 	/** A row's own key: it names the row for as long as it exists, also after a reload. */
 	readonly keyOf: (row: Row) => string;
-	/** Draws a row. `previous` is the one before it, if that is loaded: a row may be set closer to it. */
+	/** Draws a row. `previous` is the one before it, none for the very first: a row may be set closer to it. */
 	readonly renderRow: (row: Row, previous: Row | undefined) => ReactNode;
 	/** What stands above the first row: what is loading, or that nothing comes before. */
 	readonly top?: ReactNode;
@@ -47,9 +50,9 @@ export type MessageListProps<Row> = {
 	readonly hasEarlier: boolean;
 	/** Whether they can be asked for now: nothing is loading them, and it didn't just fail. */
 	readonly canLoadEarlier: boolean;
-	/** Whether the rows loaded reach back to where the row `key` would be. */
+	/** Whether the rows drawn reach back to where the row `key` would be. */
 	readonly reaches: (key: string) => boolean;
-	/** Loads the next earlier rows, or as many as it takes to have the row `key`. */
+	/** Loads the next earlier rows, or as many as it takes to draw the row `key`. */
 	readonly loadEarlier: (key?: string) => void;
 	/** A row to bring into view, once for each `visit`; it is loaded first if it has to be. */
 	readonly reveal?: { readonly key: string; readonly visit: string } | undefined;
@@ -265,6 +268,7 @@ export function MessageList<Row>(props: MessageListProps<Row>) {
 						<TranscriptColumn>
 							{top}
 							{rows.map((row, index) => {
+								if (index === 0 && props.hasEarlier) return null;
 								const key = keyOf(row);
 								return (
 									<div data-scroll-anchor={key} key={key}>

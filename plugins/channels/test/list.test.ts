@@ -29,12 +29,13 @@ for (const [width, opened] of WIDTHS)
 		const first = (await browser.evaluate<number[]>(numbers))[0]!;
 		assert.ok(first > 1, "only its newest messages are loaded");
 		// Where it is at once, before anything the scroll asks for can have come.
-		const before = await browser.evaluate(`(() => { ${toTop}; return ${topOf(first)}; })()`);
+		const places = `[${topOf(first)}, ${topOf(first + 1)}]`;
+		const before = await browser.evaluate(`(() => { ${toTop}; return ${places}; })()`);
 		await browser.wait(is(message(first - 1)));
-		assert.equal(await browser.evaluate(topOf(first)), before, "earlier messages came above it");
+		assert.deepEqual(await browser.evaluate(places), before, "earlier messages came above it");
 		const newest = await say("Newest");
 		await browser.wait(is(message(newest)));
-		assert.equal(await browser.evaluate(topOf(first)), before, "a new one came at the end");
+		assert.deepEqual(await browser.evaluate(places), before, "a new one came at the end");
 		assert.equal(await browser.evaluate(inView(newest)), false);
 		// Up to the start, every message once and in order.
 		while (!(await browser.evaluate(is(message(1))))) {

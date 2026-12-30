@@ -87,7 +87,8 @@ export function Conversation<Row extends Message>({
 			loading.current = true;
 			void run(async (ctx) => {
 				try {
-					await more(key === undefined ? {} : { to: numberOf(key) }, ctx);
+					// The one before it too: without that it isn't drawn.
+					await more(key === undefined ? {} : { to: Math.max(1, numberOf(key) - 1) }, ctx);
 				} catch (error) {
 					refused.current = true;
 					throw error;
@@ -102,7 +103,7 @@ export function Conversation<Row extends Message>({
 		refused.current = false;
 		loadEarlier();
 	};
-	const oldest = rows[0]?.n;
+	const oldest = rows[moreAfter ? 1 : 0]?.n;
 	const reaches = useCallback((key: string) => oldest !== undefined && oldest <= numberOf(key), [oldest]);
 	const write = held.can.write;
 	const edge =
