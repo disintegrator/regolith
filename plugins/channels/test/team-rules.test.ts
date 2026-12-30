@@ -51,6 +51,7 @@ function made() {
 				handle: seat,
 				handleName: seat,
 				instructions: "",
+				briefVersion: 0,
 				model: null,
 			}),
 			session: id(seat),
@@ -665,7 +666,10 @@ describe("a seat being made", () => {
 		assert.deepEqual(T.making(t.team, "a", PAT), { setup: "making" });
 		assert.equal(T.linked(t.team, "a", 1, id("a")), true);
 		assert.equal(T.linked(t.team, "a", 1, id("late")), false, "one session, and the other's maker is told");
+		assert.deepEqual(T.making(t.team, "a", null), { refused: "being-made" }, "its maker is still at it");
+		T.notReady(t.team, "a", "refused", false);
 		assert.deepEqual(T.making(t.team, "a", null), { setup: "made" }, "the same one goes on");
+		assert.deepEqual(T.making(t.team, "a", null), { refused: "being-made" }, "with one try at a time");
 		T.ready(t.team, "a", "1");
 		assert.deepEqual([t.team.seats[1]!.setup, t.waits()], ["ready", []]);
 	});

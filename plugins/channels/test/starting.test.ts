@@ -58,6 +58,7 @@ async function posted(
 				handle: HANDLE,
 				name: "builder",
 				brief: { instructions: "Hi", model: null },
+				model: { provider: ids.thing("p1", HandleKind) as never, model: ids.model("m"), thinking: "off" },
 				cap: 5,
 				place: ids.workspace("w"),
 				placeName: null,

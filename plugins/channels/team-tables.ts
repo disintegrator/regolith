@@ -94,6 +94,8 @@ export const TeamSeats = channelsPlugin.table("team-seats", {
 		handleName: str(),
 		/** For its session alone: no query of a channel's readers may have it. */
 		instructions: str(),
+		/** Which version of the built-in facilitator's brief these are; 0: they are a handle's. */
+		briefVersion: int(),
 		model: json(nullable(obj({ provider: str(), model: str(), thinking: str() })), { version: 1 }),
 		/** "": none is known. */
 		session: SessionId,

@@ -71,6 +71,7 @@ const seat = (name: string) => ({
 	handle: name,
 	handleName: name,
 	instructions: `You are ${name}.`,
+	briefVersion: 0,
 	model: { provider: "p", model: "m", thinking: "off" },
 });
 const team = (thread = 0, cap = 5, names = [T.FACILITATOR, "a", "b"]) =>

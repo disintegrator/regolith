@@ -142,7 +142,13 @@ it("a person is told of every session of a team by the same rules, and one that 
 	const thread = await r.asServer(async (ctx) => {
 		const store = await ctx.get(ChannelStore, {});
 		const startedBy = { person: r.by.person, name: r.by.name };
-		const seat = { handle: "h", handleName: "h", instructions: "", model: { provider: "", model: "", thinking: "" } };
+		const seat = {
+			handle: "h",
+			handleName: "h",
+			instructions: "",
+			briefVersion: 0,
+			model: { provider: "", model: "", thinking: "" },
+		};
 		const begun = await store.beginTeam(
 			{
 				message: {

@@ -7,12 +7,14 @@ import {
 	isChordError,
 	type PiRoamPrincipal,
 	type Reference,
+	type SessionId,
 	sessionOf,
 	ThingsList,
 	Workspace,
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { callerKey, type Things } from "@earendil-works/pi-roam/v1/server";
@@ -50,6 +52,78 @@ const SERVER = callerKey({ kind: "server" });
 const mayNotStart = denial("channels: no Make of a session here", { message: messages.message("mayNotStart") });
 const handleGone = refusal("channels: no such handle here", { message: messages.message("handleGone") });
 
+/** `place` as the caller holds it, with the right to make a session there. */
+const makerAt = Effect.fnUntraced(function* (ctx: Ctx<PiRoamPrincipal>, place: WorkspaceId) {
+	const held = yield* fromRoam(() => ctx.get(Workspace, { workspace: place })).pipe(
+		Effect.catchIf(
+			({ cause }) => isChordError(cause, "forbidden"),
+			() => Effect.fail(mayNotStart),
+		),
+	);
+	const make = withTicks(held, "make");
+	if (make === undefined || held.makes?.value.includes(SessionWorkspace.name) !== true) return yield* mayNotStart;
+	return make;
+});
+
+/** Makes a session as the caller: never as the server, whom Pi Roam refuses nothing. */
+export const sessionBy = Effect.fnUntraced(function* (
+	ctx: Ctx<PiRoamPrincipal>,
+	place: WorkspaceId,
+	name: string,
+	model: ModelChoice | null,
+) {
+	const make = yield* makerAt(ctx, place);
+	const input = model === null ? {} : { model };
+	const made = yield* fromRoam((call) => make.makeWorkspace({ kind: SessionWorkspace.name, name, input }, call));
+	return sessionOf(made.workspace);
+});
+
+/** Gives `session` instructions `text`, called `name`, as the caller, unless it has some. */
+const instructBy = Effect.fnUntraced(function* (
+	ctx: Ctx<PiRoamPrincipal>,
+	session: SessionId,
+	name: string,
+	text: string,
+) {
+	if (text.trim() === "") return;
+	const there = yield* fromRoam(async (call) => {
+		const list = await ctx.get(ThingsList, { workspace: session, kind: InstructionsKind.name, from: "here" });
+		const watched = await list.list.watch(call);
+		const { rows } = watched.value;
+		await watched.stop();
+		return rows.length > 0;
+	});
+	if (!there) yield* addInstructions(ctx, session, name, text);
+});
+
+/** Adds instructions `text`, called `name`, to those `session` has, as the caller. */
+export const addInstructions = Effect.fnUntraced(function* (
+	ctx: Ctx<PiRoamPrincipal>,
+	session: SessionId,
+	name: string,
+	text: string,
+) {
+	const make = withTicks(yield* fromRoam(() => ctx.get(Workspace, { workspace: session })), "make");
+	if (make === undefined) return yield* mayNotStart;
+	yield* fromRoam((call) => make.makeThing({ kind: InstructionsKind.name, name, input: { text } }, call));
+	return;
+});
+
+type Roots = Pick<Host<PiRoamPrincipal>, "root">;
+
+/** What new sessions in `place` start with. */
+export const defaultsIn = (host: Roots, place: WorkspaceId) =>
+	fromRoam((call) => host.root((root) => nearestDefaults(place, root), call));
+
+/** Whether new agents in `place` can have `model`. Providers that take long to list their models keep nobody from starting. */
+export const isOffered = (host: Roots, place: WorkspaceId, model: ModelChoice) =>
+	fromRoam((call) =>
+		host.root(
+			async (root) => listOffers(await root.get(SessionModels, { workspace: place, agents: "new" }), model, root),
+			call,
+		),
+	).pipe(Effect.timeoutOption(MODELS_MS), Effect.map(Option.getOrElse(() => true)));
+
 export function kickoff(
 	{ workspace, channel, host, things, store, settings }: KickoffAt,
 	ctx: Ctx<PiRoamPrincipal>,
@@ -76,18 +150,7 @@ export function kickoff(
 		return name;
 	});
 
-	/** `place` as the caller holds it, with the right to make a session there. */
-	const maker = Effect.fnUntraced(function* (place: WorkspaceId) {
-		const held = yield* fromRoam(() => ctx.get(Workspace, { workspace: place })).pipe(
-			Effect.catchIf(
-				({ cause }) => isChordError(cause, "forbidden"),
-				() => Effect.fail(mayNotStart),
-			),
-		);
-		const make = withTicks(held, "make");
-		if (make === undefined || held.makes?.value.includes(SessionWorkspace.name) !== true) return yield* mayNotStart;
-		return make;
-	});
+	const maker = (place: WorkspaceId) => makerAt(ctx, place);
 
 	/**
 	 * The project a message in a Global channel names. Asked by the caller's own hold alone, and first of all: for one
@@ -132,29 +195,18 @@ export function kickoff(
 				return held.brief!.value;
 			});
 			// Without a model the session would be made, and fail at once.
-			const model =
-				brief.model ??
-				(yield* fromRoam((call) => host.root(async (root) => (await nearestDefaults(place, root)).model, call)));
+			const model = brief.model ?? (yield* defaultsIn(host, place)).model;
 			const noModel = refusal("channels: no model here", { message: messages.message("noModel", name) });
 			if (model === null) return yield* noModel;
-			const offered = yield* fromRoam((call) =>
-				host.root(
-					async (root) =>
-						listOffers(await root.get(SessionModels, { workspace: place, agents: "new" }), model, root),
-					call,
-				),
-			).pipe(
-				// Providers that take long to list their models keep nobody from starting: at worst the run says it had none.
-				Effect.timeoutOption(MODELS_MS),
-				Effect.map(Option.getOrElse(() => true)),
-			);
+			// At worst the run says it had none.
+			const offered = yield* isOffered(host, place, model);
 			if (!offered)
 				return yield* brief.model === null
 					? noModel
 					: refusal("channels: the handle's model isn't offered", {
 							message: messages.message("modelGone", name),
 						});
-			return { handle, name, brief, cap: settings().cap, place, placeName };
+			return { handle, name, brief, model, cap: settings().cap, place, placeName };
 		}),
 		button: (n, id) =>
 			fromRoam((call) => store.actions.one.page({ channel, n, id }, 1, call)).pipe(
@@ -188,33 +240,9 @@ export function kickoff(
 			),
 		beginAgain: (root, cap) => fromRoam((call) => store.beginAgain({ channel, root, cap }, call)),
 		words: (n) => fromRoam((call) => store.words({ channel, n }, call)),
-		makeSession: Effect.fnUntraced(function* (name, { place, brief: { model } }) {
-			// Never as the server, whom Pi Roam refuses nothing.
-			const make = yield* maker(place);
-			const input = model === null ? {} : { model };
-			const made = yield* fromRoam((call) => make.makeWorkspace({ kind: SessionWorkspace.name, name, input }, call));
-			return sessionOf(made.workspace);
-		}),
+		makeSession: (name, { place, brief: { model } }) => sessionBy(ctx, place, name, model),
 		link: (root, session) => done((call) => store.link({ channel, root, session }, call)),
-		instruct: Effect.fnUntraced(function* (session, { name, brief }) {
-			if (brief.instructions.trim() === "") return;
-			const there = yield* fromRoam(async (call) => {
-				const list = await ctx.get(ThingsList, { workspace: session, kind: InstructionsKind.name, from: "here" });
-				const watched = await list.list.watch(call);
-				const { rows } = watched.value;
-				await watched.stop();
-				return rows.length > 0;
-			});
-			if (there) return;
-			const make = withTicks(yield* fromRoam(() => ctx.get(Workspace, { workspace: session })), "make");
-			if (make === undefined) return yield* mayNotStart;
-			yield* fromRoam((call) =>
-				make.makeThing(
-					{ kind: InstructionsKind.name, name: `@${name}`, input: { text: brief.instructions } },
-					call,
-				),
-			);
-		}),
+		instruct: (session, { name, brief }) => instructBy(ctx, session, `@${name}`, brief.instructions),
 		queue: (root, n) => done((call) => store.queue({ channel, root, n, whenBusy: "followUp" }, call)),
 		followUp: ({ parts, pressed, request, ...message }) =>
 			fromRoam((call) =>

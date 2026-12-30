@@ -88,10 +88,12 @@ import {
 	actOn,
 	type ActArgs,
 	clearTeams,
+	goingTeams,
 	hasTeam,
 	putTeam,
 	readTeam,
 	type TeamActs,
+	threadsOf,
 	TeamBeginning,
 	type Thread,
 } from "./team-rows.ts";
@@ -180,13 +182,17 @@ export const ChannelStore = channelsPlugin.local("store", {
 		beginAgain: method(obj({ ...RUN, cap: int() }), oneOf("begun", "full", "not-waiting")),
 		/**
 		 * Adds a message with the team it begins, its seats not made yet, or neither. A thread has a run, a team, or none of
-		 * the two. Nothing calls this yet but its tests.
+		 * the two. Nothing a person or an agent reaches calls this yet.
 		 */
 		beginTeam: method(obj({ message: NewMessage, beginning: TeamBeginning }), Begun),
+		/** The threads whose team isn't over, of every channel. */
+		goingTeams: method(obj({}), arr(obj(RUN))),
 		/** Does something to the team of a thread (`actOnTeam`); null: there is none. */
 		actOnTeam: method(obj({ ...RUN, act: str(), args: arr(unknown()) }), unknown()),
 		/** All of a thread's team for its goal now, with its open events (`Team`), for the server alone; null: it has none. */
 		team: method(obj(RUN), unknown()),
+		/** Whether a thread's run or team has `session`, or had it. */
+		isKnown: method(obj({ session: SessionId }), bool()),
 		/** The checks answer `n` says are missing. */
 		missingOf: method(obj({ channel: ChannelId, n: int() }), arr(obj({ check: str(), why: str(), seat: str() }))),
 		link: method(obj({ ...RUN, session: SessionId })),
@@ -335,8 +341,19 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					putTeam(tx, tables, { channel, root: root === 0 ? n : root }, n, beginning);
 					return { kind: "begun", n };
 				}, ctx),
+			goingTeams: (_args, ctx) => self.tx((tx) => goingTeams(tx, tables), ctx),
 			actOnTeam: ({ act, args, ...thread }, ctx) => self.tx((tx) => doOnTeam(tx, tables, thread, act, args), ctx),
 			team: (thread, ctx) => self.tx(async (tx) => (await readTeam(tx, tables, thread, true)) ?? null, ctx),
+			isKnown: ({ session }, ctx) =>
+				self.tx(async (tx) => {
+					// by_session
+					const run = await tx.page(
+						tables.runs,
+						query(Runs).where((row) => eq(row.session, session)),
+						1,
+					);
+					return run.items.length > 0 || (await threadsOf(tx, tables, session)).length > 0;
+				}, ctx),
 			missingOf: ({ channel, n }, ctx) =>
 				self.tx(async (tx) => {
 					const found: { check: string; why: string; seat: string }[] = [];

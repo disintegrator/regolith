@@ -40,6 +40,7 @@ export const TeamBeginning = obj({
 			handle: str(),
 			handleName: str(),
 			instructions: str(),
+			briefVersion: int(),
 			model: nullable(obj({ provider: str(), model: str(), thinking: str() })),
 		}),
 	),
@@ -61,6 +62,17 @@ export async function placesOfTeams(tx: Tx, { teams, teamSeats }: Tables, channe
 
 const seatsOf = ({ channel, root }: Thread) =>
 	query(TeamSeats).where((row) => and(eq(row.channel, channel), eq(row.root, root)));
+
+/** The threads of all teams that aren't over. */
+export const goingTeams = (tx: Tx, { teams }: Tables): Promise<Thread[]> =>
+	// by_outcome
+	all(
+		tx.rows(
+			teams,
+			query(Teams).where((row) => eq(row.outcome, "none")),
+		),
+		({ channel, root }) => ({ channel, root }),
+	);
 
 /** Whether thread `root` has a team, over or not. */
 export const hasTeam = async (tx: Tx, { teams }: Tables, thread: Thread): Promise<boolean> =>
@@ -108,6 +120,7 @@ export const TEAM_ACTS = {
 	bySeat: T.bySeat,
 	go: T.go,
 	making: T.making,
+	interrupted: T.interrupted,
 	linked: T.linked,
 	notReady: T.notReady,
 	ready: T.ready,

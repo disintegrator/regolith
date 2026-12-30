@@ -215,7 +215,11 @@ export function go(team: Team, brief: string): { readonly done: true } | Refused
 	return { done: true };
 }
 
-/** From here on a session may be made that nobody has written down yet. `anew`: who has it made though one may have been. */
+/**
+ * Has one caller alone go on with a seat: from here on a session may be made that nobody has written down yet. What a try
+ * before this one left is gone on with only once that is over, which shows. `anew`: who has a session made though one may
+ * have been.
+ */
 export function making(team: Team, name: string, anew: Person | null): { readonly setup: string } | Refused {
 	const seat = seatNamed(team, name);
 	if (seat === undefined) return refused("no-such-seat");
@@ -227,6 +231,11 @@ export function making(team: Team, name: string, anew: Person | null): { readonl
 		if (anew === null) return refused("seat-uncertain");
 		settle(team, name, "seat-uncertain");
 		note(team, "made-anew", name, { by: named(anew) });
+	}
+	if (seat.setup === "made") {
+		if (!team.events.some((each) => each.open && each.about === "not-ready" && each.seat === name))
+			return refused("being-made");
+		settle(team, name, "not-ready");
 	}
 	if (seat.setup === "unmade") seat.setup = "making";
 	return { setup: seat.setup };
@@ -247,6 +256,12 @@ export function notReady(team: Team, name: string, why: string, unmade: boolean)
 	if (unmade && seat.setup === "making") seat.setup = "unmade";
 	settle(team, name, "not-ready", "seat-uncertain");
 	attend(team, seat.setup === "making" ? "seat-uncertain" : "not-ready", name, { who: why });
+}
+
+/** The server that was making these seats is gone. */
+export function interrupted(team: Team): void {
+	for (const { seat, retired, setup } of team.seats)
+		if (!retired && setup !== "ready") notReady(team, seat, "interrupted", false);
 }
 
 /** Its session is there, its maker has no rights of their own there, and its main conversation is known. */
@@ -804,8 +819,9 @@ export function newSeat({
 	handle,
 	handleName,
 	instructions,
+	briefVersion,
 	model,
-}: Pick<Seat, "seat" | "role" | "handle" | "handleName" | "instructions" | "model">): Seat {
+}: Pick<Seat, "seat" | "role" | "handle" | "handleName" | "instructions" | "briefVersion" | "model">): Seat {
 	return {
 		seat,
 		generation: 1,
@@ -813,6 +829,7 @@ export function newSeat({
 		handle,
 		handleName,
 		instructions,
+		briefVersion,
 		model,
 		session: NOBODY,
 		conversation: "",
@@ -845,13 +862,9 @@ export function reconciled(
 ): void {
 	if (lost.length > 0) pauseFor(team, lost);
 	awaySeen(team, away);
+	interrupted(team);
 	for (const { session, seat, conversation, retired, setup } of team.seats) {
-		if (retired) continue;
-		// Whoever was making it is gone.
-		if (setup !== "ready") {
-			notReady(team, seat, "interrupted", false);
-			continue;
-		}
+		if (retired || setup !== "ready") continue;
 		if (away.some((each) => each.seat === seat) || mains[session] === conversation) continue;
 		pause(team, null, "main-changed");
 		hold(team, "main-changed", seat);

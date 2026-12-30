@@ -14,6 +14,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { WorkspaceMention } from "@earendil-works/pi-roam/v1/mentions";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -44,6 +45,8 @@ export type Ready = {
 	readonly handle: HandleId;
 	readonly name: string;
 	readonly brief: Brief;
+	/** What it works with: its own, or what new sessions there start with. */
+	readonly model: ModelChoice;
 	readonly cap: number;
 	/** Where its session is made. */
 	readonly place: WorkspaceId;
@@ -236,7 +239,7 @@ export const start = Effect.fnUntraced(function* (
  * `parts` with the handle, and the project if the message had to name one, called by their names now: the page wrote the
  * labels, which the thread and the agent read.
  */
-const labelled = (
+export const labelled = (
 	parts: readonly SendPart[],
 	{ handle, name, place, placeName }: Pick<Ready, "handle" | "name"> & Partial<Pick<Ready, "place" | "placeName">>,
 ): readonly SendPart[] =>
@@ -308,7 +311,7 @@ const notStarted = Effect.fnUntraced(function* (root: number, refused: boolean) 
 const full = (cap: number) =>
 	Effect.fail(refusal("channels: too many runs going", { message: messages.message("capReached", cap) }));
 
-const alreadyStarted = Effect.fail(
+export const alreadyStarted = Effect.fail(
 	refusal("channels: no run that could not start", { message: messages.message("alreadyStarted") }),
 );
 
@@ -331,6 +334,10 @@ export function sessionName(parts: readonly SendPart[], handle: string): string 
 					.trim(),
 			)
 			.find((each) => each !== "") ?? "";
-	if (line === "") return `@${handle}`;
+	return line === "" ? `@${handle}` : cut(line);
+}
+
+/** `line` as far as a session's name goes. */
+export function cut(line: string): string {
 	return line.length <= NAME_MAX ? line : `${line.slice(0, NAME_MAX - 1).trimEnd()}…`;
 }

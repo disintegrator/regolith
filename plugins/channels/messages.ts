@@ -41,6 +41,17 @@ export const messages = channelsPlugin.messages({
 		sentTooLate: "This message came too late: it was already said not to have arrived. Send it again.",
 		sentOther: "Another message was sent in its place. Send it again.",
 		teamThread: "This thread belongs to a team. Start a new thread for one handle.",
+		teamSize: "Name two or three handles to start a team.",
+		teamInGlobal: "A team can't start in a Global channel. Use a channel of the project.",
+		teamAnswersLink: "A team can't start in a channel that gets answers as links alone. Change that in Settings.",
+		teamNoModel: "There is no model for the team's facilitator. Choose one for new sessions in this project.",
+		teamPrivate:
+			"A team can't start in this project, because its new sessions are Private: the people who work here couldn't open them. Turn on “Shared with people here” in its session defaults.",
+		teamFull: (seats: number, cap: number) =>
+			`This team needs ${seats} places, and only ${cap} sessions may work here at once. Wait for one to settle, or raise the limit in Settings.`,
+		threadHasRun: "This thread has work already. Start a new thread for a team.",
+		teamOver: "This team's work is over.",
+		seatUncertain: "Pi stopped while a session was being made. Look whether it is there before another one is made.",
 		handleChanged: "This button's handle has changed.",
 		alreadyStarted: "This work has started already.",
 		notYoursToRetry: (name: string) => `Only ${name} can try this again: it goes out in their name.`,

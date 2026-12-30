@@ -25,6 +25,7 @@ import { serveOrigins } from "./origins.ts";
 import { press } from "./pressing.ts";
 import { Library, read } from "./reading.ts";
 import { authorKey } from "./sends.ts";
+import { serveTeamKeeper } from "./team-keeper.ts";
 import { serveSettings, SettingsOf } from "./settings.ts";
 import { Kickoff, tryAgain } from "./starting.ts";
 import { ChannelStore, serveStore } from "./store.ts";
@@ -42,6 +43,7 @@ export default defineFacet((host) => {
 	serveHandles(host);
 	serveSettings(host);
 	serveKeeper(host);
+	serveTeamKeeper(host);
 	serveMailroom(host);
 	serveSessionFacts(host);
 	serveOrigins(host);

@@ -61,6 +61,17 @@ export class ChannelLog extends Context.Service<
 	}
 >()("regolith.channels/ChannelLog") {}
 
+/** Refuses a message without words, or with too many. */
+export const readable = Effect.fnUntraced(function* (parts: readonly SendPart[]) {
+	if (parts.every((part) => Predicate.isString(part) && part.trim() === ""))
+		return yield* refusal("channels: an empty message", { message: messages.message("nothingWritten") });
+	if (bytesOf(parts) > MESSAGE_BYTES_MAX)
+		return yield* refusal(`channels: a message is at most ${MESSAGE_BYTES_MAX} bytes of JSON`, {
+			message: messages.message("tooLong"),
+		});
+	return;
+});
+
 /** Posts what `author` said and answers its number. */
 export const say = Effect.fnUntraced(function* (
 	author: Author,
@@ -74,12 +85,7 @@ export const say = Effect.fnUntraced(function* (
 	if (sent !== null) return sent.n;
 	if (author.kind === "plugin")
 		return yield* denial("channels: only people and agents post", { message: messages.message("notYours") });
-	if (parts.every((part) => Predicate.isString(part) && part.trim() === ""))
-		return yield* refusal("channels: an empty message", { message: messages.message("nothingWritten") });
-	if (bytesOf(parts) > MESSAGE_BYTES_MAX)
-		return yield* refusal(`channels: a message is at most ${MESSAGE_BYTES_MAX} bytes of JSON`, {
-			message: messages.message("tooLong"),
-		});
+	yield* readable(parts);
 	// People write to everyone; an agent says whom it writes to.
 	const audienceOf = author.kind === "person" ? "everyone" : audience;
 	const message: NewMessage = {
@@ -144,7 +150,7 @@ const store = Effect.fnUntraced(function* (message: NewMessage) {
  * one's own message would show as unread for a moment. The message stands whatever becomes of these two, so neither
  * fails the post: its author would send it again.
  */
-const told = Effect.fnUntraced(function* (log: ChannelLog["Service"], n: number, byPerson: boolean) {
+export const told = Effect.fnUntraced(function* (log: ChannelLog["Service"], n: number, byPerson: boolean) {
 	if (byPerson) yield* reported("the author's mark after a post", log.seen(n));
 	yield* reported("the channel's row after a post", log.publish);
 });

@@ -1,5 +1,6 @@
 // What the tests of runs start from: a real server with real session workers, a channel with a handle, and models that
 // answer by a script. The plugin's own waits are short in it, so that a test needn't sit them out.
+import { readdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -49,8 +50,24 @@ await writeFile(
 export const script = (code: string) => callAnswer("codemode", { code });
 export const bash = (command: string) => callAnswer("bash", { command });
 
-export async function runs({ idleMs = 60_000, plugins = [] as readonly string[] } = {}) {
-	let server = await testServer({ plugins: [REPOSITORY, TEST_MODEL_PROVIDER, ...plugins], idleMs }, context);
+/** Pi's own plugins that channels' server side does without. A server of all of them takes longer to start. */
+export const NOT_NEEDED: readonly string[] = (() => {
+	const kept =
+		"auth chrome coding control environments files harness layout mentions prompt providers runner secrets sessions sign-in things tools transcript".split(
+			" ",
+		);
+	const folder = join(import.meta.dirname, "../../../node_modules/@earendil-works/pi-roam/plugins");
+	return readdirSync(folder, { withFileTypes: true }).flatMap((each) =>
+		each.isDirectory() && !kept.includes(each.name) ? [each.name] : [],
+	);
+})();
+
+export async function runs({
+	idleMs = 60_000,
+	plugins = [] as readonly string[],
+	leaveOut = [] as readonly string[],
+} = {}) {
+	let server = await testServer({ plugins: [REPOSITORY, TEST_MODEL_PROVIDER, ...plugins], idleMs, leaveOut }, context);
 	const by = await owner(server, context);
 	const w = await world(server, by);
 	const as = async <T>(who: PiRoamPrincipal, run: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> =>

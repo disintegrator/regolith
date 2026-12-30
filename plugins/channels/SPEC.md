@@ -23,7 +23,7 @@ Channels are things in a project or in Global, shown in the Coding app, where pe
 
 ## 1. The code
 
-- **Contract and stored shapes:** `contract.ts`, `own.ts` (between worker and server), `tables.ts`, `settings.ts`, `handles.ts`. `store.ts` owns every table; `run-rows.ts`, `action-rows.ts`, `team-rows.ts` and `sends.ts` are the steps of its transactions. `team-tables.ts` and `team-rules.ts` are for work by several sessions, which nothing starts yet.
+- **Contract and stored shapes:** `contract.ts`, `own.ts` (between worker and server), `tables.ts`, `settings.ts`, `handles.ts`. `store.ts` owns every table; `run-rows.ts`, `action-rows.ts`, `team-rows.ts` and `sends.ts` are the steps of its transactions. `team-tables.ts`, `team-rules.ts`, `team-starting.ts` (what it needs of Pi Roam is in `team-kickoff.ts`), `team-keeper.ts` and `facilitator-brief.ts` are for work by several sessions, which nothing starts yet.
 - **A post and what it starts:** `posting.ts`, `starting.ts`, `pressing.ts`; what they need of Pi Roam is in `channel-log.ts` and `kickoff.ts`.
 - **The server's own work:** `mailroom.ts` and `delivering.ts` (messages to sessions), `keeper.ts`, `following.ts` and `standing.ts` (where a run stands), `transcript.ts`, `answers.ts` and `telling.ts` (what the thread gets), `origins.ts` (which sessions came from channels).
 - **The worker:** `worker.ts`, `watching.ts` (what it tells), `agent-tools.ts`. What agents read and may write: `agent-text.ts`, `reading.ts`, `wording.ts`, `offering.ts`, `allowance.ts`.
@@ -89,10 +89,13 @@ Names are stored, so changing one takes a migration.
 - `author`: `person:<id>` or `agent:<session>`, so an id is its author's own. `payload`, a digest of all that was sent.
 - `n`: the message; `0`: somebody was told that it never came. `at`. Rows stay as long as their channel.
 
-**`teams`**, **`team-seats`**, **`team-works`**, **`team-texts`**, **`team-wakes`**, **`team-events`** and **`missing-checks`** are tables of work by several sessions in one thread. Nothing writes them yet but tests: no contract, tool or page leads there. What each holds is said in `team-tables.ts`, the rules are `team-rules.ts`, and `team-rows.ts` has the steps of the store's transactions. What already holds of them:
+**`teams`**, **`team-seats`**, **`team-works`**, **`team-texts`**, **`team-wakes`**, **`team-events`** and **`missing-checks`** are tables of work by several sessions in one thread. Nothing in the product starts such work yet: no contract, tool or page leads there. What each holds is said in `team-tables.ts`, the rules are `team-rules.ts`, and `team-rows.ts` has the steps of the store's transactions. What already holds of them:
 
 - A thread has a run or a team, decided in one transaction, and never the other after it.
 - Every seat of a team that isn't over counts under the cap, also one that has no session yet and those of a paused team. A team gets all its places at once, or none.
+- `startTeam` (`team-starting.ts`) makes a team's sessions, in its sponsor's own call and by their rights: one for each of two or three handles, and one for a facilitator with a brief of ours (`facilitator-brief.ts`, a draft) and the model new sessions in the project get. Handle, instructions and model are kept in `team-seats` as they were then. It is refused in Global, where answers are links alone, and where the project makes new sessions Private.
+- Pi makes whoever makes a session its Admin, and Admin of its agent and its instructions, for good. The sponsor gives all of that back before a seat counts as `ready`, the session's last, so that losing the project loses its seats.
+- A seat that isn't ready shows, with one word why. Only the sponsor may try again, and that takes the session there is. If the server ended while one was being made, nobody knows whether it is there: the seat stays `making` until the sponsor asks for another one, and `straysOf` lists the sessions it may be. A start of the server says so of each seat it finds half made, and of one whose session was removed (`team-keeper.ts`).
 - What a brief, a result or a reason for a block says is in `team-texts` alone. What a late result said, and what was found wrong, is in `team-events`, and a handle's instructions are in `team-seats`: none of it is for a channel's readers.
 - Each time a person has a team or a seat go on, or has a seat leave, `team-events` keeps who did.
 

@@ -237,6 +237,7 @@ function rowsOf(channel: ChannelId, session: SessionId): Rows {
 				handle: "h1",
 				handleName: "builder",
 				instructions: "You are Builder.",
+				briefVersion: 0,
 				model: { provider: "p", model: "m", thinking: "off" },
 				session,
 				conversation: "1",
