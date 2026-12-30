@@ -116,7 +116,7 @@ function whyNot({ why, who }: Extract<TeamTold, { kind: "not" }>, isPress: boole
 }
 
 /** Posts what `author` said for whom it says it is. */
-export const sayTo = Effect.fnUntraced(function* (author: Author, to: To, post: Post) {
+export const sayTo = Effect.fnUntraced(function* (author: Author, to: Exclude<To, { kind: "start" }>, post: Post) {
 	if (author.kind !== "person") return yield* onlyPeople;
 	// Handles are names here: nobody is woken by them.
 	if (to.kind === "people") return yield* say(author, { ...post, parts: post.parts.map(asWords) });

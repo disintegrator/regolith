@@ -20,16 +20,19 @@ import { kickoff } from "./kickoff.ts";
 import { loadMore, serveThread } from "./lists.ts";
 import { serveMailroom } from "./mailroom.ts";
 import { messages } from "./messages.ts";
-import { ChannelLog, say, sayAsAgent } from "./posting.ts";
+import { ChannelLog, say, sayAsAgent, type Post } from "./posting.ts";
 import { serveOrigins } from "./origins.ts";
 import { press } from "./pressing.ts";
 import { Library, read } from "./reading.ts";
 import { authorKey } from "./sends.ts";
 import { serveSeatDesk } from "./team-desk.ts";
-import { serveTeamKeeper } from "./team-keeper.ts";
+import { serveTeamKeeper, TeamKeeper } from "./team-keeper.ts";
+import { teamKickoff } from "./team-kickoff.ts";
+import { startTeam, TeamKickoff } from "./team-starting.ts";
+import { goOnTeam, holdTeam } from "./team-steering.ts";
 import { answerQuestion, sayTo, TeamThread, teamThread } from "./team-posting.ts";
 import { serveSettings, SettingsOf } from "./settings.ts";
-import { Kickoff, tryAgain } from "./starting.ts";
+import { handlesIn, Kickoff, tryAgain } from "./starting.ts";
 import { ChannelStore, serveStore } from "./store.ts";
 
 // A page has lists of its own.
@@ -74,14 +77,28 @@ export default defineFacet((host) => {
 			const runtime = self.registry(ServerRuntime);
 			const kickoffFor = (ctx: Ctx<PiRoamPrincipal>) =>
 				kickoff({ workspace, channel, host: runtime.value.host, things, store, settings: () => shown.value }, ctx);
+			const keeper = self.get(TeamKeeper, {});
+			const teamKickoffFor = (ctx: Ctx<PiRoamPrincipal>) => {
+				const at = { workspace, channel, host: runtime.value.host, things, store, settings: () => shown.value };
+				// Only a person's call gets as far as this.
+				return teamKickoff(at, keeper, ctx, authorOf(ctx.principal) as Extract<Author, { kind: "person" }>);
+			};
 			const postingFor =
 				(ctx: Ctx<PiRoamPrincipal>) =>
-				<A, E>(effect: Effect.Effect<A, E, Kickoff | ChannelLog | TeamThread>) =>
+				<A, E>(effect: Effect.Effect<A, E, Kickoff | ChannelLog | TeamKickoff | TeamThread>) =>
 					effect.pipe(
 						Effect.provideService(Kickoff, kickoffFor(ctx)),
+						Effect.provideService(TeamKickoff, teamKickoffFor(ctx)),
 						Effect.provideService(TeamThread, teamThread({ channel, host: runtime.value.host, store })),
 						Effect.provideServiceEffect(ChannelLog, channelLog({ workspace, channel, store, row }, ctx)),
 					);
+			/** The way of a post, by whom it says it is for. */
+			const posted = Effect.fnUntraced(function* (author: Author, post: Post) {
+				if (post.to?.kind === "start") return yield* startShown(author, post.to.handles, post);
+				if (post.to !== undefined) return yield* sayTo(author, post.to, post);
+				if (post.answers !== undefined) return yield* noTeamNamed;
+				return yield* author.kind === "agent" ? sayAsAgent(author, post, posts, channel) : say(author, post);
+			});
 			return {
 				messages: () => top.value,
 				runs: () => runs.value,
@@ -111,21 +128,25 @@ export default defineFacet((host) => {
 					),
 				post: (post, ctx) =>
 					runRoam(
-						Effect.flatMap(authorIn(store, ctx.principal), (author) =>
-							post.to !== undefined
-								? sayTo(author, post.to, post)
-								: post.answers !== undefined
-									? noTeamNamed
-									: author.kind === "agent"
-										? sayAsAgent(author, post, posts, channel)
-										: say(author, post),
-						).pipe(postingFor(ctx)),
+						Effect.flatMap(authorIn(store, ctx.principal), (author) => posted(author, post)).pipe(
+							postingFor(ctx),
+						),
 						ctx,
 					),
 				lookup: async ({ requestId }, ctx) => {
 					const n = await store.lookup({ channel, author: authorKey(authorOf(ctx.principal)), requestId }, ctx);
 					return n === 0 ? null : n;
 				},
+				holdTeam: ({ root, how }, ctx) =>
+					runRoam(
+						holdTeam(root, how, authorOf(ctx.principal)).pipe(
+							Effect.map((unconfirmed) => ({ unconfirmed: [...unconfirmed] })),
+							postingFor(ctx),
+						),
+						ctx,
+					),
+				goOnTeam: ({ root, id }, ctx) =>
+					runRoam(goOnTeam(root, id, authorOf(ctx.principal)).pipe(Effect.as(null), postingFor(ctx)), ctx),
 				answer: (answer, ctx) =>
 					runRoam(answerQuestion(authorOf(ctx.principal), answer).pipe(postingFor(ctx)), ctx),
 				press: (button, ctx) =>
@@ -136,6 +157,18 @@ export default defineFacet((host) => {
 			await (await ctx.get(ChannelStore, {})).clear({ channel }, ctx);
 		},
 	});
+});
+
+/** Starts a team for `author`, of the handles they were shown and no other. */
+const startShown = Effect.fnUntraced(function* (author: Author, shown: readonly string[], post: Post) {
+	if (author.kind !== "person")
+		return yield* denial("channels: only people start a team", { message: messages.message("onlyPeopleTeam") });
+	const named = handlesIn(post.parts);
+	if (named.length !== new Set(shown).size || named.some((handle) => !shown.includes(handle)))
+		return yield* refusal("channels: other handles than were shown", {
+			message: messages.message("teamHandlesDiffer"),
+		});
+	return yield* startTeam(author, post);
 });
 
 /** Who a call's message is by: its own link says it, never the message. */

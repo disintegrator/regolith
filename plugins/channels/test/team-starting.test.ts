@@ -144,6 +144,8 @@ function world({
 		isBare: () => Effect.sync(() => !settings.kept && !(isWhole() && settings.again !== "")),
 		lacks: () => Effect.sync(() => settings.lacks),
 		cap: 5,
+		standing: () => Effect.succeed("starter"),
+		stop: () => Effect.succeed(null),
 		look: () => Effect.succeed({ boot: "now", away: [], lost: [], mains: {} }),
 		reopen: () => Effect.succeed(""),
 		follow: (root) => call(`follow ${root}`, () => {}),

@@ -13,6 +13,7 @@ import {
 	listOf,
 	lit,
 	method,
+	nul,
 	nullable,
 	obj,
 	oneOf,
@@ -225,6 +226,8 @@ export const TeamCard = obj({
 	goal: int({ min: 1 }),
 	/** Its members, in one order for everybody. */
 	seats: arr(obj({ seat: str(), handle: str(), name: str() })),
+	/** The sessions of the facilitator and the members, as of a run: who may open one is the session's to say. */
+	sessions: arr(obj({ seat: str(), session: SessionId })),
 	/** How many of its sessions are ready, and which aren't, with why. */
 	setup: obj({ ready: int(), of: int(), failed: arr(obj({ seat: str(), reason: str() })) }),
 	/** When its facilitator was first woken; 0: its sessions are being made. */
@@ -360,7 +363,12 @@ const RequestId = opt(str({ min: 1, max: 200 }));
  * Whom a message in a team's thread is for: the team, for the goal its author saw it at, or people alone, whomever it
  * names. Left out it is talk, or the start of a handle's work, as in any thread.
  */
-export const To = union([obj({ kind: lit("team"), goal: int({ min: 1 }) }), obj({ kind: lit("people") })]);
+export const To = union([
+	obj({ kind: lit("team"), goal: int({ min: 1 }) }),
+	obj({ kind: lit("people") }),
+	/** Starts a team, of the handles its author was shown before they sent it. */
+	obj({ kind: lit("start"), handles: arr(str(), { max: 10 }) }),
+]);
 export type To = Static<typeof To>;
 
 export const ChannelKind = ChannelKindV1.evolve((e) =>
@@ -398,10 +406,26 @@ export const ChannelKind = ChannelKindV1.evolve((e) =>
 			}),
 			obj({ root: int(), n: int() }),
 		)
+		/**
+		 * Has the team of thread `root` hand out nothing more, or ends it and stops its sessions: for who started it, also
+		 * where they may only read by now, and the channel's managers. Answers the seats that may still be at work.
+		 */
+		.addMethod(
+			"holdTeam",
+			obj({ root: int({ min: 1 }), how: oneOf("pause", "end") }),
+			obj({ unconfirmed: arr(str()) }),
+		)
+		/**
+		 * Has the team of thread `root` go on, once somebody looked: after what `id` of its card's `attention` says, or
+		 * without it a pause, or sessions that couldn't be made. All is looked up anew first, so it may be refused, and why.
+		 */
+		.addMethod("goOnTeam", obj({ root: int({ min: 1 }), id: opt(int()) }), nul())
 		/** The teams, newest thread first: always those of every message `messages` has, and maybe some older ones. */
 		.addState("teams", listOf(TeamCard))
-		.changeTick("read", { gives: ["messages", "runs", "settings", "more", "history", "teams"] })
-		.changeTick("write", { gives: ["read", "post", "tryAgain", "press", "lookup", "answer"] }),
+		.changeTick("read", { gives: ["messages", "runs", "settings", "more", "history", "teams", "holdTeam"] })
+		.changeTick("write", {
+			gives: ["read", "post", "tryAgain", "press", "lookup", "answer", "goOnTeam"],
+		}),
 );
 export type ChannelId = IdOf<typeof ChannelKind>;
 export const ChannelId = str<ChannelId>();
@@ -464,7 +488,7 @@ export const MessageEntry = channelsPlugin.entry<MessageSpot & { readonly text: 
  * An open thread, for whoever has Read on the channel where they see it (`workspace`). Its list grows as one screen asks
  * for older messages, so each screen names itself with an id of its own.
  */
-const ThreadV1 = channelsPlugin.remote("thread", {
+export const ThreadV1 = channelsPlugin.remote("thread", {
 	version: 1,
 	params: { workspace: WorkspaceId, channel: ChannelId, root: int({ min: 1 }), screen: str({ min: 1, max: 100 }) },
 	hostAddress: () => Server(),

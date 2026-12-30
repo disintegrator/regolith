@@ -1054,6 +1054,24 @@ describe("an answer that wasn't confirmed", () => {
 	});
 });
 
+describe("an answer on its way", () => {
+	it("that a message overtook is asked for again, in full, with that message", () => {
+		const t = begun();
+		t.finish();
+		T.said(t.team, PAT, 12, "In German?");
+		assert.deepEqual(t.answered(), { state: "overtaken" });
+		assert.equal(t.team.team.finish, null);
+		assert.match(t.claim(T.FACILITATOR).brief, /wasn't posted.*in full\.\nPat: In German\?$/);
+	});
+
+	it("is all that is left to do: no more work, and no question", () => {
+		const t = begun();
+		t.finish();
+		assert.deepEqual([t.assign([t.step("a")]), t.ask()], [{ refused: "finishing" }, { refused: "finishing" }]);
+		assert.equal(t.answered().state, "posted");
+	});
+});
+
 describe("a seat being made", () => {
 	const unmade = () => {
 		const t = made();

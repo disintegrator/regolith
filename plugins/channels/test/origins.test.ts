@@ -204,7 +204,12 @@ it("a person is told of every session of a team by the same rules, and one that 
 		await things.removeWorkspace({ workspace: member }, context);
 		await has(single, chair);
 	});
-	const team = (await r.asServer(async (ctx) => (await ctx.get(ChannelStore, {})).team(thread, ctx))) as Team;
+	const look = async () =>
+		(await r.asServer(async (ctx) => (await ctx.get(ChannelStore, {})).team(thread, ctx))) as Team;
+	let team = await look();
+	// The list knows it by the place it lay in, before the plugin is told that it was removed.
+	for (const limit = Date.now() + 3000; team.seats.every(({ setup }) => setup !== "gone"); team = await look())
+		assert.ok(Date.now() < limit, "timed out waiting for the seat to be gone");
 	assert.deepEqual(Object.fromEntries(team.seats.map(({ seat, setup }) => [seat, setup])), {
 		[FACILITATOR]: "made",
 		h: "gone",

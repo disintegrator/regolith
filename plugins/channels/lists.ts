@@ -61,6 +61,8 @@ export function serveThread(host: FacetHost<PiRoamPrincipal>): void {
 		},
 		{
 			// As the channel itself lets them read it where they see it: live, so a Read taken away ends the hold.
+			// A page from before teams: it holds what it knows, and nothing of that has changed.
+			accepts: { 1: {} },
 			admit: ({ workspace, channel }, principal, self) =>
 				self.derive([givesTo(self, workspace, callerOfPrincipal(principal))], ([given]) => {
 					const answer = given[channel];

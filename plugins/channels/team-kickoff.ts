@@ -4,6 +4,7 @@
 // Pi makes whoever makes something its Admin, for good: of a session, of its agent, and of the instructions they give it. A sponsor who loses their
 // place in the project would keep both, so they give them back in the same call.
 import {
+	callerKeyOf,
 	type Ctx,
 	type Host,
 	NO_THING,
@@ -20,14 +21,18 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { type InstructionsId, InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import { callerKey, SessionAccess } from "@earendil-works/pi-roam/v1/server";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import { fromRoam, refusal } from "../../shared/roam.ts";
 import type { Author } from "./contract.ts";
 import { addInstructions, defaultsIn, isOffered, type KickoffAt, sessionBy } from "./kickoff.ts";
 import { formOf, livesInGlobal } from "./settings.ts";
 import { actOnTeam } from "./store.ts";
 import type { TeamKeeper } from "./team-keeper.ts";
+import { STOP_MS } from "./pace.ts";
 import { awayFrom, lacking, lostFor, Sight, sight } from "./team-looking.ts";
 import { seatsAtWork, type Team } from "./team-rules.ts";
 import { TeamKickoff } from "./team-starting.ts";
@@ -73,7 +78,7 @@ const ownRow = (host: Roots, session: SessionId, thing: ThingId, { person }: Pic
 const madeAt = (session: SessionId) => Number.parseInt(session.replaceAll("-", "").slice(0, 12), 16);
 
 export function teamKickoff(
-	{ channel, host, things, store, settings }: KickoffAt,
+	{ workspace, channel, host, things, store, settings }: KickoffAt,
 	keeper: Reference<typeof TeamKeeper>,
 	ctx: Ctx<PiRoamPrincipal>,
 	by: Person,
@@ -135,6 +140,54 @@ export function teamKickoff(
 		}),
 		lacks: (place, session) => Effect.provideService(lacking(place, session, by.person), Sight, sees),
 		follow: (root) => Effect.asVoid(fromRoam((call) => keeper.follow({ channel, root }, call))),
+		standing: ({ team: { startedBy } }) =>
+			startedBy.person === by.person
+				? Effect.succeed("starter")
+				: Effect.map(
+						fromRoam((call) =>
+							things.answerOf(
+								{ workspace, thing: channel, callerKey: callerKeyOf({ kind: "person", person: by.person }) },
+								call,
+							),
+						),
+						(its) => (its?.ticks.includes("manage") === true ? "manager" : "writer"),
+					),
+		stop: Effect.fnUntraced(function* (root, { seat, session, conversation }) {
+			const agent = yield* agentOf(host, session);
+			/** Its helpers at work. */
+			const helpers = fromRoam((call) =>
+				host.root(async (held) => {
+					const its = withTicks(
+						await held.get(AgentKind.contract, { workspace: session, thing: agent as never }),
+						"read",
+					);
+					if (its === undefined) return [];
+					const { rows } = await until(its.subagents, () => true, held);
+					return rows.filter(({ run }) => run.kind === "busy");
+				}, call),
+			);
+			const now = Effect.map(
+				fromRoam((call) => store.team({ channel, root }, call) as Promise<Team | null>),
+				(team) => team?.seats.find((each) => each.session === session)?.now,
+			);
+			const busy = yield* helpers;
+			if ((yield* now) === "idle" && busy.length === 0) return null;
+			// Pi decides whether they may; refused, it may still come to its end by itself.
+			const abort = (key: string) =>
+				fromRoam(async (call) => {
+					const at = { session, conversation: key as ConversationKey };
+					await withTicks(await ctx.get(AgentConversation, at), "stop")?.abort(call);
+				}).pipe(Effect.ignore);
+			const stop = Effect.gen(function* () {
+				yield* abort(conversation);
+				for (const { conversation: key } of busy) yield* abort(key);
+				// Its worker says so of all its tasks together, a helper's among them.
+				yield* now.pipe(Effect.repeat({ schedule: Schedule.spaced(50), until: (its) => its === "idle" }));
+			});
+			// A worker that hangs answers nothing.
+			if (Option.isSome(yield* Effect.timeoutOption(stop, STOP_MS))) return null;
+			return { seat, who: (yield* helpers).map(({ name }) => name).join(", ") };
+		}),
 		cap: settings().cap,
 		look: Effect.fnUntraced(
 			function* (team) {

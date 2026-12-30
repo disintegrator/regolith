@@ -53,6 +53,15 @@ export const messages = channelsPlugin.messages({
 		teamOver: "This team's work is over.",
 		seatUncertain: "Pi stopped while a session was being made. Look whether it is there before another one is made.",
 		teamLacksRights: "Somebody whose words the team works with may not send to its sessions any more.",
+		teamHandlesDiffer:
+			"This message names other handles than were shown. Look at the line above the field, and send it again.",
+		notYourTeam: (name: string) => `Only ${name}, who started this team, or a manager of the channel can do this.`,
+		teamStillLost: "Somebody still can't send to the team's sessions. Give them back that right, or end the team.",
+		seatStillAway: "Its session still isn't where it was. Restore it or move it back first.",
+		seatOtherConversation:
+			"Its session is at another conversation. Switch it back to its first one, or end the team.",
+		filesTaken: "Another member may still change files. Wait until that is over.",
+		noWayOn: "The team can't go on from this. You can end it.",
 		noTeam: "There is no team in this thread.",
 		onlyPeopleTeam: "Only people write to a team.",
 		mayNotSendTeam: "You may not send to every session of this team.",

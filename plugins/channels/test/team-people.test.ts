@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
+	epochNow,
 	type PiRoamPrincipal,
 	type Reference,
 	until,
@@ -133,6 +134,70 @@ describe("a message in a team's thread", () => {
 	});
 });
 
+describe("a team a page starts", () => {
+	const TWO = () => [t.at(builder), " ", t.at(reviewer, "reviewer"), " count them"];
+	it("is of the handles its author was shown, one for each post, however often it is sent", async () => {
+		const start = (handles: readonly string[], requestId?: string) =>
+			post(
+				TWO(),
+				{ to: { kind: "start", handles: [...handles] }, ...(requestId === undefined ? {} : { requestId }) },
+				t.sam,
+				0,
+			);
+		await refused(start([builder]), "invalid", "teamHandlesDiffer");
+		await refused(start([builder, tester]), "invalid", "teamHandlesDiffer");
+		assert.deepEqual(await replies(), []);
+		// The one of this test fills the channel as it is.
+		await refused(start([builder, reviewer]), "invalid", "teamFull");
+		await t.as(t.sam, async (ctx) => withTicks(await t.held(ctx, channel), "manage")!.configure({ cap: 9 }, ctx));
+		const both = await Promise.all([start([reviewer, builder], "s1"), start([reviewer, builder], "s1")]);
+		assert.equal(new Set(both).size, 1);
+		const its = (await t.teamOf(channel, both[0]!))!;
+		assert.deepEqual([its.team.startedBy.name, its.seats.length], ["Sam", 3]);
+		assert.equal(await t.teamOf(channel, both[0]! + 1), null);
+	});
+
+	it("is paused, resumed and ended by who started it or a manager alone; the starter also with nothing but Read", async () => {
+		const [pat, ann] = [await t.someone("Pat", "participant"), await t.someone("Ann")];
+		const does = (who: PagePerson, what: "pause" | "end" | "go on") =>
+			t.as(who, async (ctx) => {
+				const channelOf = await t.held(ctx, channel);
+				if (what === "go on") return withTicks(channelOf, "write")!.goOnTeam({ root }, ctx);
+				return withTicks(channelOf, "read")!.holdTeam({ root, how: what }, ctx);
+			});
+		for (const what of ["pause", "end"] as const) await refused(does(pat, what), "forbidden", "notYourTeam");
+		await does(ann, "pause");
+		assert.deepEqual([(await team()).team.dispatch, (await team()).team.pausedBy?.name], ["paused", "Ann"]);
+		await refused(does(pat, "go on"), "forbidden", "notYourTeam");
+		await does(t.sam, "go on");
+		assert.equal((await team()).team.dispatch, "open");
+		// No worker runs here to say that its seat is idle.
+		const idle = { quiet: false, now: "idle", asks: [], stops: 0, at: epochNow() } as const;
+		await t.desk(await chair(), (desk, ctx) => desk.tell({ ...idle, asks: [] }, ctx));
+		await t.setRole(t.sam, "viewer");
+		await does(t.sam, "pause");
+		assert.deepEqual(await does(t.sam, "end"), { unconfirmed: [] });
+		await t.setRole(t.sam, "editor");
+		assert.deepEqual([(await team()).team.outcome, (await team()).team.endedBy?.name], ["cancelled", "Sam"]);
+		await refused(does(t.sam, "go on"), "invalid", "teamOver");
+		await refused(post(["Hello?"], { to: TEAM }), "invalid", "teamFinished");
+	});
+
+	it("goes on after something outside only by who answers for it", async () => {
+		const pat = await t.someone("Pat", "participant");
+		const heard = [{ entry: 4, by: "person", who: "Pat" }];
+		await assert.rejects(t.desk(await chair(), (desk, ctx) => desk.claim({ ...proof(), heard, upTo: 4 }, ctx)));
+		const [event] = (await team()).events;
+		const goOn = (who: PagePerson) =>
+			t.as(who, async (ctx) =>
+				withTicks(await t.held(ctx, channel), "write")!.goOnTeam({ root, id: event!.n }, ctx),
+			);
+		await refused(goOn(pat), "forbidden", "notYourTeam");
+		await goOn(t.sam);
+		assert.deepEqual((await team()).events, []);
+	});
+});
+
 describe("a question", () => {
 	it("is a message of the team's with its answers to press; the first counts, and the next one is told who gave it", async () => {
 		const pat = await t.someone("Pat", "participant");
@@ -208,13 +273,7 @@ it("a reader of the channel is told how the team stands, live, and none of what 
 			await until(own.questions, () => true, within("the questions", ctx)),
 			await until(own.replies, () => true, within("the replies", ctx)),
 		]);
-		const { seats } = await team();
-		for (const secret of [
-			"SECRET",
-			FACILITATOR_BRIEF.text.slice(0, 40),
-			"faux-1",
-			...seats.map(({ session }) => session),
-		])
+		for (const secret of ["SECRET", FACILITATOR_BRIEF.text.slice(0, 40), "faux-1"])
 			assert.ok(!all.includes(secret), secret);
 	});
 });

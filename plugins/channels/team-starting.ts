@@ -35,6 +35,7 @@ import {
 	type Seat,
 	seatNamed,
 	sessionsLeft,
+	type Standing,
 	type Team,
 	type World,
 } from "./team-rules.ts";
@@ -88,6 +89,10 @@ export class TeamKickoff extends Context.Service<
 		): Effect.Effect<Omit<World, "main"> & { readonly mains: Record<SessionId, string | null> }, RoamError>;
 		/** Opens a team whose answer wasn't confirmed again; answers why it didn't, "" for nothing. */
 		reopen(root: number, args: ActArgs<"reopen">): Effect.Effect<string, RoamError>;
+		/** What the caller is to the team: who started it, a manager of the channel, or anybody else who may write there. */
+		standing(team: Team): Effect.Effect<Standing, RoamError>;
+		/** Stops the seat's session and its helpers, as the caller; null: it is idle. Else what is known to go on. */
+		stop(root: number, seat: Seat): Effect.Effect<{ readonly seat: string; readonly who: string } | null, RoamError>;
 		/** How many sessions may work in the channel at once. */
 		readonly cap: number;
 		/** Those of `sessions` that are there, by their names. */

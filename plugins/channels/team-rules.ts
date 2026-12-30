@@ -672,6 +672,7 @@ export function assign(
 	if (seat.role !== FACILITATOR) return refused("not-the-facilitator");
 	const no = mayNot(team, seat, world);
 	if (no !== undefined) return no;
+	if (isFinishing(team)) return refused("finishing");
 	/** The member called so, by the seat's own name from here on. */
 	const meant = (step: Step): Step => ({
 		...step,
@@ -742,6 +743,9 @@ export function finish(
 	return { state: "accepted" };
 }
 
+/** It said that it is done: only its last words are still to come. */
+const isFinishing = ({ team: { finish: its } }: Team) => its?.state === "accepted";
+
 const openQuestion = ({ questions }: Team) => questions.find(({ state }) => state === "open");
 
 /** Asks the people in the thread: one question at a time. The store makes it a message of the thread. */
@@ -761,6 +765,7 @@ export function ask(
 	const no = mayNot(team, seat, world);
 	if (no !== undefined) return no;
 	if (!team.works.some((work) => isOf(work, seat) && work.state === "claimed")) return refused("nothing-claimed");
+	if (isFinishing(team)) return refused("finishing");
 	if (openQuestion(team) !== undefined) return refused("open-question");
 	const id = (team.questions.at(-1)?.id ?? 0) + 1;
 	team.questions.push({
@@ -853,6 +858,11 @@ export function answered(
 	if (its.dispatch !== "open" || its.input !== its_finish.input || holdOf(team, seat.seat) !== undefined) {
 		its.finish = { ...its_finish, state: "overtaken" };
 		note(team, "overtaken", seat.seat, { text });
+		if (its.input !== its_finish.input) {
+			// What was written has it woken already, and says nothing of the answer.
+			its.finish = null;
+			askFacilitator(team, "Your answer wasn't posted, because somebody wrote meanwhile. Give it again in full.");
+		}
 		return { state: "overtaken" };
 	}
 	its.finish = { ...its_finish, state: "posted" };
@@ -1104,7 +1114,8 @@ export function review(
 
 export function cancel(team: Team, by: Person): { readonly done: true } | Refused {
 	const its = team.team;
-	if (its.outcome !== "none") return refused("over");
+	if (its.outcome !== "none" && its.outcome !== "unconfirmed") return refused("over");
+	settle(team, FACILITATOR, "answer-unconfirmed");
 	Object.assign(its, { outcome: "cancelled", endedBy: { person: by.person, name: by.name }, endedAt: team.now });
 	for (const work of team.works) if (isOut(work) || work.state === "stopped") end(team, work, "cancelled");
 	if (its.finish?.state === "accepted") its.finish = { ...its.finish, state: "overtaken" };

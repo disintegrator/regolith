@@ -3,8 +3,9 @@
 // lets the facilitator decide, elsewhere the test gives work in its name, so that a case starts one worker.
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
-import { withTicks } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, withTicks } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
+import type { ChannelId } from "../contract.ts";
 import { guideFor } from "../seat-guide.ts";
 import { WakeEntry } from "../team-own.ts";
 import { bash, NOT_NEEDED, readBy } from "./runs.ts";
@@ -172,6 +173,38 @@ it("a Stop leaves the wake in the queue, whose late turn gets nothing until a pe
 	await s.once("it idle", isIdle("builder"));
 	assert.deepEqual(await s.review("builder"), { done: true });
 	await s.once("the result", submitted(2));
+});
+
+it("the end of a team stops a seat's busy helper too, and names who doesn't say that they stopped", async () => {
+	const provider = await t.makeModels(t.project, [bash("sleep 20"), "Report."]);
+	const model = { provider, model: ids.model("faux-1"), thinking: "off" };
+	const spawn = script(
+		`return await tools.pi__subagents__tools__spawn(${JSON.stringify({ name: "scout", task: "Help.", model })})`,
+	);
+	const end = (channel: ChannelId, root: number) =>
+		t.as(t.sam, async (ctx) => withTicks(await t.held(ctx, channel), "read")!.holdTeam({ root, how: "end" }, ctx));
+	const s = await begun({ builder: [spawn, "I asked."], idler: [] });
+	const a = s.of("builder");
+	await poke(a);
+	const helper = /"conversation":"(\d+)"/.exec((await gave(a, 1))[0]!)![1]!;
+	await soon("the helper at work", async () => (await ofKind(a, "pi.assistant", helper)).length === 1);
+	await soon("the seat to be done", async () => (await ofKind(a, "pi.assistant")).length === 2);
+	assert.deepEqual(await end(s.channel, s.root), { unconfirmed: [] });
+	assert.ok(!JSON.stringify(await entries(a, helper)).includes("Report."));
+
+	const other = await begun({ builder: [bash("sleep 20")], idler: [] });
+	const frozen = other.of("builder");
+	await poke(frozen);
+	await other.once("it at work", running("builder"));
+	const its = (await t.server().workers(context))[frozen];
+	assert.ok(its !== undefined && "pid" in its);
+	process.kill(its.pid, "SIGSTOP");
+	try {
+		assert.deepEqual(await end(other.channel, other.root), { unconfirmed: ["builder"] });
+		assert.deepEqual(await other.shows(), ["stop-unconfirmed"]);
+	} finally {
+		process.kill(its.pid, "SIGCONT");
+	}
 });
 
 it("what somebody writes to a seat or its helper holds its result; its own helper's report doesn't", async () => {

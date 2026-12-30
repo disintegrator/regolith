@@ -61,6 +61,7 @@ export function cardOf(team: Team): TeamCard {
 		startedBy: its.startedBy,
 		goal: its.goal,
 		seats: members.map(({ seat, handle, handleName }) => ({ seat, handle, name: handleName })),
+		sessions: current.flatMap(({ seat, session }) => (session === "" ? [] : [{ seat, session }])),
 		setup: {
 			ready: seatsAtWork(team).length,
 			of: current.length,

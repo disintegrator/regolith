@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { type PagePerson, person, refused, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
-import { ChannelKind, ChannelKindV1, OFFER } from "../contract.ts";
+import { ChannelKind, ChannelKindV1, OFFER, ThreadV1 } from "../contract.ts";
 import { payloadOf } from "../sends.ts";
 import { ChannelStore } from "../store.ts";
 import { type Runs, runs, script } from "./runs.ts";
@@ -181,6 +181,15 @@ it("a page from before the update posts, presses and reads as it did", async () 
 		assert.deepEqual([await held.post(hi, ctx), await held.post(hi, ctx)], [1, 2], "each is a post of its own");
 		await refused(held.press({ n: 1, action: "1" }, ctx), "invalid", "buttonExpired");
 		await until(held.messages, ({ rows }) => rows.length === 2, within("its messages", ctx));
+	});
+	await r.as(ann, async (ctx) => {
+		const thread = await ctx.get(ThreadV1, {
+			workspace: r.project,
+			channel: room.channel,
+			root: 1,
+			screen: "old",
+		});
+		await until(thread.first, (first) => first?.n === 1, within("its thread", ctx));
 	});
 	assert.equal(await post(["Hi"]), 3, "as is one without an id from a new page");
 });

@@ -52,6 +52,7 @@ await writeFile(
 		"AGAIN_MS = [50, 100]",
 		"ACCESS_MS = 2000",
 		"TOOLS_MS = 2000",
+		"STOP_MS = 1500",
 	]
 		.map((line) => `export const ${line};`)
 		.join("\n"),

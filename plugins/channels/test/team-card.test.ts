@@ -179,5 +179,7 @@ it("says how it ended, what is missing, and when it began to write its answer; a
 		[card.outcome, card.writing, card.answerAt, card.missing],
 		["partial", 0, 12, [{ check: "contrast", why: "blocked", seat: "a" }]],
 	);
-	assert.ok(!JSON.stringify(card).includes(SECRET), JSON.stringify(card));
+	// Which sessions they are is said, as of a run: who may open one is the session's to say.
+	const { sessions: _sessions, ...rest } = card;
+	assert.ok(!JSON.stringify(rest).includes(SECRET), JSON.stringify(rest));
 });
