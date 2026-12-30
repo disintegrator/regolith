@@ -2,8 +2,8 @@
 // worker starts: the test says over a seat's own link what its worker's code would. The rules are team-rules.test.ts's.
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type SessionId } from "@earendil-works/pi-roam/v1";
-import { refused } from "@earendil-works/pi-roam/v1/testing";
+import { BACKGROUND_CONTEXT as context, type SessionId, withTicks } from "@earendil-works/pi-roam/v1";
+import { type PagePerson, refused } from "@earendil-works/pi-roam/v1/testing";
 import type { ChannelId, HandleId } from "../contract.ts";
 import { ChannelStore } from "../store.ts";
 import type { Proof } from "../team-own.ts";
@@ -59,6 +59,14 @@ async function begun(who = t.sam) {
 			),
 		shows: async () => (await team()).events.map(({ about, who }) => `${about} ${who}`.trim()).toSorted(),
 		states: async () => (await team()).works.map(({ state }) => state),
+		/** Writes to the team as a person does. */
+		tell: (who: PagePerson, words: string) =>
+			t.as(who, async (ctx) =>
+				withTicks(await t.held(ctx, channel), "write")!.post(
+					{ root, parts: [words], audience: "everyone", to: { kind: "team", goal: 1 } },
+					ctx,
+				),
+			),
 		act: <A extends keyof TeamActs>(act: A, args: ActArgs<A>) => t.act(channel, root, act, args),
 	};
 }
@@ -140,9 +148,9 @@ describe("a right that goes", () => {
 			{ person: pat.person, name: "Pat" },
 			{ person: t.sam.person, name: "Sam" },
 		];
-		await s.act("said", [by, 5, "Mind the footer"]);
+		await s.tell(pat, "Mind the footer");
 		assert.equal((await s.claim(s.chair, 2)).brief, "Pat: Mind the footer");
-		await s.act("said", [sam, 6, "And hurry"]);
+		await s.tell(t.sam, "And hurry");
 		await t.setRole(pat, "viewer");
 		await assert.rejects(s.claim(s.chair, 3), REFUSED("right-lost"));
 		assert.deepEqual(await s.shows(), ["right-lost:send Pat"]);

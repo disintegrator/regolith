@@ -13,6 +13,7 @@ import {
 	type ChannelId,
 	MESSAGE_BYTES_MAX,
 	type MessageKind,
+	type To,
 } from "./contract.ts";
 import { type Allowance, POSTS_MAX, POSTS_MS } from "./allowance.ts";
 import { wordsOf } from "./agent-text.ts";
@@ -38,7 +39,21 @@ export type NewMessage = {
 };
 
 /** What a caller posts. */
-export type Post = Pick<NewMessage, "root" | "parts" | "audience"> & { readonly requestId?: string | undefined };
+export type Post = Pick<NewMessage, "root" | "parts" | "audience"> & {
+	readonly requestId?: string | undefined;
+	/** In a team's thread: whom it is for, and the question it answers (`team-posting.ts`). */
+	readonly to?: To | undefined;
+	readonly answers?: number | undefined;
+};
+
+/** All that the caller of `post` asked for: what says nothing of a team is known as it was before there were any. */
+export const digestOf = ({ root, parts, audience, to, answers }: Post): unknown[] => [
+	"post",
+	root,
+	parts,
+	audience,
+	...(to === undefined && answers === undefined ? [] : [{ to, answers }]),
+];
 
 /** The id of a post, if it has one, with a digest of `sent`: all that its caller asked for. */
 export const requestOf = (requestId: string | undefined, sent: unknown): Request | null =>
@@ -75,11 +90,12 @@ export const readable = Effect.fnUntraced(function* (parts: readonly SendPart[])
 /** Posts what `author` said and answers its number. */
 export const say = Effect.fnUntraced(function* (
 	author: Author,
-	{ root, parts, audience, requestId }: Post,
+	post: Post,
 	pressed: { readonly button: Pressed; readonly request: Request | null } | null = null,
 ) {
+	const { root, parts, audience } = post;
 	const log = yield* ChannelLog;
-	const request = pressed === null ? requestOf(requestId, ["post", root, parts, audience]) : pressed.request;
+	const request = pressed === null ? requestOf(post.requestId, digestOf(post)) : pressed.request;
 	// First of all: what it was allowed to do then it needn't be now.
 	const sent = yield* log.sent(author, request);
 	if (sent !== null) return sent.n;
@@ -117,10 +133,7 @@ export const sayAsAgent = Effect.fnUntraced(function* (
 	channel: ChannelId,
 ) {
 	const { session } = author;
-	const sent = yield* (yield* ChannelLog).sent(
-		author,
-		requestOf(post.requestId, ["post", post.root, post.parts, post.audience]),
-	);
+	const sent = yield* (yield* ChannelLog).sent(author, requestOf(post.requestId, digestOf(post)));
 	if (sent !== null) return sent.n;
 	// The agent reads the refusal itself, so the words are for it.
 	const problem = overLimit(wordsOf(post.parts), post.audience);

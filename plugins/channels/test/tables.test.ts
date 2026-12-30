@@ -26,7 +26,19 @@ import { channelsPlugin } from "../plugin.ts";
 import { clearChannel, openTables } from "../store.ts";
 import { actOn } from "../team-rows.ts";
 import { Actions, Facts, Messages, Outbox, Runs } from "../tables.ts";
-import { MissingChecks, Sends, TeamEvents, Teams, TeamSeats, TeamTexts, TeamWakes, TeamWorks } from "../team-tables.ts";
+import {
+	MissingChecks,
+	Sends,
+	TeamCards,
+	TeamEvents,
+	TeamQuestions,
+	TeamSaid,
+	Teams,
+	TeamSeats,
+	TeamTexts,
+	TeamWakes,
+	TeamWorks,
+} from "../team-tables.ts";
 
 const TestOwner = channelsPlugin.local("test-owner", {
 	version: 1,
@@ -52,6 +64,9 @@ type Rows = {
 	teamTexts: Row<typeof TeamTexts>[];
 	teamWakes: Row<typeof TeamWakes>[];
 	teamEvents: Row<typeof TeamEvents>[];
+	teamQuestions: Row<typeof TeamQuestions>[];
+	teamSaid: Row<typeof TeamSaid>[];
+	teamCards: Row<typeof TeamCards>[];
 	missingChecks: Row<typeof MissingChecks>[];
 	sends: Row<typeof Sends>[];
 };
@@ -75,6 +90,9 @@ const testServer = defineFacet((host) => {
 					for (const row of all.teamTexts) tx.put(tables.teamTexts, row);
 					for (const row of all.teamWakes) tx.put(tables.teamWakes, row);
 					for (const row of all.teamEvents) tx.put(tables.teamEvents, row);
+					for (const row of all.teamQuestions) tx.put(tables.teamQuestions, row);
+					for (const row of all.teamSaid) tx.put(tables.teamSaid, row);
+					for (const row of all.teamCards) tx.put(tables.teamCards, row);
 					for (const row of all.missingChecks) tx.put(tables.missingChecks, row);
 					for (const row of all.sends) tx.put(tables.sends, row);
 					return null;
@@ -91,6 +109,9 @@ const testServer = defineFacet((host) => {
 				teamTexts: (await tables.teamTexts.page(query(TeamTexts), 100, ctx)).items,
 				teamWakes: (await tables.teamWakes.page(query(TeamWakes), 100, ctx)).items,
 				teamEvents: (await tables.teamEvents.page(query(TeamEvents), 100, ctx)).items,
+				teamQuestions: (await tables.teamQuestions.page(query(TeamQuestions), 100, ctx)).items,
+				teamSaid: (await tables.teamSaid.page(query(TeamSaid), 100, ctx)).items,
+				teamCards: (await tables.teamCards.page(query(TeamCards), 100, ctx)).items,
 				missingChecks: (await tables.missingChecks.page(query(MissingChecks), 100, ctx)).items,
 				sends: (await tables.sends.page(query(Sends), 100, ctx)).items,
 			}),
@@ -296,6 +317,26 @@ function rowsOf(channel: ChannelId, session: SessionId): Rows {
 				text: "",
 			},
 		],
+		teamQuestions: [
+			{
+				...thread,
+				goal: 2,
+				id: 1,
+				n: 2,
+				text: "Which?",
+				recommendation: "Left.",
+				options: [{ id: "1", label: "Left" }],
+				state: "answered",
+				generation: 1,
+				askedAt: AT,
+				answeredBy: ANN,
+				option: "1",
+				answer: 3,
+				answeredAt: AT,
+			},
+		],
+		teamSaid: [{ ...thread, goal: 2, n: 3, by: ANN, at: AT, vouchedBy: ANN }],
+		teamCards: [{ ...thread, card: { root: 1 } }],
 		missingChecks: [{ channel, n: 2, at: 0, check: "contrast", why: "blocked", seat: "h1" }],
 		sends: [{ channel, author: "person:p1", requestId: "r1", payload: "x", n: 1, at: AT }],
 	};

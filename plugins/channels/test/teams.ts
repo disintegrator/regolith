@@ -3,7 +3,7 @@
 // server will, in the sponsor's own call.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
@@ -58,7 +58,8 @@ async function patched(file: string, from: string, to: string) {
 
 const holds = await mkdtemp(join(tmpdir(), "channels-holds-"));
 after(() => rm(holds, { recursive: true, force: true }));
-const WAIT = `const waits = async (at: string) => {
+const WAIT = `let mySession = "";
+const waits = async (at: string) => {
 	for (const its = ${JSON.stringify(holds)} + "/" + at; existsSync(its); await new Promise((go) => setTimeout(go, 5)))
 		if (!existsSync(its + ".reached")) writeFileSync(its + ".reached", "");
 };
@@ -100,6 +101,38 @@ await patched(
 	"						await awaitWithContext(known.promise",
 	'						await waits("asking-" + session);\n						await awaitWithContext(known.promise',
 );
+// These two know no session by themselves.
+await patched(
+	"team-worker.ts",
+	"		const { session } = self.registry(WorkerRuntime).value;\n",
+	"		const { session } = self.registry(WorkerRuntime).value;\n		mySession = session;\n",
+);
+await patched(
+	"team-worker.ts",
+	"return answered(await desk((seat, ctx) => seat.finish(",
+	'await waits("marked-" + mySession); return answered(await desk((seat, ctx) => seat.finish(',
+);
+await patched(
+	"team-worker.ts",
+	"					({ state } = await desk((seat, ctx) => seat.answered(end, ctx), context));\n",
+	`					await waits("reporting-" + mySession);
+					({ state } = await desk((seat, ctx) => seat.answered(end, ctx), context));
+					await waits("reported-" + mySession);
+`,
+);
+await patched(
+	"team-desk.ts",
+	'							return yield* published(does("answered", proof, { ...its, post }));\n',
+	`							const done = yield* published(does("answered", proof, { ...its, post }));
+							yield* Effect.promise(() => waits("posted-" + session));
+							return done;
+`,
+);
+await patched(
+	"team-desk.ts",
+	'run(does("submit", proof, its), ctx)',
+	'run(Effect.tap(does("submit", proof, its), () => Effect.promise(() => waits("submitted-" + session))), ctx)',
+);
 await patched("worker.ts", "	serveTeamWorker(host);\n", "	serveTeamWorker(host);\n	serveProbe(host);\n");
 await patched(
 	"worker.ts",
@@ -108,7 +141,8 @@ await patched(
 );
 
 /** Holds whoever comes to `at` of `session` until it is opened. */
-export async function hold(at: "install" | "asking" | "claimed", session: SessionId) {
+export type At = "install" | "asking" | "claimed" | "submitted" | "marked" | "reporting" | "posted" | "reported";
+export async function hold(at: At, session: SessionId) {
 	const its = join(holds, `${at}-${session}`);
 	await writeFile(its, "");
 	return {
@@ -119,6 +153,11 @@ export async function hold(at: "install" | "asking" | "claimed", session: Sessio
 		},
 	};
 }
+
+/** Lets everybody go on who is held. */
+export const letGo = async () => {
+	for (const each of await readdir(holds)) await rm(join(holds, each), { force: true });
+};
 
 /** Waits until `look` answers something, asking again: for what has no live value. */
 export async function soon<T>(what: string, look: () => Promise<T | undefined | false>): Promise<T> {
@@ -131,7 +170,13 @@ export async function soon<T>(what: string, look: () => Promise<T | undefined | 
 }
 
 /** `asleep`: no wake goes out, so that no session's worker starts. */
-export async function teams({ asleep = false, idleMs = 60_000, leaveOut = NOT_NEEDED, plugins = [] as string[] } = {}) {
+export async function teams({
+	asleep = false,
+	idleMs = 60_000,
+	leaveOut = NOT_NEEDED,
+	plugins = [] as string[],
+	models = undefined as string | undefined,
+} = {}) {
 	const quiet = new Set<ChannelId>();
 	const isAsleep: Asleep = async (wake) => {
 		if (asleep) return true;
@@ -139,7 +184,7 @@ export async function teams({ asleep = false, idleMs = 60_000, leaveOut = NOT_NE
 		return (await teamOf(wake.channel, wake.root))?.works.find(({ n }) => n === wake.work)?.seat === FACILITATOR;
 	};
 	Object.assign(globalThis, { [Symbol.for("asleep")]: isAsleep });
-	const r = await runs({ leaveOut, idleMs, plugins });
+	const r = await runs({ leaveOut, idleMs, plugins, models });
 	const setDefaults = (fields: { model?: ModelChoice; shared?: boolean }) =>
 		r.asServer(async (ctx) => {
 			// The project was made with its own.

@@ -15,17 +15,17 @@ import { messages } from "./messages.ts";
 import { ChannelStore } from "./store.ts";
 
 /**
- * Loads the next page of `list`, or as many as it takes to have message `to`. `beside`: a list with at most as many rows for
- * each of `list`'s as its page is larger, in the same order: so page for page it has those of every row loaded.
+ * Loads the next page of `list`, or as many as it takes to have message `to`. `beside`: lists with at most as many rows for
+ * each of `list`'s as its page is larger, in the same order: so page for page they have those of every row loaded.
  */
 export async function loadMore(
 	list: ListHandle<{ readonly n: number }>,
 	to: number | undefined,
 	ctx: Context,
-	beside?: ListHandle<unknown>,
+	...beside: readonly ListHandle<unknown>[]
 ): Promise<null> {
 	const more = async () => {
-		await beside?.more(ctx);
+		for (const each of beside) await each.more(ctx);
 		return list.more(ctx);
 	};
 	if (to === undefined) return more();
@@ -46,13 +46,17 @@ export function serveThread(host: FacetHost<PiRoamPrincipal>): void {
 			const run = self.liveQuery(store.runs.one, { channel, root }, { first: 1 });
 			const replies = self.list("replies", [[store.replies.of, { channel, root }]], { first: PAGE });
 			const actions = self.list("actions", [[store.actions.of, { channel, root }]], { first: PAGE * ACTIONS_MAX });
+			const team = self.liveQuery(store.teams.one, { channel, root }, { first: 1 });
+			const questions = self.list("questions", [[store.questions.of, { channel, root }]], { first: PAGE });
 			return {
+				team: self.derive([team], ([{ rows }]) => rows[0] ?? null),
+				questions: questions.value,
 				// A mention's subject is JSON, which its schema (`unknown`) doesn't say.
 				first: self.derive([first], ([{ rows }]) => (rows[0] ?? null) as JsonValue) as Watchable<TopMessage | null>,
 				run: self.derive([run], ([{ rows }]) => rows[0] ?? null),
 				replies: replies.value,
 				actions: actions.value,
-				more: ({ to }, ctx) => loadMore(replies, to, ctx, actions),
+				more: ({ to }, ctx) => loadMore(replies, to, ctx, actions, questions),
 			};
 		},
 		{

@@ -47,6 +47,8 @@ import {
 	RunCard,
 	Standing,
 	TopMessage,
+	Question,
+	TeamCard,
 } from "./contract.ts";
 import { channelsPlugin } from "./plugin.ts";
 import { ToldFacts, WorkerFacts } from "./own.ts";
@@ -82,7 +84,8 @@ import {
 	type Tables,
 	Waiting,
 } from "./run-rows.ts";
-import type { answered } from "./team-rules.ts";
+import { cardOf as teamCardOf } from "./team-card.ts";
+import { type answered, deaf, type Refused } from "./team-rules.ts";
 import { keepSent, Lookup, lookUp, Request, sentAs } from "./sends.ts";
 import {
 	actOn,
@@ -94,10 +97,23 @@ import {
 	readTeam,
 	type TeamActs,
 	threadsOf,
+	uncheck,
 	TeamBeginning,
 	type Thread,
 } from "./team-rows.ts";
-import { MissingChecks, Sends, TeamEvents, Teams, TeamSeats, TeamTexts, TeamWakes, TeamWorks } from "./team-tables.ts";
+import {
+	MissingChecks,
+	Sends,
+	TeamCards,
+	TeamEvents,
+	TeamQuestions,
+	TeamSaid,
+	Teams,
+	TeamSeats,
+	TeamTexts,
+	TeamWakes,
+	TeamWorks,
+} from "./team-tables.ts";
 import { Actions, Facts, type MessageRow, Messages, Outbox, Runs } from "./tables.ts";
 
 /** The audiences whose messages count as unread. */
@@ -105,6 +121,7 @@ const COUNTED = ["everyone", "details"] satisfies Audience[];
 
 /** A message's kind as it is kept: an answer that goes on in its session is one of its own, and so is a pressed text. */
 export const StoredKind = union([MessageKind, lit("cut-answer"), lit("pressed")]);
+export type StoredKind = Static<typeof StoredKind>;
 
 export const NewMessage = obj({
 	channel: ChannelId,
@@ -159,6 +176,14 @@ const Newest = obj({ n: int(), at: EpochMs });
 
 const RUN = { channel: ChannelId, root: int() };
 
+const ToTeam = obj({ message: NewMessage, goal: int(), answers: nullable(obj({ id: int(), option: str() })) });
+/** `sent`: it was before. `not`: why the team can't get it, and who was first where somebody was. */
+const TeamTold = union([
+	obj({ kind: oneOf("told", "sent"), n: int() }),
+	obj({ kind: lit("not"), why: str(), who: str() }),
+]);
+export type TeamTold = Static<typeof TeamTold>;
+
 export const ChannelStore = channelsPlugin.local("store", {
 	version: 1,
 	params: {},
@@ -199,6 +224,18 @@ export const ChannelStore = channelsPlugin.local("store", {
 		beginTeam: method(obj({ message: NewMessage, beginning: TeamBeginning }), Begun),
 		/** The threads whose team isn't over, of every channel. */
 		goingTeams: method(obj({}), arr(obj(RUN))),
+		/** Adds a person's message with its team told of it, or neither: also the answer to its question, the first alone. */
+		tellTeam: method(ToTeam, TeamTold),
+		/**
+		 * Has a team whose answer wasn't confirmed go on, if its seats still have room. `args`: those of `reopen`.
+		 */
+		reopenTeam: method(obj({ ...RUN, cap: int(), args: arr(unknown()) }), str()),
+		/** A server starts: every team's card says that it isn't compared yet. */
+		uncheckTeams: method(),
+		/** What readers are told of the teams, the newest thread first. */
+		teams: queries(TeamCard, { of: obj({ channel: ChannelId }), one: obj(RUN) }),
+		/** What the teams of a thread asked, the newest first. */
+		questions: queries(Question, { of: obj(RUN) }),
 		/** Does something to the team of a thread (`actOnTeam`); null: there is none. */
 		actOnTeam: method(obj({ ...RUN, act: str(), args: arr(unknown()) }), unknown()),
 		/** All of a thread's team for its goal now, with its open events (`Team`), for the server alone; null: it has none. */
@@ -357,6 +394,70 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					putTeam(tx, tables, { channel, root: root === 0 ? n : root }, n, beginning);
 					return { kind: "begun", n };
 				}, ctx),
+			tellTeam: (its, ctx) => self.tx((tx) => tellTeam(tx, tables, its), ctx),
+			reopenTeam: ({ channel, root, cap, args }, ctx) =>
+				self.tx(async (tx) => {
+					const thread = { channel, root };
+					const team = await readTeam(tx, tables, thread, false);
+					if (team === undefined) return "over";
+					const seats = team.seats.filter(({ retired }) => !retired).length;
+					// While it was over its places were anybody's.
+					if (await isFull(tx, tables, channel, cap, seats)) return "full";
+					const acted = await actOn(tx, tables, thread, "reopen", args);
+					const done = (acted?.done ?? {}) as Partial<Refused>;
+					return done.refused ?? "";
+				}, ctx),
+			uncheckTeams: (ctx) => self.tx((tx) => uncheck(tx, tables), ctx).then(none),
+			teams: self.queries(
+				tables.teamCards,
+				{ map: ({ card }) => card as TeamCard, reads: ["card"] },
+				{
+					// The key, from its end.
+					of: ({ channel }: { channel: ChannelId }) =>
+						query(TeamCards)
+							.where((row) => eq(row.channel, channel))
+							.orderBy((row) => row.root, "desc"),
+					one: ({ channel, root }: { channel: ChannelId; root: number }) =>
+						query(TeamCards).where((row) => and(eq(row.channel, channel), eq(row.root, root))),
+				},
+			),
+			questions: self.queries(
+				tables.teamQuestions,
+				{
+					map: ({ goal, id, n, text, recommendation, options, state, answeredBy, option, answer }) => ({
+						goal,
+						id,
+						n,
+						text,
+						recommendation,
+						options,
+						// Written by the rules alone.
+						state: state as Question["state"],
+						answeredBy,
+						option,
+						answer,
+					}),
+					reads: [
+						"goal",
+						"id",
+						"n",
+						"text",
+						"recommendation",
+						"options",
+						"state",
+						"answeredBy",
+						"option",
+						"answer",
+					],
+				},
+				{
+					of: ({ channel, root }: { channel: ChannelId; root: number }) =>
+						query(TeamQuestions)
+							.where((row) => and(eq(row.channel, channel), eq(row.root, root)))
+							.orderBy((row) => row.goal, "desc")
+							.orderBy((row) => row.id, "desc"),
+				},
+			),
 			goingTeams: (_args, ctx) => self.tx((tx) => goingTeams(tx, tables), ctx),
 			actOnTeam: ({ act, args, ...thread }, ctx) => self.tx((tx) => doOnTeam(tx, tables, thread, act, args), ctx),
 			team: (thread, ctx) => self.tx(async (tx) => (await readTeam(tx, tables, thread, true)) ?? null, ctx),
@@ -651,15 +752,42 @@ async function doOnTeam(
 	const acted = await actOn(tx, tables, thread, act, args);
 	if (acted === undefined) return null;
 	const { team, done } = acted;
+	if (act === "bySeat" && args[3] === "ask" && !("refused" in (done as object))) {
+		// The question is a message of the thread, in the transaction that asks it.
+		const { id } = done as { readonly id: number };
+		const n = await addMessage(tx, tables, { ...(args[4] as { readonly post: Told }).post, ...thread });
+		tx.update(tables.teamQuestions, { ...thread, goal: team.team.goal, id }, { n });
+		return { id, n };
+	}
 	const { state, missing } = (done ?? {}) as ReturnType<typeof answered>;
 	if (act !== "bySeat" || args[3] !== "answered" || state !== "posted" || missing === undefined) return done ?? null;
 	// The one time it says so with what is missing: its answer goes with it, and the checks with that.
 	const { post } = args[4] as { readonly post: Told };
 	const n = await addMessage(tx, tables, { ...post, ...thread });
 	tx.update(tables.teams, thread, { answer: n });
+	tx.put(tables.teamCards, { ...thread, card: { ...teamCardOf(team), answerAt: n } });
 	for (const [at, each] of missing.entries())
 		tx.put(tables.missingChecks, { channel: thread.channel, n, at, ...each });
 	return { state, n, team: team.team.outcome };
+}
+
+/** Adds a person's message to a team's thread and hands it to the team, or neither; and why not. */
+async function tellTeam(
+	tx: Tx,
+	tables: Tables,
+	{ message, goal, answers }: Static<typeof ToTeam>,
+): Promise<Static<typeof TeamTold>> {
+	const { channel, root, author } = message;
+	const sent = await sentAs(tx, tables, channel, author, message.request);
+	if (sent !== 0) return { kind: "sent", n: sent };
+	const team = await readTeam(tx, tables, { channel, root }, false);
+	if (team === undefined || author.kind !== "person") return { kind: "not", why: "no-team", who: "" };
+	const no = deaf(team, goal, answers);
+	if (no !== undefined) return { kind: "not", why: no.refused, who: no.who };
+	const n = await addMessage(tx, tables, message);
+	const by = { person: author.person, name: author.name };
+	await actOn(tx, tables, { channel, root }, "said", [by, n, "", answers]);
+	return { kind: "told", n };
 }
 
 /** Does `act` to the team of `thread`, typed by what may be done (`team-rules.ts`). */
@@ -726,6 +854,9 @@ export function openTables(self: Pick<StoreSelf<PiRoamPrincipal>, "table">) {
 		teamTexts: self.table(TeamTexts),
 		teamWakes: self.table(TeamWakes),
 		teamEvents: self.table(TeamEvents),
+		teamQuestions: self.table(TeamQuestions),
+		teamSaid: self.table(TeamSaid),
+		teamCards: self.table(TeamCards),
 		missingChecks: self.table(MissingChecks),
 		sends: self.table(Sends),
 	};

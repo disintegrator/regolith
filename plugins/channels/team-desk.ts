@@ -10,17 +10,26 @@ import {
 	isChordError,
 	type PiRoamPrincipal,
 	reportError,
+	type Static,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import * as Effect from "effect/Effect";
 import { denial, fromRoam, type RoamError, runRoam } from "../../shared/roam.ts";
-import { refusalText } from "./seat-guide.ts";
-import { actOnTeam, ChannelStore } from "./store.ts";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import type { Answer } from "./answers.ts";
+import { ChannelRow } from "./channel-row.ts";
+import type { ChannelId } from "./contract.ts";
+import { reported } from "./reported.ts";
+import { questionText, refusalText, unaskable, unshowable } from "./seat-guide.ts";
+import { type Form, formIn } from "./settings.ts";
+import { actOnTeam, ChannelStore, type Told } from "./store.ts";
 import { TeamKeeper } from "./team-keeper.ts";
 import { awayFrom, lostFor, Sight, sight } from "./team-looking.ts";
-import { type Proof, type Role, SeatDesk } from "./team-own.ts";
+import type { Asked, Proof, Role } from "./team-own.ts";
+import { SeatDesk } from "./team-own.ts";
 import type { ActArgs, TeamActs } from "./team-rows.ts";
 import type { Brief, SeatActs, Team } from "./team-rules.ts";
+import { told } from "./telling.ts";
 
 const refused = (why: string) => denial(`channels: ${why}: ${refusalText(why)}`);
 
@@ -32,6 +41,7 @@ export function serveSeatDesk(host: FacetHost<PiRoamPrincipal>): void {
 			const things = self.get(Things, {});
 			const runtime = self.registry(ServerRuntime);
 			const keeper = self.get(TeamKeeper, {});
+			const channelRow = self.get(ChannelRow, {});
 			const row = self.liveQuery(store.seatOf.of, { session }, { first: 1 });
 			const run = <A>(effect: Effect.Effect<A, RoamError, Sight>, ctx: Ctx<PiRoamPrincipal>) =>
 				runRoam(Effect.provideService(effect, Sight, sight(runtime.value.host, things)), ctx);
@@ -74,6 +84,33 @@ export function serveSeatDesk(host: FacetHost<PiRoamPrincipal>): void {
 				const { input: _input, ...given } = brief;
 				return given;
 			});
+			const form = Effect.flatMap(thread, ({ channel }) =>
+				fromRoam((call) => runtime.value.host.root((root) => runRoam(formIn(root, things, channel), root), call)),
+			);
+			/** `what` puts a message in the thread: every list says so then. */
+			const published = Effect.fnUntraced(function* <A>(what: Effect.Effect<A, RoamError, Sight>) {
+				const done = yield* what;
+				const { channel } = yield* thread;
+				yield* reported("the channel's row after a team's message", publish(channel));
+				return done;
+			});
+			const publish = (channel: ChannelId) =>
+				Effect.asVoid(fromRoam((call) => channelRow.publish({ channel }, call)));
+			/** The answer as the channel gives answers. */
+			const answerOf = (its: Pick<Answer, "conversation" | "entry" | "text">, how: Form) =>
+				told(its, { session, handle: "Team", form: how });
+			const ask = Effect.fnUntraced(function* (proof: Proof, its: Static<typeof Asked>) {
+				const problem = unaskable(its);
+				if (problem !== undefined) return yield* denial(`channels: ${problem}`);
+				const post: Told = {
+					author: { kind: "agent", session, handle: "Team" },
+					kind: "said",
+					parts: [questionText(its)],
+					audience: "everyone",
+					answer: null,
+				};
+				return yield* published(does("ask", proof, { ...its, post }));
+			});
 			return {
 				seat: self.derive([row], ([{ rows }]) => {
 					const [its] = rows;
@@ -88,8 +125,30 @@ export function serveSeatDesk(host: FacetHost<PiRoamPrincipal>): void {
 				assign: ({ proof, steps, next }, ctx) => {
 					const named = ({ member, ...step }: (typeof steps)[number]) => ({ ...step, seat: member });
 					const its = { steps: steps.map(named), next: next === null ? null : named(next) };
+					const problem = [...steps, ...(next === null ? [] : [next])]
+						.map(unshowable)
+						.find((each) => each !== undefined);
+					if (problem !== undefined) return runRoam(Effect.fail(denial(`channels: ${problem}`)), ctx);
 					return run(does("assign", proof, its), ctx) as Promise<never>;
 				},
+				ask: ({ proof, ...its }, ctx) => run(ask(proof, its), ctx) as Promise<never>,
+				finish: ({ proof, ...its }, ctx) => run(does("finish", proof, its), ctx) as Promise<never>,
+				answered: ({ proof, entry, ...its }, ctx) =>
+					run(
+						Effect.gen(function* () {
+							const post = answerOf(
+								{ conversation: proof.conversation as ConversationKey, entry, text: its.text },
+								yield* form,
+							);
+							return yield* published(does("answered", proof, { ...its, post }));
+						}),
+						ctx,
+					) as Promise<never>,
+				unanswered: ({ first }, ctx) =>
+					run(
+						Effect.map(act("unanswered", [session, first]), (done) => done ?? { state: "none" }),
+						ctx,
+					),
 				tell: (seen, ctx) =>
 					run(
 						Effect.gen(function* () {

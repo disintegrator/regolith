@@ -1,8 +1,12 @@
 // What the tests of runs start from: a real server with real session workers, a channel with a handle, and models that
 // answer by a script. The plugin's own waits are short in it, so that a test needn't sit them out.
 import { readdirSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import assert from "node:assert/strict";
+import { cp, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { after } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import {
 	BACKGROUND_CONTEXT as context,
 	type Ctx,
@@ -73,8 +77,16 @@ export async function runs({
 	idleMs = 60_000,
 	plugins = [] as readonly string[],
 	leaveOut = [] as readonly string[],
+	/** A copy of Pi's test model with more to it (`models.ts`). */
+	models = undefined as string | undefined,
 } = {}) {
-	let server = await testServer({ plugins: [REPOSITORY, TEST_MODEL_PROVIDER, ...plugins], idleMs, leaveOut }, context);
+	const options = {
+		plugins: [REPOSITORY, ...(models === undefined ? [TEST_MODEL_PROVIDER] : []), ...plugins],
+		...(models === undefined ? {} : { shipped: [models] }),
+		idleMs,
+		leaveOut,
+	};
+	let server = await testServer(options, context);
 	const by = await owner(server, context);
 	const w = await world(server, by);
 	const as = async <T>(who: PiRoamPrincipal, run: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> =>
@@ -196,8 +208,47 @@ export async function runs({
 		restart: async () => {
 			server = await server.restart(context);
 		},
+		/**
+		 * The process dies here: every worker is killed, and a new server starts on the files as they are on the disk at this
+		 * moment: what was committed is there, and nothing else is.
+		 */
+		crash: async (before: () => Promise<unknown> = async () => {}) => {
+			const old = server;
+			for (const its of Object.values(await old.workers(context)))
+				if ("pid" in its) {
+					try {
+						process.kill(its.pid, "SIGKILL");
+					} catch {
+						// Ended by itself.
+					}
+				}
+			const copy = await mkdtemp(join(tmpdir(), "channels-crash-"));
+			after(() => rm(copy, { recursive: true, force: true }));
+			for (const limit = Date.now() + 3000; ;) {
+				const was = await filesOf(old.dataDir);
+				await rm(copy, { recursive: true, force: true });
+				await cp(old.dataDir, copy, { recursive: true, filter: (path) => !path.endsWith(".sock") });
+				if (isDeepStrictEqual(await filesOf(old.dataDir), was)) break;
+				assert.ok(Date.now() < limit, "timed out waiting for files nobody writes to");
+			}
+			await before();
+			// From here on the old server writes to its own files alone.
+			await old.close(context);
+			server = await testServer({ ...options, dataDir: copy }, context);
+		},
 		close: () => server.close(context),
 	};
+}
+
+/** Each file below `folder` with its size and when it was written last. */
+async function filesOf(folder: string) {
+	const found = (await readdir(folder, { recursive: true, withFileTypes: true })).filter((each) => each.isFile());
+	return Promise.all(
+		found.map(async ({ parentPath, name }) => {
+			const { size, mtimeMs } = await stat(join(parentPath, name));
+			return [parentPath, name, size, mtimeMs];
+		}),
+	);
 }
 
 export type Runs = Awaited<ReturnType<typeof runs>>;

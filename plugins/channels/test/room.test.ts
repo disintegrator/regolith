@@ -270,8 +270,8 @@ describe("the channel's row", () => {
 });
 
 describe("who may", () => {
-	const READ = ["history", "messages", "more", "read", "runs", "settings"];
-	const WRITE = [...READ, "lookup", "post", "press", "tryAgain", "write"].toSorted();
+	const READ = ["history", "messages", "more", "read", "runs", "settings", "teams"];
+	const WRITE = [...READ, "answer", "lookup", "post", "press", "tryAgain", "write"].toSorted();
 	const person = (who: PagePerson) => ({ kind: "person", person: who.person }) as const;
 
 	it("read and post, by their role", async () => {

@@ -119,6 +119,8 @@ function world({
 					works: [],
 					texts: [],
 					wakes: [],
+					questions: [],
+					said: [],
 					events: [],
 				};
 				return begins;
@@ -141,6 +143,9 @@ function world({
 			}),
 		isBare: () => Effect.sync(() => !settings.kept && !(isWhole() && settings.again !== "")),
 		lacks: () => Effect.sync(() => settings.lacks),
+		cap: 5,
+		look: () => Effect.succeed({ boot: "now", away: [], lost: [], mains: {} }),
+		reopen: () => Effect.succeed(""),
 		follow: (root) => call(`follow ${root}`, () => {}),
 		names: (sessions) =>
 			Effect.sync(() =>

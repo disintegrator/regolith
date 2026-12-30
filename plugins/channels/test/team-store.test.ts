@@ -210,7 +210,7 @@ describe("what is written of a team", () => {
 		assert.deepEqual([texts.map(({ brief }) => brief)[1], wakes.length, row.assigned], ["Secret.", 1, 1]);
 		assert.ok(!JSON.stringify([works, wakes, row]).includes("Secret"), "briefs are apart from what may be shown");
 		await act("bySeat", [chair, proof(3), WORLD, "claim", null]);
-		await act("bySeat", [chair, proof(3), WORLD, "finish", { first: 9, input: 1, outcome: "partial" }]);
+		await act("bySeat", [chair, proof(3), WORLD, "finish", { first: 9, outcome: "partial" }]);
 		const end = { first: 9, text: "It is so.", whole: true, post: post(chair, 12) };
 		for (let again = 0; again < 2; again++) {
 			const done = await act("bySeat", [chair, proof(3), WORLD, "answered", end]);
@@ -229,7 +229,7 @@ describe("what is written of a team", () => {
 		const chair = its[T.FACILITATOR]!;
 		await act("go", ["The goal."]);
 		await act("bySeat", [chair, proof(1), WORLD, "claim", null]);
-		await act("bySeat", [chair, proof(1), WORLD, "finish", { first: 9, input: 1, outcome: "complete" }]);
+		await act("bySeat", [chair, proof(1), WORLD, "finish", { first: 9, outcome: "complete" }]);
 		const before = await record();
 		// The rules have it posted by then: what it is posted as is broken.
 		await assert.rejects(act("bySeat", [chair, proof(1), WORLD, "answered", { first: 9, text: "x", whole: true }]));
@@ -258,6 +258,104 @@ describe("what is written of a team", () => {
 			["claimed", "submitted", "queued"],
 		);
 	});
+});
+
+describe("a message to a team", () => {
+	const chaired = async () => {
+		const its = await ready();
+		const chair = its[T.FACILITATOR]!;
+		await act("go", ["The goal."]);
+		await act("bySeat", [chair, proof(1), WORLD, "claim", null]);
+		return chair;
+	};
+	const ask = (session: SessionId, options: readonly string[] = ["Left", "Right"]) => {
+		const its = { text: "Which?", recommendation: "", options, post: { ...post(session, 0), kind: "said" as const } };
+		return act("bySeat", [session, proof(1), WORLD, "ask", its]) as Promise<{ id: number; n: number }>;
+	};
+	const tell = (who: string, answers: T.Answers | null = null, more: object = {}, goal = 1) =>
+		store((its) => {
+			const author = { kind: "person", person: who as PersonId, name: who } as const;
+			return its.tellTeam({ message: { ...message(1, `By ${who}`), author, ...more }, goal, answers }, context);
+		});
+
+	it("is stored with its team told, or not at all; and once, however often it is sent", async () => {
+		assert.deepEqual(await tell("ann"), { kind: "not", why: "no-team", who: "" });
+		await chaired();
+		const request = { requestId: "r", payload: "x" };
+		const both = await Promise.all([tell("ann", null, { request }), tell("ann", null, { request })]);
+		assert.deepEqual(both, [
+			{ kind: "told", n: 2 },
+			{ kind: "sent", n: 2 },
+		]);
+		assert.deepEqual(await tell("ann", null, {}, 2), { kind: "not", why: "over", who: "" });
+		const { said, team: row, works } = (await record())!;
+		assert.deepEqual([said.map(({ n, by, text }) => [n, by.name, text]), row.input], [[[2, "ann", "By ann"]], 2]);
+		assert.equal(works.length, 2);
+		assert.equal((await messagesOf(1)).length, 1);
+	});
+
+	it("that answers a question counts if it is the first, of two at once too; the other one isn't stored", async () => {
+		const chair = await chaired();
+		assert.deepEqual(await ask(chair), { id: 1, n: 2 });
+		const answers = await Promise.all([tell("ann", { id: 1, option: "1" }), tell("ben", { id: 1, option: "" })]);
+		assert.deepEqual(answers, [
+			{ kind: "told", n: 3 },
+			{ kind: "not", why: "answered", who: "ann" },
+		]);
+		assert.equal((await messagesOf(1)).length, 2, "the question, and one answer");
+		const asked = await store((its) => its.questions.of.page({ channel, root: 1 }, 10, context));
+		assert.deepEqual(
+			asked.items.map(({ n, state, answeredBy, option, answer }) => [n, state, answeredBy?.name, option, answer]),
+			[[2, "answered", "ann", "1", 3]],
+		);
+		assert.equal((await record())!.wakes.length, 1, "one wake for it");
+	});
+
+	it("is no question where that can't be posted, and an open one stays on the card until it is answered", async () => {
+		const chair = await chaired();
+		const its = { text: "Which?", recommendation: "", options: [] };
+		await assert.rejects(act("bySeat", [chair, proof(1), WORLD, "ask", its]));
+		assert.deepEqual([(await record())!.questions, (await messagesOf(1)).length], [[], 0]);
+		await ask(chair);
+		const card = async () => (await store((held) => held.teams.one.page({ channel, root: 1 }, 1, context))).items[0]!;
+		assert.deepEqual(
+			(await card()).attention.map(({ about, text }) => [about, text]),
+			[["question", "Which?"]],
+		);
+		await tell("ann", { id: 1, option: "" });
+		assert.deepEqual((await card()).attention, []);
+	});
+});
+
+it("a team whose answer wasn't confirmed takes its places again, or stays as it is", async () => {
+	const its = await ready();
+	const chair = its[T.FACILITATOR]!;
+	await act("go", ["The goal."]);
+	await act("bySeat", [chair, proof(1), WORLD, "claim", null]);
+	await act("bySeat", [chair, proof(1), WORLD, "finish", { first: 9, outcome: "complete" }]);
+	await act("unanswered", [chair, 9]);
+	assert.equal(whyNot(await single(0, 1)), "begun", "it takes no place meanwhile");
+	const mains = Object.fromEntries(Object.values(its).map((session) => [session, "1"]));
+	const again = (cap: number) =>
+		store((held) =>
+			held.reopenTeam({ channel, root: 1, cap, args: [ANN, mains, { boot: "now", lost: [], away: [] }] }, context),
+		);
+	assert.deepEqual([await again(3), (await record())!.team.outcome], ["full", "unconfirmed"]);
+	assert.deepEqual([await again(4), (await record())!.team.outcome], ["", "none"]);
+	assert.deepEqual([await again(9), (await messagesOf(1)).length], ["over", 0]);
+});
+
+it("a card says that its team isn't compared from the start of a server until it is", async () => {
+	await ready();
+	const isChecked = async () =>
+		(await store((its) => its.teams.one.page({ channel, root: 1 }, 1, context))).items[0]!.rechecked;
+	assert.equal(await isChecked(), true);
+	await store((its) => its.uncheckTeams(context));
+	assert.equal(await isChecked(), false);
+	const { seats } = (await record())!;
+	const mains = Object.fromEntries(seats.map(({ session }) => [session, "1"]));
+	await act("reconciled", [mains, { boot: "later", lost: [], away: [] }]);
+	assert.equal(await isChecked(), true);
 });
 
 describe("what goes", () => {

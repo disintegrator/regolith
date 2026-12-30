@@ -23,7 +23,7 @@ Channels are things in a project or in Global, shown in the Coding app, where pe
 
 ## 1. The code
 
-- **Contract and stored shapes:** `contract.ts`, `own.ts` (between worker and server), `tables.ts`, `settings.ts`, `handles.ts`. `store.ts` owns every table; `run-rows.ts`, `action-rows.ts`, `team-rows.ts` and `sends.ts` are the steps of its transactions. `team-tables.ts`, `team-rules.ts`, `team-starting.ts` (what it needs of Pi Roam is in `team-kickoff.ts`), `team-keeper.ts`, `team-waking.ts`, `team-looking.ts`, `team-desk.ts`, `team-own.ts`, `team-worker.ts`, `seat-guide.ts` and `facilitator-brief.ts` are for work by several sessions, which nothing starts yet.
+- **Contract and stored shapes:** `contract.ts`, `own.ts` (between worker and server), `tables.ts`, `settings.ts`, `handles.ts`. `store.ts` owns every table; `run-rows.ts`, `action-rows.ts`, `team-rows.ts` and `sends.ts` are the steps of its transactions. `team-tables.ts`, `team-rules.ts`, `team-starting.ts` (what it needs of Pi Roam is in `team-kickoff.ts`), `team-keeper.ts`, `team-waking.ts`, `team-looking.ts`, `team-desk.ts`, `team-own.ts`, `team-posting.ts`, `team-card.ts`, `team-worker.ts`, `seat-guide.ts` and `facilitator-brief.ts` are for work by several sessions, which nothing starts yet.
 - **A post and what it starts:** `posting.ts`, `starting.ts`, `pressing.ts`; what they need of Pi Roam is in `channel-log.ts` and `kickoff.ts`.
 - **The server's own work:** `mailroom.ts` and `delivering.ts` (messages to sessions), `keeper.ts`, `following.ts` and `standing.ts` (where a run stands), `transcript.ts`, `answers.ts` and `telling.ts` (what the thread gets), `origins.ts` (which sessions came from channels).
 - **The worker:** `worker.ts`, `watching.ts` (what it tells), `agent-tools.ts`. What agents read and may write: `agent-text.ts`, `reading.ts`, `wording.ts`, `offering.ts`, `allowance.ts`.
@@ -89,7 +89,7 @@ Names are stored, so changing one takes a migration.
 - `author`: `person:<id>` or `agent:<session>`, so an id is its author's own. `payload`, a digest of all that was sent.
 - `n`: the message; `0`: somebody was told that it never came. `at`. Rows stay as long as their channel.
 
-**`teams`**, **`team-seats`**, **`team-works`**, **`team-texts`**, **`team-wakes`**, **`team-events`** and **`missing-checks`** are tables of work by several sessions in one thread. Nothing in the product starts such work yet: no contract, tool or page leads there. What each holds is said in `team-tables.ts`, the rules are `team-rules.ts`, and `team-rows.ts` has the steps of the store's transactions. What already holds of them:
+**`teams`**, **`team-seats`**, **`team-works`**, **`team-texts`**, **`team-wakes`**, **`team-events`**, **`team-questions`**, **`team-said`**, **`team-cards`** and **`missing-checks`** are tables of work by several sessions in one thread. Nothing in the product starts such work yet: no contract, tool or page leads there. What each holds is said in `team-tables.ts`, the rules are `team-rules.ts`, and `team-rows.ts` has the steps of the store's transactions. What already holds of them:
 
 - A thread has a run or a team, decided in one transaction, and never the other after it.
 - Every seat of a team that isn't over counts under the cap, also one that has no session yet and those of a paused team. A team gets all its places at once, or none.
@@ -97,6 +97,9 @@ Names are stored, so changing one takes a migration.
 - A wake is an input that says only that there is something. It goes out once the tools are on the seat's worker, at most 20 at a time, and one that can't be sent is `failed` and waits for a person. A paused team's wakes are `held`, so they stand in nobody's way (`team-keeper.ts`, `team-waking.ts`).
 - Before a worker is started, before a wake goes, at a claim and once more before its brief leaves, the sponsor needs Make in the project, and Send and Request on each seat; whoever else has words in what goes out needs Send where it goes. Without, the team is paused. As a server starts, each team is compared with the sessions and rights there are before anything is given or sent.
 - A result goes in the commit that takes it to the step that waits for it, word for word. The facilitator is woken once a whole batch is over, and gets every result it wasn't given yet. What somebody writes to a seat or its helper from outside holds the seat's result for a person.
+- **Questions:** the facilitator asks one at a time (`ask`). It is a message of the thread, stays open while members work, and its answer wakes the facilitator once.
+- **The answer:** `finish` marks the run that calls it, and the last words of that very run are posted, with the outcome and the missing checks in one transaction. It is refused with a newer message, an open question or work still out, and as complete also with stopped work or missing checks. If the run ends cut off, without words, in a failure or by a Stop, nothing is posted, whatever it says later: the team is `unconfirmed`, takes no place, and goes on once somebody has it look again (`openAgain`), with rights and room asked anew. If somebody wrote, paused it or spoke to its session before the answer was posted, that isn't posted either, and the facilitator is woken by what came in between.
+- A turn that ends with work claimed and nothing to come of it is reminded of once for each piece of work; then it waits for a person.
 - A worker that is gone while its seat has work under way is started again, three times in ten minutes; after that it is `unreachable`. One that a person stopped isn't.
 - **One member writes files at a time**, as far as work given out here says so (`writes`). Nothing keeps anybody else from them: people, a seat's helpers, commands left running, or a member told only to read.
 - `startTeam` (`team-starting.ts`) makes a team's sessions, in its sponsor's own call and by their rights: one for each of two or three handles, and one for a facilitator with a brief of ours (`facilitator-brief.ts`, a draft) and the model new sessions in the project get. Handle, instructions and model are kept in `team-seats` as they were then. It is refused in Global, where answers are links alone, and where the project makes new sessions Private.
@@ -125,17 +128,20 @@ Names are stored, so changing one takes a migration.
 
 Editors make one, and the add sheet asks for its name (`channel-make.tsx`): without a form of our own Pi Roam would make it at once, called "Channel". Enter in its field doesn't make: Pi Roam's sheet hands a form no way to. A tick and a method can't share a name, so the posting tick is `write`.
 
-| Tick     | Who                                         | Gives                                             |
-| -------- | ------------------------------------------- | ------------------------------------------------- |
-| `read`   | people from Viewer, agents from Participant | `messages`, `runs`, `settings`, `more`, `history` |
-| `write`  | people and agents from Participant          | `read`, `post`, `press`, `tryAgain`, `lookup`     |
-| `manage` | people from Editor                          | `write`, `configure`                              |
+| Tick     | Who                                         | Gives                                                      |
+| -------- | ------------------------------------------- | ---------------------------------------------------------- |
+| `read`   | people from Viewer, agents from Participant | `messages`, `runs`, `teams`, `settings`, `more`, `history` |
+| `write`  | people and agents from Participant          | `read`, `post`, `press`, `tryAgain`, `lookup`, `answer`    |
+| `manage` | people from Editor                          | `write`, `configure`                                       |
 
 - `post({ root, parts, audience, requestId })` answers the message's `n`. A person's is always for `everyone`. More than 30,000 bytes are refused, for a page of a list carries whole messages.
 - `tryAgain({ root })` begins a run that could not start again. Only the author of its message may, since it goes out in their name. (Pi Roam keeps the name `retry`.)
 - `press({ n, action, requestId })` answers where the text went, `{ root, n }`. People only, as `tryAgain`: agents have the tick, and each method checks.
 - `requestId` is the caller's own name for a post or a press, new for each, and may be left out. The same again is the post there is: it answers the first number and does nothing more, whatever has changed since, but the caller still needs Write. The same id with other content is refused. A refused post keeps none. Our page sends none yet.
 - `lookup({ requestId })` answers the `n` the caller's post became, or null: it never came. That is final, so one still on its way is refused when it arrives.
+- `post` also takes `to`, whom a message in a team's thread is for: `team`, with the goal its author saw it at, or `people`; and `answers`, the open question it answers. Without them a post is what it always was. For people alone, handles are stored as plain names and wake nobody. For the team, a handle outside it, a goal that is over and an author who may not send to each of its sessions are refused, and the message and the team's input are one transaction.
+- `answer({ root, goal, question, option, requestId })` presses an option of a team's question. The first answer counts, by a press or in words.
+- `teams` are the cards of teams beside `runs`, and `Thread` has `team` and `questions` of its own. A card is worked out from the team's record as that changes (`team-card.ts`) and has codes for reasons; briefs, results, why somebody is blocked, instructions, sessions and Pi's own error texts aren't in it.
 - **Version 2** of the contract brought these; a page of version 1 is served as before, each post one of its own.
 - `configure({ answers, cap })` changes the settings given, the cap from 1 to 100.
 - `history({ root, before, limit })` is for a session's agents alone (section 8). `more({ to })` asks a page's lists for older messages, or for as many as it takes to have message `to`.

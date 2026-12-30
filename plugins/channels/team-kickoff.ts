@@ -28,8 +28,8 @@ import { addInstructions, defaultsIn, isOffered, type KickoffAt, sessionBy } fro
 import { formOf, livesInGlobal } from "./settings.ts";
 import { actOnTeam } from "./store.ts";
 import type { TeamKeeper } from "./team-keeper.ts";
-import { lacking, Sight, sight } from "./team-looking.ts";
-import type { Team } from "./team-rules.ts";
+import { awayFrom, lacking, lostFor, Sight, sight } from "./team-looking.ts";
+import { seatsAtWork, type Team } from "./team-rules.ts";
 import { TeamKickoff } from "./team-starting.ts";
 
 type Roots = Pick<Host<PiRoamPrincipal>, "root">;
@@ -135,6 +135,19 @@ export function teamKickoff(
 		}),
 		lacks: (place, session) => Effect.provideService(lacking(place, session, by.person), Sight, sees),
 		follow: (root) => Effect.asVoid(fromRoam((call) => keeper.follow({ channel, root }, call))),
+		cap: settings().cap,
+		look: Effect.fnUntraced(
+			function* (team) {
+				const away = yield* awayFrom(team);
+				const mains: Record<SessionId, string | null> = {};
+				for (const { session } of seatsAtWork(team)) mains[session] = yield* sees.main(session);
+				const boot = yield* fromRoam((call) => keeper.boot({}, call));
+				return { boot, away, mains, lost: yield* lostFor(team, null, away) };
+			},
+			Effect.provideService(Sight, sees),
+		),
+		reopen: (root, args) =>
+			fromRoam((call) => store.reopenTeam({ channel, root, cap: settings().cap, args: [...args] }, call)),
 		names: Effect.fnUntraced(function* (sessions) {
 			const there = yield* fromRoam((call) => things.archivedOf({ workspaces: [...sessions] }, call));
 			return yield* Effect.forEach(there, ({ workspace }) =>

@@ -7,7 +7,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { serveMarks, serveSelections, ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import * as Effect from "effect/Effect";
-import { denial, fromRoam, runRoam } from "../../shared/roam.ts";
+import { denial, fromRoam, refusal, runRoam } from "../../shared/roam.ts";
 import { mayInTime } from "./access.ts";
 import { allowance } from "./allowance.ts";
 import { channelLog } from "./channel-log.ts";
@@ -27,6 +27,7 @@ import { Library, read } from "./reading.ts";
 import { authorKey } from "./sends.ts";
 import { serveSeatDesk } from "./team-desk.ts";
 import { serveTeamKeeper } from "./team-keeper.ts";
+import { answerQuestion, sayTo, TeamThread, teamThread } from "./team-posting.ts";
 import { serveSettings, SettingsOf } from "./settings.ts";
 import { Kickoff, tryAgain } from "./starting.ts";
 import { ChannelStore, serveStore } from "./store.ts";
@@ -35,6 +36,11 @@ import { ChannelStore, serveStore } from "./store.ts";
 const onlyAgentsRead = denial("channels: only a session's agents read it so", {
 	message: messages.message("noAccess"),
 });
+
+// What answers a question goes to its team.
+const noTeamNamed = Effect.fail(
+	refusal("channels: an answer that names no team", { message: messages.message("noTeam") }),
+);
 
 export default defineFacet((host) => {
 	const posts = allowance();
@@ -59,6 +65,7 @@ export default defineFacet((host) => {
 			const store = self.get(ChannelStore, {});
 			const row = self.get(ChannelRow, {});
 			const top = self.list("messages", [[store.top.of, { channel }]], { first: PAGE });
+			const teams = self.list("teams", [[store.teams.of, { channel }]], { first: PAGE });
 			const runs = self.list("runs", [[store.runs.of, { channel }]], { first: PAGE });
 			// Only `configure` writes them, checked by the contract.
 			const settings = SettingsOf.at(self, channel);
@@ -69,16 +76,18 @@ export default defineFacet((host) => {
 				kickoff({ workspace, channel, host: runtime.value.host, things, store, settings: () => shown.value }, ctx);
 			const postingFor =
 				(ctx: Ctx<PiRoamPrincipal>) =>
-				<A, E>(effect: Effect.Effect<A, E, Kickoff | ChannelLog>) =>
+				<A, E>(effect: Effect.Effect<A, E, Kickoff | ChannelLog | TeamThread>) =>
 					effect.pipe(
 						Effect.provideService(Kickoff, kickoffFor(ctx)),
+						Effect.provideService(TeamThread, teamThread({ channel, host: runtime.value.host, store })),
 						Effect.provideServiceEffect(ChannelLog, channelLog({ workspace, channel, store, row }, ctx)),
 					);
 			return {
 				messages: () => top.value,
 				runs: () => runs.value,
+				teams: () => teams.value,
 				settings: () => shown,
-				more: ({ to }, ctx) => loadMore(top, to, ctx, runs),
+				more: ({ to }, ctx) => loadMore(top, to, ctx, runs, teams),
 				history: (page, ctx) => {
 					const { principal } = ctx;
 					if (principal?.kind !== "worker") return runRoam(onlyAgentsRead, ctx);
@@ -103,7 +112,13 @@ export default defineFacet((host) => {
 				post: (post, ctx) =>
 					runRoam(
 						Effect.flatMap(authorIn(store, ctx.principal), (author) =>
-							author.kind === "agent" ? sayAsAgent(author, post, posts, channel) : say(author, post),
+							post.to !== undefined
+								? sayTo(author, post.to, post)
+								: post.answers !== undefined
+									? noTeamNamed
+									: author.kind === "agent"
+										? sayAsAgent(author, post, posts, channel)
+										: say(author, post),
 						).pipe(postingFor(ctx)),
 						ctx,
 					),
@@ -111,6 +126,8 @@ export default defineFacet((host) => {
 					const n = await store.lookup({ channel, author: authorKey(authorOf(ctx.principal)), requestId }, ctx);
 					return n === 0 ? null : n;
 				},
+				answer: (answer, ctx) =>
+					runRoam(answerQuestion(authorOf(ctx.principal), answer).pipe(postingFor(ctx)), ctx),
 				press: (button, ctx) =>
 					runRoam(press(authorOf(ctx.principal), button, workspace).pipe(postingFor(ctx)), ctx),
 			};

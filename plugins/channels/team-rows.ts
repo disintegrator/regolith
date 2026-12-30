@@ -19,10 +19,22 @@ import {
 	type Tx,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import type { ChannelId } from "./contract.ts";
 import type { Tables } from "./run-rows.ts";
 import * as T from "./team-rules.ts";
-import { TeamEvents, Teams, TeamSeats, TeamTexts, TeamWakes, TeamWorks } from "./team-tables.ts";
+import { wordsOf } from "./agent-text.ts";
+import { cardOf } from "./team-card.ts";
+import {
+	TeamEvents,
+	TeamQuestions,
+	TeamSaid,
+	Teams,
+	TeamSeats,
+	TeamTexts,
+	TeamWakes,
+	TeamWorks,
+} from "./team-tables.ts";
 
 export type Thread = { readonly channel: ChannelId; readonly root: number };
 
@@ -81,13 +93,13 @@ export const hasTeam = async (tx: Tx, { teams }: Tables, thread: Thread): Promis
 /** Puts the team of thread `root`, which message `startedWith` begins. */
 export function putTeam(
 	tx: Tx,
-	{ teams, teamSeats }: Tables,
+	{ teams, teamSeats, teamCards }: Tables,
 	thread: Thread,
 	startedWith: number,
 	{ project, startedBy, deadline, boot, seats }: TeamBeginning,
 ): void {
 	const now = epochNow();
-	tx.put(teams, {
+	const row: T.TeamRow = {
 		...thread,
 		goal: 1,
 		project,
@@ -111,8 +123,12 @@ export function putTeam(
 		assigned: 0,
 		turns: 0,
 		reminders: 0,
-	});
-	for (const seat of seats) tx.put(teamSeats, { ...thread, ...T.newSeat(seat) });
+	};
+	tx.put(teams, row);
+	const all = seats.map(T.newSeat);
+	for (const seat of all) tx.put(teamSeats, { ...thread, ...seat });
+	const team = { now, team: row, seats: all, works: [], texts: [], wakes: [], questions: [], said: [], events: [] };
+	tx.put(teamCards, { ...thread, card: cardOf(team) });
 }
 
 /** What may be done to a team, by name, with its arguments as plain data. */
@@ -126,6 +142,7 @@ export const TEAM_ACTS = {
 	ready: T.ready,
 	told: T.told,
 	unanswered: T.unanswered,
+	reopen: T.reopen,
 	takenBack: T.takenBack,
 	attend: T.attend,
 	awaySeen: T.awaySeen,
@@ -161,6 +178,7 @@ const WORDS: ReadonlySet<string> = new Set<keyof TeamActs>([
 	"retire",
 	"reconciled",
 	"said",
+	"reopen",
 ]);
 
 /** The team of `thread`, `withWords` also with what its works say; undefined: there is none. */
@@ -204,6 +222,24 @@ export async function readTeam(
 				query(TeamWakes).where((row) => and(eq(row.channel, channel), eq(row.root, root), eq(row.goal, goal))),
 			),
 		),
+		questions: await inGoal(
+			tx.rows(
+				tables.teamQuestions,
+				query(TeamQuestions).where((row) => and(eq(row.channel, channel), eq(row.root, root), eq(row.goal, goal))),
+			),
+		),
+		said: await textsOf(
+			tx,
+			tables,
+			channel,
+			await inGoal(
+				tx.rows(
+					tables.teamSaid,
+					query(TeamSaid).where((row) => and(eq(row.channel, channel), eq(row.root, root), eq(row.goal, goal))),
+				),
+			),
+			withWords,
+		),
 		// by_open
 		events: await all(
 			tx.rows(
@@ -213,6 +249,22 @@ export async function readTeam(
 			({ channel: _c, root: _r, goal: _g, at: _at, lastAt: _last, count: _count, ...event }) => event,
 		),
 	};
+}
+
+/** `said` with the words of the messages they are, where they are needed. */
+async function textsOf(
+	tx: Tx,
+	{ messages }: Tables,
+	channel: ChannelId,
+	said: readonly Omit<T.Said, "text">[],
+	withWords: boolean,
+): Promise<T.Said[]> {
+	const texts: T.Said[] = [];
+	for (const each of said) {
+		const message = withWords ? await tx.get(messages, { channel, n: each.n }) : undefined;
+		texts.push({ ...each, text: message === undefined ? "" : wordsOf(message.parts as readonly SendPart[]) });
+	}
+	return texts;
 }
 
 async function all<R, S>(rows: AsyncIterable<R>, as: (row: R) => S): Promise<S[]> {
@@ -264,7 +316,23 @@ async function writeTeam(tx: Tx, tables: Tables, thread: Thread, was: T.Team, te
 			tx.put(tables.teamWakes, { ...inGoal, ...wake });
 	for (const [at, { n, open }] of team.events.entries())
 		if (n !== 0 && was.events[at]?.open !== open) tx.update(tables.teamEvents, { ...thread, n }, { open });
+	for (const [at, question] of team.questions.entries())
+		if (!same(was.questions[at], question)) tx.put(tables.teamQuestions, { ...inGoal, ...question });
+	for (const [at, { text: _text, ...said }] of team.said.entries())
+		if (was.said[at] === undefined || !same(was.said[at].vouchedBy, said.vouchedBy))
+			tx.put(tables.teamSaid, { ...inGoal, ...said });
 	await writeEvents(tx, tables, thread, team);
+	const card = cardOf(team);
+	const isChecked = was.team.recheckedBy !== team.team.recheckedBy;
+	if (isChecked || !same(cardOf(was), card)) tx.put(tables.teamCards, { ...thread, card });
+}
+
+/** Has every card say that its team isn't compared yet: a server starts. */
+export async function uncheck(tx: Tx, tables: Tables): Promise<void> {
+	for (const thread of await goingTeams(tx, tables)) {
+		const { card } = (await tx.get(tables.teamCards, thread))!;
+		tx.put(tables.teamCards, { ...thread, card: { ...(card as object), rechecked: false } });
+	}
 }
 
 /**
@@ -289,7 +357,8 @@ async function writeEvents(
 		1,
 	);
 	let n = last.items[0]?.n ?? 0;
-	for (const { n: _new, ...event } of news) {
+	for (const each of news) {
+		const { n: _new, ...event } = each;
 		const before =
 			event.open || event.by !== null ? undefined : await sameEvent(tx, teamEvents, thread, team.goal, event);
 		if (before !== undefined) {
@@ -297,6 +366,8 @@ async function writeEvents(
 			continue;
 		}
 		n++;
+		// Its card names it so.
+		each.n = n;
 		tx.put(teamEvents, { ...thread, ...event, n, goal: team.goal, at: now, lastAt: now, count: 1 });
 	}
 }
@@ -347,6 +418,9 @@ export function clearTeams(tx: Tx, tables: Tables, channel: ChannelId): void {
 	tx.deleteWhere(tables.teamTexts, (row) => eq(row.channel, channel));
 	tx.deleteWhere(tables.teamWakes, (row) => eq(row.channel, channel));
 	tx.deleteWhere(tables.teamEvents, (row) => eq(row.channel, channel));
+	tx.deleteWhere(tables.teamQuestions, (row) => eq(row.channel, channel));
+	tx.deleteWhere(tables.teamSaid, (row) => eq(row.channel, channel));
+	tx.deleteWhere(tables.teamCards, (row) => eq(row.channel, channel));
 	tx.deleteWhere(tables.missingChecks, (row) => eq(row.channel, channel));
 	tx.deleteWhere(tables.sends, (row) => eq(row.channel, channel));
 }

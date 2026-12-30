@@ -11,6 +11,7 @@ import {
 	epochNow,
 	type FacetHost,
 	int,
+	isChordError,
 	obj,
 	type PiRoamPrincipal,
 	type Reference,
@@ -24,11 +25,14 @@ import {
 	chord,
 	type ConversationId,
 	type Cursor,
+	defineDoc,
 	defineExtension,
+	defineTask,
 	type EntryId,
 	type EntryRecord,
 	GenerationTask,
 	hook,
+	hookTask,
 	InboxDoc,
 	LiveDoc,
 	type Tx,
@@ -43,12 +47,24 @@ import {
 	SessionSettings,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { StopsDoc } from "@earendil-works/pi-roam/v1/worker/sessions";
+import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { fromRoam, runRoam } from "../../shared/roam.ts";
 import { valuesOf } from "../../shared/watching.ts";
+import { AGAIN_MS, QUIET_MS } from "./pace.ts";
 import { channelsPlugin } from "./plugin.ts";
 import { guideFor } from "./seat-guide.ts";
-import { Batch, FacilitatorBrief, MemberBrief, type Proof, type Role, SeatDesk, WakeEntry } from "./team-own.ts";
+import {
+	Asked,
+	Batch,
+	FacilitatorBrief,
+	MemberBrief,
+	Outcome,
+	type Proof,
+	type Role,
+	SeatDesk,
+	WakeEntry,
+} from "./team-own.ts";
 
 /** What a tool has: its conversation, and a commit to read all of it at once. */
 type Reader = {
@@ -138,6 +154,17 @@ async function proofOf(api: Reader, helpers: Helpers, heardUpTo: number, context
 	};
 }
 
+/** The run that called `finish`, by its first entry: the pattern of Pi's own `archive-own.ts`. */
+const FinishDoc = defineDoc<{ run: EntryId | null }>({
+	kind: channelsPlugin.id("team-finish"),
+	version: 1,
+	scope: "conversation",
+	history: "latest",
+	fork: "initial",
+	initial: () => ({ run: null }),
+	checkpointWhen: () => true,
+});
+
 const WORK = { work: int(), attempt: int() };
 const STATE = obj({ state: str() });
 const SEAT = channelsPlugin.id("seat");
@@ -194,7 +221,7 @@ function seatTools(role: Role, desk: Desk, prove: Prove, isMain: (conversation: 
 			},
 		}),
 	];
-	const facilitator = [
+	const facilitator: ReturnType<typeof defineTool>[] = [
 		defineTool({
 			...claim,
 			structuredOutputSchema: FacilitatorBrief,
@@ -217,6 +244,39 @@ function seatTools(role: Role, desk: Desk, prove: Prove, isMain: (conversation: 
 			},
 		}),
 	];
+	facilitator.push(
+		defineTool({
+			...own,
+			name: agentTool(SEAT, "ask"),
+			description:
+				"Asks the people in the thread one question. `recommendation`: what you would do, and why. `options`: two or three " +
+				"answers of at most 40 characters to choose from, or none.",
+			parameters: Asked,
+			structuredOutputSchema: obj({ id: int(), n: int() }),
+			execute: async (args, api, context) => {
+				const proof = await prove(api, context);
+				return answered(await desk((seat, ctx) => seat.ask({ proof, ...args }, ctx), context));
+			},
+		}),
+		defineTool({
+			...own,
+			name: agentTool(SEAT, "finish"),
+			description: "Ends the team's work: the last message of this turn is posted as its answer, word for word.",
+			parameters: obj({ outcome: Outcome }),
+			structuredOutputSchema: STATE,
+			replay: "safe",
+			execute: async ({ outcome }, api, context) => {
+				const proof = await prove(api, context);
+				// Marked first: a run marked in vain is told, and the server knows of no such `finish`.
+				const first = await api.commit(async (tx) => {
+					const { run } = await tx.doc(LiveDoc, api.conversationId);
+					(await tx.doc(FinishDoc, api.conversationId)).run = run!.first!;
+					return run!.first!;
+				}, context);
+				return answered(await desk((seat, ctx) => seat.finish({ proof, first, outcome }, ctx), context));
+			},
+		}),
+	);
 	return defineExtension({
 		name: channelsPlugin.id("seat"),
 		tools: [...(role === "facilitator" ? facilitator : []), ...(role === "member" ? member : [])],
@@ -228,6 +288,48 @@ function seatTools(role: Role, desk: Desk, prove: Prove, isMain: (conversation: 
 			},
 		],
 	});
+}
+
+type Ended = { readonly first: EntryId; readonly answer: EntryId };
+
+/** Tells the server how the marked run ended, for as long as it takes; then the mark goes. The run waits for it. */
+function reportTask(desk: Desk, prove: Prove) {
+	return defineTask<Ended, { phase: "report" }, null>({
+		name: channelsPlugin.id("team-report"),
+		version: 1,
+		initial: () => ({ phase: "report" }),
+		phases: {
+			report: async ({ input }, runtime, context) => {
+				const proof = await prove(runtime, context);
+				const { text, whole } = wordsOf(await runtime.entry(input.answer, context));
+				const end = { proof, first: input.first, entry: input.answer, text, whole };
+				let state: string;
+				try {
+					({ state } = await desk((seat, ctx) => seat.answered(end, ctx), context));
+				} catch (error) {
+					context.abortSignal?.throwIfAborted();
+					// Refused for good, or not reached: asked again until it is one or the other.
+					state = isChordError(error, "forbidden") || isChordError(error, "invalid") ? "refused" : "wait";
+				}
+				if (state === "wait") return runtime.sleepUntil(runtime.now() + AGAIN_MS[0]!, { phase: "report" }, context);
+				await runtime.commit(async (tx) => {
+					(await tx.doc(FinishDoc, runtime.conversationId)).run = null;
+					return { status: "terminal", outcome: { status: "completed", result: null } };
+				}, context);
+			},
+		},
+		// The mark stays: a marked run that is over and told nothing is told as that.
+		abort: (_task, runtime, context) =>
+			runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+	});
+}
+
+/** The words of an assistant's entry, and whether it said them to the end with nothing to follow. */
+function wordsOf(entry: EntryRecord | undefined): { readonly text: string; readonly whole: boolean } {
+	const message = entry?.model?.[0];
+	if (message?.role !== "assistant") return { text: "", whole: false };
+	const text = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+	return { text, whole: message.stopReason === "stop" && message.content.every(({ type }) => type !== "toolCall") };
 }
 
 export function serveTeamWorker(host: FacetHost<PiRoamPrincipal>): void {
@@ -248,13 +350,20 @@ export function serveTeamWorker(host: FacetHost<PiRoamPrincipal>): void {
 		/** The server said whether there is a seat, and a seat's tools are there. */
 		const known = Promise.withResolvers<void>();
 		// Before Pi takes up a run that the worker before this one left: such a run waits for the tools of its role.
+		// And one that had called `finish` finds what tells its answer.
+		const Report = reportTask(desk, prove);
 		const first = defineExtension({
 			name: channelsPlugin.id("seat-known"),
+			tasks: [Report],
 			hooks: [
 				hook(GenerationTask, {
 					beforeRequest: async (_request, _api, context) => {
 						await awaitWithContext(known.promise, context);
 						return undefined;
+					},
+					afterRun: async ({ first: from, answer }, api, context) => {
+						const mark = await api.snapshot(FinishDoc, api.conversationId, context);
+						return mark?.run === from ? { tasks: [hookTask(Report, { first: from, answer })] } : undefined;
 					},
 				}),
 			],
@@ -284,7 +393,14 @@ export function serveTeamWorker(host: FacetHost<PiRoamPrincipal>): void {
 			),
 			Stream.zipLatest(valuesOf(mine.seat)),
 			Stream.filter(([, seat]) => seat !== null),
-			Stream.runForEach(([{ open, active }]) => fromRoam((ctx) => told(open, active, mine, requests, ctx))),
+			// An idle seat says so once more after a while: until then a wake may have come that hasn't begun its turn.
+			Stream.switchMap(([{ open, active }]) => {
+				const tell = (quiet: boolean) =>
+					Stream.fromEffect(fromRoam((ctx) => told(open, active, quiet, mine, requests, ctx)));
+				const later = Stream.fromEffect(Effect.sleep(QUIET_MS)).pipe(Stream.flatMap(() => tell(true)));
+				return active ? tell(false) : Stream.concat(tell(false), later);
+			}),
+			Stream.runDrain,
 		);
 		self.onLive((ctx) =>
 			runRoam(watched, ctx).catch((error: unknown) => {
@@ -300,23 +416,32 @@ function helpersOf(settings: SessionSettings | undefined | null): Helpers {
 	return new Map(all.flatMap(([key, { name }]) => (name === undefined ? [] : [[key, name] as const])));
 }
 
-/** Tells the server what the seat does, what it waits for, and its Stops. */
+/** Tells the server what the seat does, what it waits for, its Stops, and that a run which called `finish` told no end. */
 async function told(
 	open: OpenHarness,
 	active: boolean,
-	desk: Pick<Reference<typeof SeatDesk>, "tell">,
+	quiet: boolean,
+	desk: Pick<Reference<typeof SeatDesk>, "tell" | "unanswered">,
 	requests: Pick<Reference<typeof SessionRequests>, "page">,
 	ctx: Context,
 ) {
 	const { id } = await open.durable.root(ctx);
-	const seen = await open.durable.commit(
-		async (tx) => ({
+	const seen = await open.durable.commit(async (tx) => {
+		const { run } = await tx.doc(LiveDoc, id);
+		return {
 			stops: (await tx.doc(StopsDoc, id)).count,
-			waits: (await tx.doc(LiveDoc, id)).run !== undefined,
-		}),
-		ctx,
-	);
+			waits: run !== undefined,
+			// One commit: a mark, and no run that could still answer for it.
+			over: run === undefined ? (await tx.doc(FinishDoc, id)).run : null,
+		};
+	}, ctx);
 	const { rows } = await requests.page({ closed: false, limit: 100 }, ctx);
 	const now = active ? "running" : seen.waits ? "parked" : "idle";
-	await desk.tell({ now, asks: rows.map(({ type }) => type), stops: seen.stops, at: epochNow() }, ctx);
+	await desk.tell({ now, quiet, asks: rows.map(({ type }) => type), stops: seen.stops, at: epochNow() }, ctx);
+	if (seen.over === null) return;
+	await desk.unanswered({ first: seen.over }, ctx);
+	await open.durable.commit(async (tx) => {
+		const mark = await tx.doc(FinishDoc, id);
+		if (mark.run === seen.over) mark.run = null;
+	}, ctx);
 }

@@ -13,6 +13,7 @@ import {
 	obj,
 	type SessionId as Session,
 	str,
+	unknown,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ChannelId } from "./contract.ts";
@@ -222,6 +223,61 @@ export const TeamEvents = channelsPlugin.table("team-events", {
 	},
 	key: ["channel", "root", "n"],
 	indexes: { by_open: ["channel", "root", "open", "n"], by_about: ["channel", "root", "about", "seat", "n"] },
+});
+
+/** What a team asked people, each question a message in its thread. */
+export const TeamQuestions = channelsPlugin.table("team-questions", {
+	version: 1,
+	columns: {
+		channel: ChannelId,
+		root: int(),
+		goal: int(),
+		/** From 1 in each goal. */
+		id: int(),
+		/** The message it is. */
+		n: int(),
+		text: str(),
+		recommendation: str(),
+		options: json(arr(obj({ id: str(), label: str() })), { version: 1 }),
+		/** `open`, `answered`, or `closed`: the team was over first. */
+		state: str(),
+		/** Which session in the facilitator's seat asked. */
+		generation: int(),
+		askedAt: EpochMs,
+		answeredBy: json(nullable(StoredPerson), { version: 1 }),
+		/** The option that was pressed; "": it was answered in words, or isn't yet. */
+		option: str(),
+		/** The message that answered it; 0: none. */
+		answer: int(),
+		answeredAt: EpochMs,
+	},
+	key: ["channel", "root", "goal", "id"],
+});
+
+/** The messages people wrote to a team. Their words are the messages'. */
+export const TeamSaid = channelsPlugin.table("team-said", {
+	version: 1,
+	columns: {
+		channel: ChannelId,
+		root: int(),
+		goal: int(),
+		n: int(),
+		by: json(StoredPerson, { version: 1 }),
+		at: EpochMs,
+		/** Who answers for it since its author may not send to the team any more; null: its author. */
+		vouchedBy: json(nullable(StoredPerson), { version: 1 }),
+	},
+	key: ["channel", "root", "goal", "n"],
+});
+
+/**
+ * What a channel's readers are told of each team: worked out from all of it in the transaction that changes it
+ * (`team-card.ts`), so that a list of them reads nothing else, and nothing else gets out.
+ */
+export const TeamCards = channelsPlugin.table("team-cards", {
+	version: 1,
+	columns: { channel: ChannelId, root: int(), card: json(unknown(), { version: 1 }) },
+	key: ["channel", "root"],
 });
 
 /** The required checks nobody did, by the answer that says so. `why`: a state of `team-works`, never what a seat said. */

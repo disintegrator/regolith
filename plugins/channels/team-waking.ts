@@ -36,10 +36,18 @@ export class Waking extends Context.Service<
 		start(session: SessionId): Effect.Effect<void, RoamError>;
 		/** Whether the worker `session` has now has the tools of its role. */
 		hasTools(session: SessionId): Effect.Effect<boolean, RoamError>;
-		/** Runs until it has. */
+		/** Runs until it has, or is gone: which of them is to be asked then. */
 		tools(session: SessionId): Effect.Effect<void, RoamError>;
-		/** Places the wake in the seat's conversation, once however often it is sent. */
-		send(session: SessionId, conversation: string, wake: WakeReady): Effect.Effect<void, RoamError>;
+		/**
+		 * Places the wake in the seat's conversation, once however often it is sent. `remindedAt`: when it was
+		 * found to have left work it claimed undone; 0: this is no reminder.
+		 */
+		send(
+			session: SessionId,
+			conversation: string,
+			wake: WakeReady,
+			remindedAt: number,
+		): Effect.Effect<void, RoamError>;
 	}
 >()("regolith.channels/Waking") {}
 
@@ -67,8 +75,10 @@ const deliver = Effect.fnUntraced(function* (wake: WakeReady) {
 			yield* waking.tools(seat.session).pipe(Effect.timeoutOption(TOOLS_MS));
 		}
 		if ((yield* allowed) === undefined) return false;
+		const its = (yield* waking.team(wake))?.works.find(({ n }) => n === wake.work);
+		const remindedAt = its?.state === "claimed" ? its.remindedAt : 0;
 		if ((yield* waking.act(wake, "woken", [wake, waking.boot])) !== true) return false;
-		yield* waking.send(seat.session, seat.conversation, wake);
+		yield* waking.send(seat.session, seat.conversation, wake, remindedAt);
 		return true;
 	});
 	const went = yield* goes.pipe(Effect.timeout(DELIVERY_MS));

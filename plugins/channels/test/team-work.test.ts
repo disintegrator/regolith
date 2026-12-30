@@ -3,159 +3,54 @@
 // lets the facilitator decide, elsewhere the test gives work in its name, so that a case starts one worker.
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
-import {
-	BACKGROUND_CONTEXT as context,
-	type PiRoamPrincipal,
-	type PluginName,
-	type SessionId,
-	uuidv7,
-	withTicks,
-} from "@earendil-works/pi-roam/v1";
-import { AgentConversation, type SendPart, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { withTicks } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
-import type { EntryRecord } from "@earendil-works/pi-roam/v1/web";
-import type { ChannelId } from "../contract.ts";
 import { guideFor } from "../seat-guide.ts";
 import { WakeEntry } from "../team-own.ts";
-import { FACILITATOR, type Team } from "../team-rules.ts";
-import { startTeam } from "../team-starting.ts";
-import { bash, NOT_NEEDED, readBy, script as plain } from "./runs.ts";
+import { bash, NOT_NEEDED, readBy } from "./runs.ts";
 import { SeatProbe } from "./seat-probe.ts";
+import {
+	CLAIM,
+	FINISH,
+	isIdle,
+	LIST,
+	names,
+	running,
+	script,
+	seatsOn,
+	step,
+	submits,
+	submitted,
+	tool,
+	work,
+} from "./seats.ts";
 import { hold, proof, soon, teams } from "./teams.ts";
 
 const t = await teams({ idleMs: 200, leaveOut: NOT_NEEDED.filter((name) => name !== "subagents") });
 after(() => t.close());
 await t.facilitator([]);
 
-const NS = "regolith__channels__seat";
-/** A script's answer that runs `code`; a refusal comes back as its words. */
-const script = (code: string) => plain(`try { ${code} } catch (error) { return "REFUSED " + error.message }`);
-const tool = (name: string, args = "{}") => `await tools.${NS}__${name}(${args})`;
-const LIST = script(`return await api("${NS}")`);
-const CLAIM = script(`return ${tool("claim")}`);
-const submits = (result: string) =>
-	tool("submit", `{ work: w.work, attempt: w.attempt, result: ${JSON.stringify(result)} }`);
-/** Claims, and hands in `result`. */
-const work = (result: string) => script(`const w = ${tool("claim")}; return [w, ${submits(result)}]`);
-const names = (text: string | undefined) =>
-	[...(text ?? "").matchAll(new RegExp(`tools\\.${NS}__(\\w+)\\(`, "g"))].map(([, name]) => name).toSorted();
-const step = (member: string, more: object = {}) => ({
-	member,
-	purpose: `For ${member}`,
-	brief: `Secret of ${member}`,
-	check: "",
-	required: false,
-	writes: false,
-	...more,
-});
-
-/** A team of members that answer by their scripts. Without `facilitator` the test does that one's part. */
-async function begun(members: Record<string, readonly string[]>, facilitator?: readonly string[]) {
-	const channel: ChannelId = await t.makeChannel("teams", t.project);
-	if (facilitator === undefined) t.quiet.add(channel);
-	else await t.facilitator(facilitator);
-	const parts: SendPart[] = [];
-	for (const [name, answers] of Object.entries(members)) parts.push(t.at(await t.handle(name, answers), name), " ");
-	const root = await t.called(channel, t.sam, startTeam(t.sam, { root: 0, parts: [...parts, "count them"] }));
-	const team = () => t.teamOf(channel, root) as Promise<Team>;
-	const { seats } = await team();
-	const chair = seats.find(({ seat }) => seat === FACILITATOR)!.session;
-	const idOf = (name: string) => seats.find(({ handleName }) => handleName === name)!;
-	if (facilitator === undefined) await t.desk(chair, (desk, ctx) => desk.claim(proof([1]), ctx));
-	return {
-		channel,
-		root,
-		team,
-		chair,
-		of: (name: string) => idOf(name).session,
-		/** Gives `member` work, as the facilitator. */
-		give: (member: string) =>
-			t.desk(chair, (desk, ctx) => desk.assign({ proof: proof(), steps: [step(member)], next: null }, ctx)),
-		/** The team, once `done`. */
-		once: (what: string, done: (team: Team) => boolean) =>
-			soon(what, async () => {
-				const now = await team();
-				return done(now) && now;
-			}),
-		shows: async () => (await team()).events.map(({ about, who }) => `${about} ${who}`.trim()),
-		review: (member: string) =>
-			t.act(channel, root, "review", [
-				idOf(member).seat,
-				{ person: t.sam.person, name: "Sam" },
-				"starter",
-				{ main: "1", away: [] },
-			]),
-	};
-}
-const submitted =
-	(n: number) =>
-	({ works }: Team) =>
-		works.find((each) => each.n === n)?.state === "submitted";
-
-const runtime = () => t.server().host.registry(ServerRuntime, context);
-/** Once a session has no worker. */
-const gone = (session: SessionId) =>
-	soon("the worker to be gone", async () => {
-		const { value } = await runtime();
-		return !(session in (await t.server().workers(context))) && value.currentWorker(session) === undefined;
-	});
-const kill = async (session: SessionId) => {
-	const its = (await t.server().workers(context))[session];
-	assert.ok(its !== undefined && "pid" in its, "a worker to kill");
-	process.kill(its.pid, "SIGKILL");
-};
-const entries = (session: SessionId, conversation = "1"): Promise<EntryRecord[]> =>
-	t.asServer(async (ctx) => {
-		const at = { session, conversation: conversation as never };
-		return (await withTicks(await ctx.get(AgentConversation, at), "read")!.entries({ limit: 100 }, ctx))
-			.items as EntryRecord[];
-	});
-const ofKind = async (session: SessionId, kind: string, conversation?: string) =>
-	(await entries(session, conversation)).filter((entry) => entry.kind === kind);
-/** What its tools gave, once there are `count` answers. */
-const gave = (session: SessionId, count: number, conversation?: string) =>
-	soon(`${count} tool results`, async () => {
-		const all = (await ofKind(session, "pi.tool-result", conversation)).map(readBy);
-		return all.length >= count && all;
-	});
-/** Starts a turn with an input that is no wake and says nothing. */
-const poke = (session: SessionId, conversation?: string) =>
-	t.asServer(async (ctx) => {
-		const author = { kind: "plugin", plugin: "regolith.channels" as PluginName, name: "Team" } as const;
-		const entry = { kind: WakeEntry.kind, data: { goal: 0, work: 0, attempt: 0 } };
-		const to = conversation === undefined ? {} : { conversation: conversation as never };
-		const held = await ctx.get(SessionControl, { session });
-		await held.send({ text: "Go", author, requestId: uuidv7(), entry, ...to }, ctx);
-	});
-/** Writes in the session's conversation as a person does in its page, or presses Stop there (null). */
-const inPage = (who: PiRoamPrincipal, session: SessionId, words: string | null, conversation = "1") =>
-	t.as(who, async (ctx) => {
-		const feed = await ctx.get(AgentConversation, { session, conversation: conversation as never });
-		if (words === null) await withTicks(feed, "stop")!.abort(ctx);
-		else await withTicks(feed, "send")!.submit({ parts: [words], whenBusy: "steer", requestId: uuidv7() }, ctx);
-	});
-const running = (name: string) => (team: Team) =>
-	team.seats.some(({ handleName, now }) => handleName === name && now === "running");
-const isIdle = (name: string) => (team: Team) =>
-	team.seats.some(({ handleName, now }) => handleName === name && now === "idle");
+const { begun, gone, kill, entries, ofKind, gave, poke, inPage } = seatsOn(t);
 
 it("work goes its whole way: each role has its tools on its first turn, and a result goes on by itself, word for word", async () => {
 	const plan = script(
 		`const w = ${tool("claim")}; return [w, ${tool("assign", JSON.stringify({ steps: [step("builder", { writes: true })], next: step("reviewer") }))}]`,
 	);
 	const result = "Nine\tof “nine” 🎨";
+	const answer = "It is so.\n\n“9 of 9” 🎨";
 	const s = await begun({ builder: [LIST, work(result), "Done."], reviewer: [work("Right"), "Done."], idler: [] }, [
 		LIST,
 		plan,
 		"Planned.",
-		CLAIM,
-		"Good.",
+		FINISH,
+		answer,
 	]);
+	await s.once("the plan", ({ works }) => works.length === 3);
+	await s.once("the builder's result", submitted(2));
 	await s.once("the reviewer's result", submitted(3));
-	await soon("the facilitator's second turn", async () => (await ofKind(s.chair, "pi.assistant")).length === 5);
+	const { team } = await s.once("the outcome", ({ team: its }) => its.outcome !== "none");
 	const [listed, planned, decided] = await gave(s.chair, 3);
-	assert.deepEqual(names(listed), ["assign", "claim"]);
+	assert.deepEqual(names(listed), ["ask", "assign", "claim", "finish"]);
 	assert.match(planned!, /"goal":"@builder @reviewer @idler count them"/);
 	assert.deepEqual(names((await gave(s.of("builder"), 1))[0]), ["block", "claim", "submit"]);
 	const [handed] = await gave(s.of("reviewer"), 1);
@@ -166,7 +61,7 @@ it("work goes its whole way: each role has its tools on its first turn, and a re
 	assert.ok(decided!.includes(JSON.stringify(result)) && decided!.includes('"text":"Right"'), decided);
 	assert.deepEqual(
 		(await s.team()).works.map(({ state }) => state),
-		["seen", "submitted", "submitted", "claimed"],
+		["seen", "submitted", "submitted", "seen"],
 	);
 	// Two turns of the facilitator's, none to pass on a result; a member nobody needs reads nothing.
 	assert.equal((await ofKind(s.chair, WakeEntry.kind)).length, 2);
@@ -178,6 +73,8 @@ it("work goes its whole way: each role has its tools on its first turn, and a re
 		const prompt = JSON.stringify((await ofKind(session, "pi.system"))[0]);
 		assert.ok(prompt.includes(JSON.stringify(guideFor(role)).slice(1, 200)), "its first prompt says how it works");
 	}
+	const last = (await entries(s.chair)).at(-1)!;
+	assert.deepEqual([team.outcome, await s.posts()], ["complete", [{ kind: "answer", text: answer, entry: last.id }]]);
 	assert.deepEqual(await s.shows(), []);
 });
 
@@ -285,22 +182,21 @@ it("what somebody writes to a seat or its helper holds its result; its own helpe
 	);
 	const again = script(`const w = ${tool("claim")}; return ${submits("One")}`);
 	const s = await begun({
-		builder: [CLAIM, spawn, "I wait.", again, "Done.", CLAIM, "I wait.", again, "Done."],
+		builder: [CLAIM, spawn, "I wait.", again, "Done.", CLAIM, bash("sleep 0.6"), CLAIM, "Done."],
 		idler: [],
 	});
 	const a = s.of("builder");
 	await s.give("builder");
 	await s.once("the result after the report", submitted(2));
 	const helper = /"conversation":"(\d+)"/.exec((await gave(a, 2))[1]!)![1]!;
+	const pat = await t.someone("Pat", "participant");
 	await s.give("builder");
 	await gave(a, 4);
-	await s.once("it idle", isIdle("builder"));
-	const pat = await t.someone("Pat", "participant");
+	// While the seat is at work.
 	await inPage(pat, a, "Rather this", helper);
 	await soon("the helper's word", async () => (await ofKind(a, "pi.assistant", helper)).length === 2);
-	await poke(a);
-	// Claimed again it is refused, so what it hands in is by what it was given before.
-	assert.match((await gave(a, 5))[4]!, /REFUSED channels: outside-input/);
+	// Claimed again it is refused; what it hands in by what it was given before is held.
+	assert.match((await gave(a, 6))[5]!, /REFUSED channels: outside-input/);
 	const upTo = (await s.team()).seats.find(({ session }) => session === a)!.heardUpTo;
 	assert.deepEqual(await s.shows(), ["outside-input person:Pat to its helper scout"]);
 	const held = await t.desk(a, (desk, ctx) =>

@@ -29,7 +29,15 @@ import type { NotBegun } from "./run-rows.ts";
 import type { Form } from "./settings.ts";
 import { alreadyStarted, cut, handlesIn, Kickoff, labelled, type Ready, sessionName } from "./starting.ts";
 import type { ActArgs, TeamActs, TeamBeginning } from "./team-rows.ts";
-import { FACILITATOR, type Person as Named, type Seat, seatNamed, sessionsLeft, type Team } from "./team-rules.ts";
+import {
+	FACILITATOR,
+	type Person as Named,
+	type Seat,
+	seatNamed,
+	sessionsLeft,
+	type Team,
+	type World,
+} from "./team-rules.ts";
 
 type Person = Extract<Author, { kind: "person" }>;
 type SeatPlan = TeamBeginning["seats"][number];
@@ -74,6 +82,14 @@ export class TeamKickoff extends Context.Service<
 		lacks(place: WorkspaceId, session: SessionId): Effect.Effect<string | null, RoamError>;
 		/** Has the keeper follow where the sessions of the thread's team are. */
 		follow(root: number): Effect.Effect<void, RoamError>;
+		/** How the team stands with Pi now: this start of the server, rights lacking, seats away, main conversations. */
+		look(
+			team: Team,
+		): Effect.Effect<Omit<World, "main"> & { readonly mains: Record<SessionId, string | null> }, RoamError>;
+		/** Opens a team whose answer wasn't confirmed again; answers why it didn't, "" for nothing. */
+		reopen(root: number, args: ActArgs<"reopen">): Effect.Effect<string, RoamError>;
+		/** How many sessions may work in the channel at once. */
+		readonly cap: number;
 		/** Those of `sessions` that are there, by their names. */
 		names(sessions: readonly SessionId[]): Effect.Effect<readonly Stray[], RoamError>;
 		/** The caller's own sessions in `place` of these names, made since `since`, that no thread knows. */
@@ -297,6 +313,29 @@ const theirs = Effect.fnUntraced(function* (root: number, by: Author) {
 	if (outcome !== "none")
 		return yield* refusal("channels: a team that is over", { message: messages.message("teamOver") });
 	return team;
+});
+
+/** Has the team of thread `root` go on after an answer that wasn't confirmed, for `by`, whoever may write there. */
+export const openAgain = Effect.fnUntraced(function* (root: number, by: Author) {
+	const teams = yield* TeamKickoff;
+	const team = yield* teams.team(root);
+	if (by.kind !== "person" || team === null)
+		return yield* refusal("channels: no team here", { message: messages.message("noTeam") });
+	const { mains, ...world } = yield* teams.look(team);
+	const why = yield* teams.reopen(root, [{ person: by.person, name: by.name }, mains, world]).pipe(background);
+	if (why === "full") {
+		const seats = team.seats.filter(({ retired }) => !retired).length;
+		return yield* refusal("channels: too few places for a team", {
+			message: messages.message("teamFull", seats, teams.cap),
+		});
+	}
+	if (why === "right-lost")
+		return yield* denial("channels: a right the team needs is lost", {
+			message: messages.message("teamLacksRights"),
+		});
+	if (why !== "")
+		return yield* refusal(`channels: the team can't go on: ${why}`, { message: messages.message("teamOver") });
+	return yield* teams.follow(root);
 });
 
 /** Whether it is open if `seat` has a session, and shows. */

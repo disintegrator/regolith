@@ -60,6 +60,9 @@ const COMPARED = 5;
 
 export const WAKE_TEXT = "There is something for you in your team. Call `claim` to get it.";
 
+const REMINDER_TEXT =
+	"Your turn ended, and what you claimed isn't done: nothing was handed in or given out. Call `claim` to get it again, and see to it, or say why you can't.";
+
 type Reach = {
 	readonly host: Pick<Host<PiRoamPrincipal>, "root">;
 	readonly store: Reference<typeof ChannelStore>;
@@ -86,6 +89,7 @@ export function serveTeamKeeper(host: FacetHost<PiRoamPrincipal>): void {
 				const once = (key: string, what: Effect.Effect<void, never, Sight | Waking>) =>
 					FiberMap.run(fibers, key, what, { onlyIfMissing: true });
 				// What comes meanwhile waits in the queues.
+				yield* reported("the cards of teams", Effect.asVoid(fromRoam((call) => store.uncheckTeams(call))));
 				yield* Deferred.into(leftBehind(reach, boot), seenTo);
 				yield* Effect.forkScoped(
 					Stream.runForEach(Stream.fromQueue(followed), (thread) =>
@@ -275,23 +279,24 @@ function wakingOf(
 					const { seat } = await root.get(SeatDesk, { session });
 					await runRoam(
 						valuesOf(seat).pipe(
-							Stream.takeUntil((now) => isOn(session, now?.readyOn)),
+							// Or something changed: it was the end of a worker that had nothing to do and was just stopping.
+							Stream.takeUntil((now, at) => isOn(session, now?.readyOn) || at > 0),
 							Stream.runDrain,
 						),
 						root,
 					);
 				}, call),
 			),
-		send: (session, conversation, { channel, root, goal, work, attempt }) =>
+		send: (session, conversation, { channel, root, goal, work, attempt }, remindedAt) =>
 			control(session, (held, ctx) =>
 				held.send(
 					{
 						// The seat's own, whatever its main one is by then.
 						conversation: conversation as never,
-						text: WAKE_TEXT,
+						text: remindedAt !== 0 ? REMINDER_TEXT : WAKE_TEXT,
 						author: { kind: "plugin", plugin: channelsPlugin.name as PluginName, name: "Team" },
 						entry: { kind: WakeEntry.kind, data: { goal, work, attempt } },
-						requestId: `team ${channel} ${root} ${goal} ${work} ${attempt}`,
+						requestId: `team ${channel} ${root} ${goal} ${work} ${attempt}${remindedAt === 0 ? "" : ` again ${remindedAt}`}`,
 						whenBusy: "followUp",
 					},
 					ctx,

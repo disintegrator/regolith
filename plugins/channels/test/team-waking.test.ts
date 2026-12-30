@@ -70,6 +70,8 @@ function world(at: Record<string, (team: T.Team) => unknown> = {}, tools = [true
 		works: [],
 		texts: [],
 		wakes: [],
+		questions: [],
+		said: [],
 		events: [],
 	};
 	T.go(team, "The goal.");
@@ -167,7 +169,7 @@ it("a worker that is gone is started again a few times, then a person sees it; o
 	seat.now = "running";
 	for (let again = 0; again <= RESTARTS_MAX; again++) await w.restart(restarts);
 	assert.deepEqual([w.did, w.shows()], [["start", "start", "start", "unreachable"], ["unreachable"]]);
-	T.told(w.team, CHAIR, { now: "running", asks: [], stops: 1, at: 200 as EpochMs }, "now");
+	T.told(w.team, CHAIR, { now: "running", quiet: false, asks: [], stops: 1, at: 200 as EpochMs }, "now");
 	await w.restart(allowance(RESTARTS_MAX, RESTARTS_MS));
 	assert.equal(w.did.length, 4, "a person stopped it");
 	const failing = world({ start: () => new Error("no process") });

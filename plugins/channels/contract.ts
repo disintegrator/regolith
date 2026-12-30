@@ -26,6 +26,7 @@ import {
 	union,
 	viewer,
 	WorkspaceId,
+	evolve,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { thingMentionType } from "@earendil-works/pi-roam/v1/mentions";
@@ -212,6 +213,78 @@ export const HEARD_MAX = 20;
 /** Asks a list for its next page of older messages, or for as many as it takes to have message `to`. */
 const More = method(obj({ to: opt(int({ min: 1 })) }));
 
+const Named = obj({ person: str(), name: str() });
+
+/** The team of one thread, as its card shows it. Reasons and states are codes: the page has the words. */
+export const TeamCard = obj({
+	/** The thread it belongs to: the number of the message its card is on. */
+	root: int({ min: 1 }),
+	startedWith: int({ min: 1 }),
+	startedBy: Named,
+	/** The goal it works for now, from 1: what a message to it names. */
+	goal: int({ min: 1 }),
+	/** Its members, in one order for everybody. */
+	seats: arr(obj({ seat: str(), handle: str(), name: str() })),
+	/** How many of its sessions are ready, and which aren't, with why. */
+	setup: obj({ ready: int(), of: int(), failed: arr(obj({ seat: str(), reason: str() })) }),
+	/** When its facilitator was first woken; 0: its sessions are being made. */
+	wokenAt: EpochMs,
+	/** Whether this server has compared it with the sessions and rights there are. */
+	rechecked: bool(),
+	dispatch: oneOf("open", "paused"),
+	/** Who paused it; null: the server, or it isn't. */
+	pausedBy: nullable(Named),
+	/** The seats last told to be at work, the facilitator too, and since when. */
+	running: arr(obj({ seat: str(), since: EpochMs })),
+	/** The one member at work, and on what; null: none, or several. */
+	now: nullable(obj({ seat: str(), purpose: str() })),
+	/** The newest piece of work of each member: a state of its own word, `blocked` at once. */
+	parts: arr(obj({ seat: str(), purpose: str(), state: str(), since: EpochMs })),
+	/** Since when it is writing its answer; 0: it isn't. */
+	writing: EpochMs,
+	/** What waits for a person. */
+	attention: arr(
+		obj({
+			id: int(),
+			about: str(),
+			/** "": the whole team. */
+			seat: str(),
+			/** Of a lost right alone, and only where it is who started the team. */
+			who: opt(str()),
+			/** Of a question alone: the question. */
+			text: opt(str()),
+		}),
+	),
+	outcome: oneOf("none", "complete", "partial", "failed", "cancelled", "unconfirmed"),
+	endedBy: nullable(Named),
+	endedAt: EpochMs,
+	/** The required checks that aren't done, each with a state word. */
+	missing: arr(obj({ check: str(), why: str(), seat: str() })),
+	/** The message its answer is; 0: none. */
+	answerAt: int(),
+});
+export type TeamCard = Static<typeof TeamCard>;
+
+/** A question a team asked in its thread: message `n` there, which has its words for whoever draws no questions. */
+export const Question = obj({
+	goal: int({ min: 1 }),
+	/** Its number in the goal, from 1. */
+	id: int({ min: 1 }),
+	n: int(),
+	text: str(),
+	/** "": it recommends nothing. */
+	recommendation: str(),
+	options: arr(obj({ id: str(), label: str() })),
+	/** `closed`: the team was over before anybody answered. */
+	state: oneOf("open", "answered", "closed"),
+	answeredBy: nullable(Named),
+	/** The option that was pressed; "": it was answered in words, or isn't yet. */
+	option: str(),
+	/** The message that answered it; 0: none. */
+	answer: int(),
+});
+export type Question = Static<typeof Question>;
+
 /** What a channel's row says in any list. */
 export const ChannelSummary = defineSummary({
 	version: 1,
@@ -283,6 +356,13 @@ export const ChannelKindV1 = channelsPlugin.thing("channel", {
  */
 const RequestId = opt(str({ min: 1, max: 200 }));
 
+/**
+ * Whom a message in a team's thread is for: the team, for the goal its author saw it at, or people alone, whomever it
+ * names. Left out it is talk, or the start of a handle's work, as in any thread.
+ */
+export const To = union([obj({ kind: lit("team"), goal: int({ min: 1 }) }), obj({ kind: lit("people") })]);
+export type To = Static<typeof To>;
+
 export const ChannelKind = ChannelKindV1.evolve((e) =>
 	e
 		.args(
@@ -292,6 +372,9 @@ export const ChannelKind = ChannelKindV1.evolve((e) =>
 				parts: arr(SendPart, { max: 200 }),
 				audience: Audience,
 				requestId: RequestId,
+				to: opt(To),
+				/** The team's open question this answers, by its number. */
+				answers: opt(int({ min: 1 })),
 			}),
 		)
 		.args("press", obj({ n: int({ min: 1 }), action: str({ max: 10 }), requestId: RequestId }))
@@ -300,7 +383,25 @@ export const ChannelKind = ChannelKindV1.evolve((e) =>
 		 * is refused.
 		 */
 		.addMethod("lookup", obj({ requestId: str({ min: 1, max: 200 }) }), nullable(int()))
-		.changeTick("write", { gives: ["read", "post", "tryAgain", "press", "lookup"] }),
+		/**
+		 * Answers the open question `question` of the team of thread `root` with one of its options, as the caller's own
+		 * message; answers where that is. People only, and only the first answer counts.
+		 */
+		.addMethod(
+			"answer",
+			obj({
+				root: int({ min: 1 }),
+				goal: int({ min: 1 }),
+				question: int({ min: 1 }),
+				option: str({ min: 1, max: 10 }),
+				requestId: RequestId,
+			}),
+			obj({ root: int(), n: int() }),
+		)
+		/** The teams, newest thread first: always those of every message `messages` has, and maybe some older ones. */
+		.addState("teams", listOf(TeamCard))
+		.changeTick("read", { gives: ["messages", "runs", "settings", "more", "history", "teams"] })
+		.changeTick("write", { gives: ["read", "post", "tryAgain", "press", "lookup", "answer"] }),
 );
 export type ChannelId = IdOf<typeof ChannelKind>;
 export const ChannelId = str<ChannelId>();
@@ -363,7 +464,7 @@ export const MessageEntry = channelsPlugin.entry<MessageSpot & { readonly text: 
  * An open thread, for whoever has Read on the channel where they see it (`workspace`). Its list grows as one screen asks
  * for older messages, so each screen names itself with an id of its own.
  */
-export const Thread = channelsPlugin.remote("thread", {
+const ThreadV1 = channelsPlugin.remote("thread", {
 	version: 1,
 	params: { workspace: WorkspaceId, channel: ChannelId, root: int({ min: 1 }), screen: str({ min: 1, max: 100 }) },
 	hostAddress: () => Server(),
@@ -380,6 +481,13 @@ export const Thread = channelsPlugin.remote("thread", {
 	},
 	methods: { more: More },
 });
+export const Thread = evolve(ThreadV1, (e) =>
+	e
+		/** The thread's team; null: it has none. */
+		.addState("team", nullable(TeamCard))
+		/** What it asked, the newest first. */
+		.addState("questions", listOf(Question)),
+);
 
 /** The thread a channel started a session for. */
 export const Origin = obj({ session: SessionId, channel: ChannelId, root: int({ min: 1 }) });

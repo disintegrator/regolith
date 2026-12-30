@@ -3,7 +3,16 @@
 // look up (`World`) is looked up before, and as old as that look.
 import { createHash } from "node:crypto";
 import type { ColumnsOf, EpochMs, RowOf, SessionId } from "@earendil-works/pi-roam/v1";
-import type { Teams, TeamEvents, TeamSeats, TeamTexts, TeamWakes, TeamWorks } from "./team-tables.ts";
+import type {
+	Teams,
+	TeamEvents,
+	TeamQuestions,
+	TeamSaid,
+	TeamSeats,
+	TeamTexts,
+	TeamWakes,
+	TeamWorks,
+} from "./team-tables.ts";
 
 type Of<Row> = Omit<Row, "channel" | "root">;
 export type TeamRow = RowOf<ColumnsOf<typeof Teams>>;
@@ -16,6 +25,9 @@ export type Event = Omit<Of<RowOf<ColumnsOf<typeof TeamEvents>>>, "goal" | "n" |
 	/** Its number once it is stored; 0: it is new. */
 	n: number;
 };
+export type Question = Omit<Of<RowOf<ColumnsOf<typeof TeamQuestions>>>, "goal">;
+/** A person's message to the team; `text` is read with the words of works. */
+export type Said = Omit<Of<RowOf<ColumnsOf<typeof TeamSaid>>>, "goal"> & { text: string };
 export type Person = { readonly person: string; readonly name: string };
 
 /** A team as an act has it: all of its goal now, but of its events those alone that are open. */
@@ -27,6 +39,8 @@ export type Team = {
 	/** The words of its works: read for the acts that need them (`WORDS` in `team-rows.ts`). */
 	texts: Texts[];
 	wakes: Wake[];
+	questions: Question[];
+	said: Said[];
 	events: Event[];
 };
 
@@ -111,7 +125,7 @@ const settle = ({ events }: Team, seat: string, ...abouts: string[]) => {
 /** What keeps a seat from getting anything until a person looked. */
 const HOLDS = ["outside-input", "stopped", "main-changed", "seat-archived", "seat-moved", "seat-gone"];
 /** What only a try failed at: looking again is all there is to it. */
-const TRIES = ["unclaimed", "undelivered", "unreachable"];
+const TRIES = ["unclaimed", "undelivered", "unreachable", "no-result"];
 const holdOf = ({ events }: Team, seat: string) =>
 	events.find((each) => each.open && each.seat === seat && HOLDS.includes(each.about));
 
@@ -202,18 +216,19 @@ function notGiven({ works }: Team, seat: Pick<Seat, "seat" | "generation">): num
  * Asks the facilitator for one more decision: with the one that waits for them already, if there is one. It gets every
  * result it wasn't given yet, whatever it is asked for.
  */
-function askFacilitator(team: Team, brief: string, its: readonly number[] = [], by: readonly Person[] = []) {
+function askFacilitator(team: Team, brief: string, its: readonly number[] = []) {
 	const seat = seatNamed(team, FACILITATOR);
 	const { input } = team.team;
 	if (seat === undefined) return attend(team, "no-facilitator", "");
 	const inputs = [...new Set([...its, ...notGiven(team, seat)])].toSorted((a, b) => a - b);
-	const authors = [...by, ...authorsOf(team, inputs)];
+	const authors = authorsOf(team, inputs);
 	const waiting = team.works.find((work) => isOf(work, seat) && work.state === "queued");
 	if (waiting === undefined) {
 		addWork(team, seat, brief, "queued", { purpose: "", input, inputs, authors: together([], authors) });
 		return;
 	}
-	textOf(team, waiting.n).brief += `\n${brief}`;
+	const text = textOf(team, waiting.n);
+	text.brief = [text.brief, brief].filter((line) => line !== "").join("\n");
 	waiting.inputs = [...new Set([...waiting.inputs, ...inputs])];
 	waiting.authors = together(waiting.authors, authors);
 	waiting.input = input;
@@ -233,7 +248,7 @@ export function go(team: Team, brief: string): { readonly done: true } | Refused
 	for (const { seat } of team.seats) settle(team, seat, "rights-kept");
 	its.wokenAt = team.now;
 	its.input = its.startedWith;
-	askFacilitator(team, brief, [], [its.startedBy]);
+	askFacilitator(team, brief);
 	return { done: true };
 }
 
@@ -370,7 +385,12 @@ const isPassing = (why: string) => HOLDS.includes(why) || ["not-rechecked", "rig
 function putBack(team: Team, session: SessionId): void {
 	const seat = team.seats.find((each) => each.session === session);
 	if (seat === undefined) return;
-	for (const work of team.works) if (isOf(work, seat) && work.state === "claimed") work.state = "queued";
+	for (const work of team.works)
+		if (isOf(work, seat) && work.state === "claimed") {
+			work.state = "queued";
+			// A reminder of it on its way is none any more.
+			team.wakes = team.wakes.filter((each) => each.work !== work.n);
+		}
 }
 
 /** The most a result, a reason or a brief may have, in bytes: what a message may. */
@@ -410,10 +430,12 @@ export function claim(team: Team, seat: Seat, proof: Proof, world: World): Brief
 		) ?? mine.findLast(({ state }) => state === "claimed");
 	if (work === undefined) return refused("nothing");
 	const duplicate = work.state === "claimed";
-	settle(team, seat.seat, "unclaimed", "undelivered");
+	settle(team, seat.seat, "unclaimed", "undelivered", "no-result");
+	Object.assign(work, { state: "claimed", claimedAt: team.now });
+	// Whoever claims is at it, whatever its worker said last.
+	seat.now = "running";
+	team.wakes = team.wakes.filter((each) => each.work !== work.n);
 	if (!duplicate) {
-		Object.assign(work, { state: "claimed", claimedAt: team.now });
-		team.wakes = team.wakes.filter((each) => each.work !== work.n);
 		if (seat.role === FACILITATOR) {
 			team.team.turns++;
 			// What it decides from here on it decides by this one.
@@ -426,23 +448,19 @@ export function claim(team: Team, seat: Seat, proof: Proof, world: World): Brief
 	});
 	const first = team.works[0]!;
 	const leads = seat.role === FACILITATOR;
+	const { news, before } = leads ? wordsFor(team, work) : { news: [], before: [] };
 	return {
 		work: work.n,
 		attempt: work.attempt,
 		goal: leads ? textOf(team, first.n).brief : "",
-		brief: textOf(team, work.n).brief,
+		brief: [textOf(team, work.n).brief, ...news].filter((line) => line !== "").join("\n"),
 		check: work.check,
 		writes: work.writes,
 		members: leads
 			? membersOf(team).map((each) => ({ name: nameOf(team, each), busy: isBusy(team, each.seat) }))
 			: [],
 		given,
-		said: leads
-			? newest(
-					saidBefore(team, work).map(({ n }) => textOf(team, n).brief),
-					WORDS_MAX,
-				)
-			: [],
+		said: before,
 		input: work.input,
 		duplicate,
 	};
@@ -470,26 +488,42 @@ function nameOf({ seats }: Team, { seat, generation }: Pick<Seat, "seat" | "gene
 const isBusy = ({ works }: Team, name: string) =>
 	works.some((work) => work.seat === name && (isOut(work) || work.state === "stopped"));
 
-/** The facilitator's works before `work` whose briefs brought words of people's: `input` rose with each. */
-function saidBefore({ works }: Team, { n }: Work): Work[] {
-	const its = works.filter((each) => each.seat === FACILITATOR && each.n < n);
-	return its.filter((each, at) => at > 0 && each.input > its[at - 1]!.input);
+/** What people wrote to the team that the facilitator gets with `work`: what is new with it, and what it had before. */
+function wordsFor(team: Team, { n, input }: Work): { readonly news: string[]; readonly before: string[] } {
+	const last = team.works.findLast((each) => each.seat === FACILITATOR && each.n < n);
+	const since = last?.input ?? team.team.startedWith;
+	const its = team.said.filter((each) => each.n <= input);
+	const lines = (all: readonly Said[], bytes: number) =>
+		newest(
+			all.map(({ n: at, by, text }) => {
+				const question = team.questions.find(({ answer }) => answer === at);
+				return question === undefined ? `${by.name}: ${text}` : `${by.name} answered “${question.text}”: ${text}`;
+			}),
+			bytes,
+		);
+	return {
+		news: lines(
+			its.filter((each) => each.n > since),
+			WORDS_MAX,
+		),
+		before: lines(
+			its.filter((each) => each.n <= since),
+			WORDS_MAX,
+		),
+	};
 }
 
 /**
  * Everybody whose words go out with what a seat has or gets; `session` null: any seat. Beside who started the team, that
- * is whose words are in its work, and for the facilitator in the goal and in all that people wrote before.
+ * is whose words are in its work, and for the facilitator all who wrote to the team, unless somebody answers for them.
  */
 export function speakers(team: Team, session: SessionId | null): Person[] {
 	const its = team.seats.filter((seat) => session === null || seat.session === session);
 	const works = team.works.filter((work) => isOut(work) && its.some((seat) => isOf(work, seat)));
-	const before = works.flatMap((work) =>
-		work.seat === FACILITATOR ? [...saidBefore(team, work), ...team.works.slice(0, 1)] : [],
-	);
-	return together(
-		[team.team.startedBy],
-		[...works, ...before].flatMap(({ authors }) => authors),
-	);
+	const wrote = works.some((work) => work.seat === FACILITATOR)
+		? team.said.flatMap(({ by, vouchedBy }) => (vouchedBy === null ? [by] : []))
+		: [];
+	return together([team.team.startedBy], [...works.flatMap(({ authors }) => authors), ...wrote]);
 }
 
 /** Takes back a claim whose brief wasn't given after all: a right went between the claim and the answer. */
@@ -537,7 +571,10 @@ function batchOver(team: Team, batch: number): void {
 	];
 	const all = its.filter(({ state }) => state === "submitted").map(({ n }) => n);
 	const brief = lines.length === 0 ? "All you asked for is in." : lines.join("\n");
-	askFacilitator(team, brief, all, authorsOf(team, ns));
+	askFacilitator(team, brief, all);
+	// Also of what won't come: why is somebody's words too.
+	const asked = team.works.findLast((work) => work.seat === FACILITATOR && work.state === "queued");
+	if (asked !== undefined) asked.authors = together(asked.authors, authorsOf(team, ns));
 }
 
 const authorsOf = ({ works }: Team, ns: readonly number[]) =>
@@ -681,7 +718,7 @@ const OUTCOMES = ["complete", "partial", "failed"];
 export function finish(
 	team: Team,
 	seat: Seat,
-	{ first, input, outcome }: { readonly first: number; readonly input: number; readonly outcome: string },
+	{ first, outcome }: { readonly first: number; readonly outcome: string },
 	world: World,
 ): { readonly state: string } | Refused {
 	if (seat.role !== FACILITATOR) return refused("not-the-facilitator");
@@ -691,8 +728,12 @@ export function finish(
 	if (!OUTCOMES.includes(outcome)) return refused("no-such-outcome");
 	const no = mayNot(team, seat, world);
 	if (no !== undefined) return no;
+	// What it decides by is what it claimed last: a message since then isn't in it.
+	const claimed = team.works.findLast((work) => isOf(work, seat) && work.state === "claimed");
+	if (claimed === undefined) return refused("nothing-claimed");
+	const { input } = claimed;
 	if (input !== its.input) return refused("newer-input");
-	if (team.events.some(({ open, about }) => open && about === "decision")) return refused("open-decision");
+	if (openQuestion(team) !== undefined) return refused("open-question");
 	// Stopped work is nobody's to forget: what is complete has none.
 	const isLeft = (work: Work) => isOut(work) || (outcome === "complete" && work.state === "stopped");
 	if (team.works.some((work) => work.seat !== seat.seat && isLeft(work))) return refused("work-open");
@@ -701,13 +742,84 @@ export function finish(
 	return { state: "accepted" };
 }
 
+const openQuestion = ({ questions }: Team) => questions.find(({ state }) => state === "open");
+
+/** Asks the people in the thread: one question at a time. The store makes it a message of the thread. */
+export function ask(
+	team: Team,
+	seat: Seat,
+	args: {
+		readonly text: string;
+		readonly recommendation: string;
+		readonly options: readonly string[];
+		/** How the thread gets it, which is the store's to know. */
+		readonly post?: unknown;
+	},
+	world: World,
+): { readonly id: number } | Refused {
+	if (seat.role !== FACILITATOR) return refused("not-the-facilitator");
+	const no = mayNot(team, seat, world);
+	if (no !== undefined) return no;
+	if (!team.works.some((work) => isOf(work, seat) && work.state === "claimed")) return refused("nothing-claimed");
+	if (openQuestion(team) !== undefined) return refused("open-question");
+	const id = (team.questions.at(-1)?.id ?? 0) + 1;
+	team.questions.push({
+		id,
+		n: 0,
+		text: args.text,
+		recommendation: args.recommendation,
+		options: args.options.map((label, at) => ({ id: String(at + 1), label })),
+		state: "open",
+		generation: seat.generation,
+		askedAt: team.now,
+		answeredBy: null,
+		option: "",
+		answer: 0,
+		answeredAt: NEVER,
+	});
+	return { id };
+}
+
+/**
+ * Has a team whose answer wasn't confirmed go on, for whoever may write there: its facilitator looks again and finishes
+ * again. Never by what it said since. What the caller looked up is as of now, for nobody watched the team meanwhile.
+ */
+export function reopen(
+	team: Team,
+	by: Person,
+	mains: Readonly<Record<SessionId, string | null>>,
+	{ boot, lost, away }: Omit<World, "main">,
+): { readonly done: true } | Refused {
+	const its = team.team;
+	if (its.outcome !== "unconfirmed") return refused("over");
+	if (lost.length > 0) {
+		for (const { person, name, right, seat } of lost)
+			attend(team, `right-lost:${right}`, seat, { person, who: name });
+		return refused("right-lost");
+	}
+	for (const each of team.events) if (each.about.startsWith("right-lost:")) each.open = false;
+	Object.assign(its, { outcome: "none", endedAt: NEVER, finish: null });
+	// Its Stop is what was looked at; what somebody said to it from outside isn't.
+	settle(team, FACILITATOR, "answer-unconfirmed", "stopped", ...TRIES);
+	note(team, "reopened", "", { by: named(by) });
+	reconciled(team, mains, { boot, lost, away });
+	askFacilitator(team, "Your answer couldn't be posted. Look again, finish again, and give it in your last message.");
+	return { done: true };
+}
+
 /** Whether the answer of the run whose first entry is `first` is still to come. */
 const awaited = ({ team: { finish: its } }: Team, seat: Seat | undefined, first: number) =>
 	its !== null && seat?.role === FACILITATOR && its.generation === seat.generation && its.first === first;
 
+/** What the facilitator claimed is decided. */
+function seen(team: Team): void {
+	for (const work of team.works) if (work.seat === FACILITATOR && work.state === "claimed") end(team, work, "seen");
+}
+
 export function unconfirm(team: Team): { readonly state: string } {
 	const its = team.team;
 	its.finish = { ...its.finish!, state: "unconfirmed" };
+	seen(team);
 	Object.assign(its, { outcome: "unconfirmed", endedAt: team.now });
 	attend(team, "answer-unconfirmed", FACILITATOR);
 	return { state: "unconfirmed" };
@@ -744,6 +856,7 @@ export function answered(
 		return { state: "overtaken" };
 	}
 	its.finish = { ...its_finish, state: "posted" };
+	seen(team);
 	Object.assign(its, { outcome: its_finish.outcome, endedAt: team.now });
 	return { state: "posted", missing: missing(team) };
 }
@@ -758,13 +871,15 @@ export function unanswered(team: Team, session: SessionId, first: number): { rea
 
 export type Told = {
 	readonly now: string;
+	/** It was so for a while: between a wake and its turn a seat is idle too. */
+	readonly quiet: boolean;
 	/** What its agent waits for a person to answer in its own session. */
 	readonly asks: readonly string[];
 	readonly stops: number;
 	readonly at: EpochMs;
 };
 
-export function told(team: Team, session: SessionId, { now, asks, stops, at }: Told, boot: string): void {
+export function told(team: Team, session: SessionId, { now, quiet, asks, stops, at }: Told, boot: string): void {
 	const seat = team.seats.find((each) => each.session === session);
 	if (seat === undefined) return;
 	const name = seat.seat;
@@ -778,11 +893,44 @@ export function told(team: Team, session: SessionId, { now, asks, stops, at }: T
 	for (const who of asks) attend(team, "asks", name, { who });
 	if (now !== "idle") return;
 	settle(team, name, "stop-unconfirmed");
-	const { dispatch, recheckedBy } = team.team;
+	if (quiet) turnOver(team, seat, at, boot);
+}
+
+/** The turn of a seat is over: what it left lying is seen to. */
+function turnOver(team: Team, seat: Seat, at: EpochMs, boot: string): void {
+	const name = seat.seat;
+	const { dispatch, recheckedBy, outcome } = team.team;
+	if (outcome !== "none" || dispatch !== "open" || recheckedBy !== boot || holdOf(team, name) !== undefined) return;
+	const left = leftUndone(team, seat);
+	if (left !== undefined) return leftAlone(team, seat, left, at);
 	// Its wake went out and its turn is over, and nobody claimed: no wake comes again by itself.
 	const spent = wakesOf(team, name).some((wake) => wake.state === "sent" && at >= wake.at);
-	if (spent && dispatch === "open" && recheckedBy === boot && holdOf(team, name) === undefined)
-		attend(team, "unclaimed", name);
+	if (spent) attend(team, "unclaimed", name);
+}
+
+/**
+ * What a seat claimed and nothing will come of by itself, once its turn is over. A facilitator that gave out work, asked or
+ * finished has done its part: it is woken by what comes of that.
+ */
+function leftUndone(team: Team, seat: Seat): Work | undefined {
+	const claimed = team.works.findLast((work) => isOf(work, seat) && work.state === "claimed");
+	if (claimed === undefined || seat.role !== FACILITATOR) return claimed;
+	const isComing =
+		openQuestion(team) !== undefined ||
+		team.team.finish?.state === "accepted" ||
+		team.works.some((work) => work !== claimed && (isOut(work) || work.state === "stopped"));
+	return isComing ? undefined : claimed;
+}
+
+/** Reminds a seat once of what it left undone; the next time a person sees it. */
+function leftAlone(team: Team, { seat }: Seat, work: Work, at: EpochMs): void {
+	const its_wake = team.wakes.find((each) => each.work === work.n);
+	// Told before it claimed, or before the reminder came.
+	if (at < work.claimedAt || (its_wake !== undefined && (its_wake.state !== "sent" || at < its_wake.at))) return;
+	if (work.remindedAt !== NEVER) return attend(team, "no-result", seat);
+	work.remindedAt = team.now;
+	team.team.reminders++;
+	wake(team, work);
 }
 
 /** Whether a seat has work whose wake went out and which still waits to be claimed. */
@@ -812,8 +960,15 @@ export function workerGone(team: Team, session: SessionId, worker: string): bool
 	const seat = team.seats.find((each) => each.session === session);
 	// Another one is there already.
 	if (seat === undefined || (seat.readyOn !== "" && seat.readyOn !== worker)) return false;
+	// It had no time to say that nothing was to come.
+	if (seat.now === "idle" && !seat.retired) turnOver(team, seat, team.now, team.team.recheckedBy);
+	return withoutWorker(team, seat);
+}
+
+/** A seat has no worker any more; answers whether it needs one. */
+function withoutWorker(team: Team, seat: Seat): boolean {
 	seat.readyOn = "";
-	const needs = needsWorker(team, session);
+	const needs = needsWorker(team, seat.session);
 	// Nothing runs without one, and nothing takes this up again.
 	if (!needs && seat.now === "running") seat.now = "idle";
 	return needs;
@@ -831,6 +986,11 @@ export function unreachable(team: Team, session: SessionId): void {
 function goOn(team: Team, sameWakes = false): void {
 	const its = team.team;
 	if (its.dispatch !== "open" || its.outcome !== "none") return;
+	// A turn that ended meanwhile with nothing handed in: nobody was reminded then.
+	for (const seat of seatsAtWork(team)) {
+		const isSeen = team.events.some((each) => each.open && each.seat === seat.seat && each.about === "no-result");
+		if (seat.now === "idle" && !isSeen && leftUndone(team, seat) !== undefined) putBack(team, seat.session);
+	}
 	// As they are now: what they release is woken for already.
 	for (const work of team.works.slice()) {
 		if (holdOf(team, work.seat) !== undefined || seatNamed(team, work.seat)?.setup !== "ready") continue;
@@ -891,6 +1051,11 @@ export function resume(
 		for (const { person, name } of gone)
 			note(team, "vouched", work.seat, { person, who: name, work: work.n, by: named(by) });
 	}
+	for (const each of team.said) {
+		if (each.vouchedBy !== null || !lost.some(({ person }) => person === each.by.person)) continue;
+		each.vouchedBy = named(by);
+		note(team, "vouched", FACILITATOR, { person: each.by.person, who: each.by.name, by: named(by) });
+	}
 	Object.assign(its, { dispatch: "open", pausedBy: null, pausedWhy: "", pausedAt: NEVER });
 	note(team, "resumed", "", { by: named(by) });
 	goOn(team);
@@ -929,6 +1094,8 @@ export function review(
 	});
 	settle(team, name, ...HOLDS, ...TRIES);
 	for (const work of again) Object.assign(work, { state: "queued", endedAt: NEVER });
+	// Still at something: once that is over it is reminded, as if for the first time.
+	for (const work of team.works) if (isOf(work, seat) && work.state === "claimed") work.remindedAt = NEVER;
 	// Its turn is over, or its worker gone for good: nothing brings this on any more.
 	if (seat.now === "idle") putBack(team, seat.session);
 	goOn(team);
@@ -941,6 +1108,7 @@ export function cancel(team: Team, by: Person): { readonly done: true } | Refuse
 	Object.assign(its, { outcome: "cancelled", endedBy: { person: by.person, name: by.name }, endedAt: team.now });
 	for (const work of team.works) if (isOut(work) || work.state === "stopped") end(team, work, "cancelled");
 	if (its.finish?.state === "accepted") its.finish = { ...its.finish, state: "overtaken" };
+	for (const each of team.questions) if (each.state === "open") each.state = "closed";
 	return { done: true };
 }
 
@@ -1027,14 +1195,41 @@ export function newSeat({
 	};
 }
 
-/** A person wrote message `n` to the team. */
-export function said(team: Team, by: Person, n: number, words: string): { readonly done: true } | Refused {
+/** What a message to a team answers: its question, and the option that was pressed, "" for words. */
+export type Answers = { readonly id: number; readonly option: string };
+
+/** Why the team can't get a message now; undefined: it can. `who`: who answered its question first. */
+export function deaf(
+	team: Team,
+	goal: number,
+	answers: Answers | null,
+): (Refused & { readonly who: string }) | undefined {
+	const no = (why: string, who = "") => ({ ...refused(why), who });
 	const its = team.team;
-	if (its.outcome !== "none") return refused("over");
-	if (its.wokenAt === NEVER) return refused("not-ready");
-	its.input = n;
-	askFacilitator(team, `${by.name}: ${words}`, [], [by]);
-	return { done: true };
+	if (its.outcome !== "none" || its.goal !== goal) return no("over");
+	if (its.wokenAt === NEVER) return no("not-ready");
+	if (answers === null) return undefined;
+	const question = team.questions.find(({ id }) => id === answers.id);
+	if (question === undefined) return no("no-such-question");
+	if (question.state !== "open") return no(question.state, question.answeredBy?.name);
+	const { option } = answers;
+	return option === "" || question.options.some(({ id }) => id === option) ? undefined : no("no-such-option");
+}
+
+/** A person wrote message `n` to the team, or answered its question with it. What refuses it is asked first (`deaf`). */
+export function said(team: Team, by: Person, n: number, words: string, answers: Answers | null = null): void {
+	team.team.input = n;
+	team.said.push({ n, by: named(by), at: team.now, vouchedBy: null, text: words });
+	const question = team.questions.find(({ id }) => id === answers?.id);
+	if (question !== undefined && answers !== null)
+		Object.assign(question, {
+			state: "answered",
+			answeredBy: named(by),
+			option: answers.option,
+			answer: n,
+			answeredAt: team.now,
+		});
+	askFacilitator(team, "");
 }
 
 /** Compares the record with what the server looked up as it started; from then on it counts. */
@@ -1052,7 +1247,9 @@ export function reconciled(
 		pause(team, null, "main-changed");
 		hold(team, "main-changed", seat);
 	}
-	for (const seat of team.seats) if (seat.session !== NOBODY) workerGone(team, seat.session, seat.readyOn);
+	// The workers of another start of the server went with it.
+	if (team.team.recheckedBy !== boot)
+		for (const seat of team.seats) if (seat.session !== NOBODY) withoutWorker(team, seat);
 	settle(team, "", "not-rechecked");
 	team.team.recheckedBy = boot;
 	goOn(team, true);
@@ -1116,6 +1313,7 @@ export type SeatActs = {
 	readonly submit: Parameters<typeof submit>[2];
 	readonly block: Parameters<typeof block>[2];
 	readonly assign: Parameters<typeof assign>[2];
+	readonly ask: Parameters<typeof ask>[2];
 	readonly finish: Parameters<typeof finish>[2];
 	readonly answered: End;
 };
@@ -1143,6 +1341,7 @@ export function bySeat<A extends keyof SeatActs>(
 		submit: (its) => submit(team, seat, its, world),
 		block: (its) => block(team, seat, its, world),
 		assign: (its) => assign(team, seat, its, world),
+		ask: (its) => ask(team, seat, its, world),
 		finish: (its) => finish(team, seat, its, world),
 		answered: (its) => answered(team, seat, its, world),
 	};

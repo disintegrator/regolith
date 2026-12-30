@@ -61,6 +61,8 @@ function made() {
 		works: [],
 		texts: [],
 		wakes: [],
+		questions: [],
+		said: [],
 		events: [],
 	};
 	type Options = { readonly proof?: Partial<T.Proof>; readonly world?: Partial<T.World> };
@@ -103,11 +105,13 @@ function made() {
 		block: (seat: string, why: string) =>
 			does(seat, "block", { work: last(seat).n, attempt: last(seat).attempt, why }),
 		finish: (outcome = "complete", more: object = {}, options?: Options) =>
-			does(T.FACILITATOR, "finish", { first: 9, input: team.team.input, outcome, ...more }, options),
+			does(T.FACILITATOR, "finish", { first: 9, outcome, ...more }, options),
+		ask: (options: readonly string[] = []) =>
+			does(T.FACILITATOR, "ask", { text: "Which?", recommendation: "The left one.", options }) as { id?: number },
 		answered: (more: object = {}, options?: Options) =>
 			does(T.FACILITATOR, "answered", { first: 9, text: "The answer.", whole: true, ...more }, options),
 		tell: (seat: string, now: string, more: Partial<T.Told> = {}) =>
-			T.told(team, id(seat), { now, asks: [], stops: 0, at: 200 as EpochMs, ...more }, "now"),
+			T.told(team, id(seat), { now, quiet: true, asks: [], stops: 0, at: 200 as EpochMs, ...more }, "now"),
 		sent: (seat: string) => T.woken(team, { work: last(seat).n, attempt: last(seat).attempt }, "now"),
 		waits: () =>
 			team.events
@@ -168,7 +172,7 @@ describe("who calls", () => {
 	it("does what its role may, and nothing with another's work", () => {
 		const t = atWork();
 		assert.deepEqual(t.does("a", "assign", { steps: [t.step("b")], next: null }), { refused: "not-the-facilitator" });
-		assert.deepEqual(t.does("a", "finish", { first: 9, input: 7, outcome: "complete" }), {
+		assert.deepEqual(t.does("a", "finish", { first: 9, outcome: "complete" }), {
 			refused: "not-the-facilitator",
 		});
 		assert.deepEqual(t.does("b", "submit", { work: 2, attempt: 1, result: "Forged" }), { refused: "not-yours" });
@@ -718,7 +722,8 @@ describe("a right someone lost", () => {
 		const early = made();
 		T.go(early.team, "The goal.");
 		T.said(early.team, PAT, 12, "Wait");
-		assert.deepEqual(early.claim(T.FACILITATOR).goal, "The goal.\nPat: Wait");
+		const { goal, brief, said } = early.claim(T.FACILITATOR);
+		assert.deepEqual([goal, brief, said], ["The goal.", "The goal.\nPat: Wait", []]);
 		T.said(early.team, SAM, 13, "And?");
 		early.claim(T.FACILITATOR);
 		assert.deepEqual([early.all()[0], T.speakers(early.team, null)], ["facilitator seen", [SAM, PAT]]);
@@ -728,7 +733,7 @@ describe("a right someone lost", () => {
 		talk.claim(T.FACILITATOR);
 		T.said(talk.team, SAM, 13, "And?");
 		talk.claim(T.FACILITATOR);
-		assert.deepEqual([talk.last(T.FACILITATOR).authors, T.speakers(talk.team, null)], [[SAM], [SAM, PAT]]);
+		assert.deepEqual([talk.last(T.FACILITATOR).authors, T.speakers(talk.team, null)], [[], [SAM, PAT]]);
 		assert.deepEqual(T.speakers(t.team, id("a")), [SAM]);
 		assert.deepEqual(T.speakers(t.team, null), [SAM, PAT]);
 		T.pauseFor(t.team, [lostBy(PAT)]);
@@ -783,7 +788,7 @@ describe("a right someone lost", () => {
 describe("the facilitator", () => {
 	for (const [act, args] of [
 		["assign", { steps: [{ seat: "a", purpose: "", brief: "", check: "", required: false }], next: null }],
-		["finish", { first: 9, input: 7, outcome: "complete" }],
+		["finish", { first: 9, outcome: "complete" }],
 	] as const)
 		it(`may not ${act} without the rights, before the recheck, while paused or once it is over`, () => {
 			for (const [why, options, change] of [
@@ -808,8 +813,9 @@ describe("a finish", () => {
 		return t;
 	};
 	for (const [why, change, more] of [
-		["newer-input", () => {}, { input: 0 }],
-		["open-decision", (t) => T.attend(t.team, "decision", T.FACILITATOR), {}],
+		["newer-input", (t) => T.said(t.team, PAT, 12, "Wait"), {}],
+		["open-question", (t) => t.ask(), {}],
+		["nothing-claimed", (t) => (t.team.works = []), {}],
 		["work-open", (t) => t.assign([t.step("a")]), {}],
 		["work-open", (t) => (t.assign([t.step("a")]), t.claim("a"), t.tell("a", "idle", { stops: 1 })), {}],
 		[
@@ -905,6 +911,149 @@ describe("a finish", () => {
 		});
 });
 
+describe("a question", () => {
+	it("is the facilitator's, one at a time, and its first answer counts, once, with who gave it", () => {
+		const t = begun();
+		assert.deepEqual(t.does("a", "ask", { text: "?", recommendation: "", options: [] }), {
+			refused: "not-the-facilitator",
+		});
+		assert.deepEqual(t.ask(["Left", "Right"]), { id: 1 });
+		assert.deepEqual(t.ask(), { refused: "open-question" });
+		assert.deepEqual(T.deaf(t.team, 1, { id: 1, option: "3" })?.refused, "no-such-option");
+		assert.equal(T.deaf(t.team, 1, { id: 2, option: "" })?.refused, "no-such-question");
+		assert.equal(T.deaf(t.team, 1, { id: 1, option: "2" }), undefined);
+		// Somebody who writes something else leaves it open.
+		T.said(t.team, PAT, 11, "Hurry");
+		assert.equal(t.team.questions[0]!.state, "open");
+		T.said(t.team, PAT, 12, "Right", { id: 1, option: "2" });
+		assert.deepEqual(T.deaf(t.team, 1, { id: 1, option: "1" }), { refused: "answered", who: "Pat" });
+		const { state, answeredBy, option, answer } = t.team.questions[0]!;
+		assert.deepEqual([state, answeredBy, option, answer], ["answered", PAT, "2", 12]);
+		assert.equal(t.team.wakes.length, 1);
+		assert.equal(t.claim(T.FACILITATOR).brief, "Pat: Hurry\nPat answered “Which?”: Right");
+		assert.deepEqual(t.ask(), { id: 2 });
+	});
+
+	it("goes on being open while members work, and ends with the team", () => {
+		const t = begun();
+		t.assign([t.step("a")]);
+		t.ask();
+		t.claim("a");
+		t.submit("a");
+		assert.equal(t.claim(T.FACILITATOR).given.length, 1);
+		assert.deepEqual([t.team.questions[0]!.state, t.finish()], ["open", { refused: "open-question" }]);
+		T.cancel(t.team, SAM);
+		assert.equal(t.team.questions[0]!.state, "closed");
+	});
+});
+
+describe("work that is claimed as its seat's turn ends", () => {
+	const idle = (t: Made, seat: string, at = 200) => t.tell(seat, "idle", { at: at as EpochMs });
+	it("is reminded of once, then a person sees it, whose look has it woken anew", () => {
+		const t = atWork();
+		t.claim("a");
+		idle(t, "a", 99);
+		assert.deepEqual(t.wakes(), [], "told before it claimed");
+		idle(t, "a");
+		idle(t, "a");
+		assert.deepEqual([t.wakes(), t.waits(), t.team.team.reminders], [["2:1 ready"], [], 1]);
+		t.sent("a");
+		assert.equal(t.claim("a").duplicate, true);
+		idle(t, "a");
+		assert.deepEqual([t.wakes(), t.waits()], [[], ["no-result a"]]);
+		T.resume(t.team, SAM, "starter", []);
+		assert.deepEqual(t.wakes(), [], "it is somebody's to look at");
+		T.review(t.team, "a", SAM, "writer", WORLD);
+		assert.deepEqual([t.wakes(), t.waits()], [["2:2 ready"], []]);
+	});
+
+	it("is reminded of again after somebody looked while it was at something", () => {
+		const t = atWork();
+		t.claim("a");
+		t.last("a").remindedAt = 1 as EpochMs;
+		idle(t, "a");
+		t.tell("a", "running");
+		assert.deepEqual(t.waits(), ["no-result a"]);
+		T.review(t.team, "a", SAM, "writer", WORLD);
+		assert.deepEqual(t.wakes(), []);
+		idle(t, "a");
+		assert.deepEqual([t.wakes(), t.waits()], [["2:1 ready"], []]);
+	});
+
+	it("is the facilitator's only if nothing else brings it on: work it gave out, its question, its answer", () => {
+		for (const act of [(t: Made) => t.assign([t.step("a")]), (t: Made) => t.ask(), (t: Made) => t.finish()]) {
+			const t = begun();
+			act(t);
+			idle(t, T.FACILITATOR);
+			assert.deepEqual([t.last(T.FACILITATOR).remindedAt, t.waits()], [0, []]);
+		}
+		const t = begun();
+		idle(t, T.FACILITATOR);
+		assert.deepEqual(t.wakes(), ["1:1 ready"]);
+	});
+
+	it("and whose reminder is still to go when the team has to wait is woken for anew, not reminded", () => {
+		const t = atWork();
+		t.claim("a");
+		idle(t, "a");
+		T.pause(t.team, SAM);
+		assert.deepEqual([t.claim("a"), t.wakes()], [{ refused: "paused" }, []]);
+		T.resume(t.team, SAM, "starter", []);
+		assert.deepEqual(t.wakes(), ["2:2 ready"]);
+	});
+
+	it("while the team is paused is woken for as it goes on", () => {
+		const t = atWork();
+		t.claim("a");
+		T.pause(t.team, SAM);
+		idle(t, "a");
+		assert.deepEqual(t.wakes(), []);
+		T.resume(t.team, SAM, "starter", []);
+		assert.deepEqual(t.wakes(), ["2:2 ready"]);
+	});
+});
+
+describe("an answer that wasn't confirmed", () => {
+	const MAINS = { [id(T.FACILITATOR)]: "1", [id("a")]: "1", [id("b")]: "1" };
+	const unconfirmed = () => {
+		const t = begun();
+		t.finish();
+		t.answered({ whole: false });
+		assert.deepEqual([t.team.team.outcome, t.waits()], ["unconfirmed", ["answer-unconfirmed facilitator"]]);
+		return t;
+	};
+	it("takes nothing more, until somebody has the team look and finish again", () => {
+		const t = unconfirmed();
+		t.tell(T.FACILITATOR, "idle");
+		assert.deepEqual([t.all(), t.wakes()], [["facilitator seen"], []], "and nobody is reminded");
+		assert.equal(T.deaf(t.team, 1, null)?.refused, "over");
+		assert.deepEqual(T.reopen(t.team, PAT, MAINS, { ...WORLD, boot: "later" }), { done: true });
+		assert.deepEqual([t.team.team.outcome, t.team.team.finish, t.waits()], ["none", null, []]);
+		const later = { world: { boot: "later" } };
+		assert.match(t.claim(T.FACILITATOR, later).brief, /couldn't be posted/);
+		assert.deepEqual(t.finish("complete", { first: 20 }, later), { state: "accepted" });
+		assert.deepEqual(t.answered({ first: 9 }, later), { state: "none" });
+		assert.equal(t.answered({ first: 20 }, later).state, "posted");
+		assert.deepEqual(T.reopen(t.team, PAT, MAINS, WORLD), { refused: "over" });
+	});
+
+	it("leaves a worker that is there as it is, on the same server", () => {
+		const t = unconfirmed();
+		T.installed(t.team, id(T.FACILITATOR), "w1");
+		T.reopen(t.team, PAT, MAINS, WORLD);
+		assert.equal(t.team.seats[0]!.readyOn, "w1");
+	});
+
+	it("isn't looked at again without the rights, and what holds its seat still does, but a Stop", () => {
+		const t = unconfirmed();
+		assert.deepEqual(T.reopen(t.team, PAT, MAINS, { ...WORLD, lost: [lostBy(SAM)] }), { refused: "right-lost" });
+		assert.equal(t.team.team.outcome, "unconfirmed");
+		T.attend(t.team, "stopped", T.FACILITATOR);
+		T.reopen(t.team, PAT, MAINS, { ...WORLD, away: [{ seat: "a", why: "archived" }] });
+		assert.deepEqual([t.waits(), t.wakes()], [["seat-archived a"], ["2:1 ready"]]);
+	});
+});
+
 describe("a seat being made", () => {
 	const unmade = () => {
 		const t = made();
@@ -994,6 +1143,15 @@ it("a worker that is gone is started again for what is under way, and else its s
 	assert.deepEqual([T.workerGone(t.team, id("a"), "w1"), t.team.seats[1]!.now], [false, "idle"]);
 });
 
+it("a seat that is idle for a moment, as before a wake begins its turn, leaves nothing lying; one that ends so does", () => {
+	const t = atWork();
+	t.sent("a");
+	t.tell("a", "idle", { quiet: false });
+	assert.deepEqual(t.waits(), []);
+	T.workerGone(t.team, id("a"), "");
+	assert.deepEqual(t.waits(), ["unclaimed a"]);
+});
+
 it("a cancel ends all that is open, once, and a seat counts as stopped only once it is idle", () => {
 	const t = begun();
 	t.assign([t.step("a")], t.step("b"));
@@ -1001,7 +1159,7 @@ it("a cancel ends all that is open, once, and a seat counts as stopped only once
 	assert.deepEqual(T.cancel(t.team, SAM), { done: true });
 	assert.deepEqual([t.all().slice(1), t.wakes(), t.team.team.endedBy], [["a cancelled", "b cancelled"], [], SAM]);
 	assert.deepEqual(T.cancel(t.team, PAT), { refused: "over" });
-	assert.deepEqual(T.said(t.team, PAT, 12, "Hello?"), { refused: "over" });
+	assert.deepEqual(T.deaf(t.team, 1, null), { refused: "over", who: "" });
 	T.unstopped(t.team, [{ seat: "a", who: "scout" }]);
 	t.tell("a", "running");
 	assert.deepEqual(t.waits(), ["stop-unconfirmed a scout"]);
