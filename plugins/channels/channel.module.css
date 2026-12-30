@@ -48,6 +48,14 @@
 	text-align: center;
 }
 
+/* The choice of whom a message in a team's thread is for, and what that means. */
+.directed {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+}
+
 /* Whom a reply reaches, over its field. Its room is kept while that isn't known, so that nothing jumps. */
 .reaches {
 	min-block-size: 1lh;

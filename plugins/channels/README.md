@@ -39,6 +39,21 @@ You need to be an Editor in the project.
   asks once. Then it goes out in your name, to the session or as a new thread. Only the first press counts, and the
   buttons expire when the work goes on.
 
+## Have a team work on it
+
+Name two or three handles in one message, in a channel of a project: they work on it together, led by a facilitator that
+comes with them. The line over the field says so before you send.
+
+- **Follow it:** one card on your message says where it stands, and **Sessions** leads to each session.
+- **Answer:** a question comes at the end of the thread. Press an answer, or write your own.
+- **Write to it:** in its thread choose **Team** or **People here**.
+- **Pause, Resume, End team:** for whoever started it, and the channel's Editors.
+- **The answer** comes into the thread once. If something wasn't checked, it says what, above its words.
+
+A team takes a place for each of its sessions, the facilitator's too, so a channel has room for one unless you raise the
+limit in Settings. The facilitator uses the model new sessions in the project get. Teams need a project whose new
+sessions are shared, and a channel that doesn't get answers as links alone.
+
 ## Between the thread and its session
 
 - **From the thread:** **Open in its session** under an answer opens the session at that answer.

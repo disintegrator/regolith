@@ -208,8 +208,11 @@ it("a person is told of every session of a team by the same rules, and one that 
 		(await r.asServer(async (ctx) => (await ctx.get(ChannelStore, {})).team(thread, ctx))) as Team;
 	let team = await look();
 	// The list knows it by the place it lay in, before the plugin is told that it was removed.
-	for (const limit = Date.now() + 3000; team.seats.every(({ setup }) => setup !== "gone"); team = await look())
+	for (const limit = Date.now() + 3000; team.seats.every(({ setup }) => setup !== "gone"); team = await look()) {
 		assert.ok(Date.now() < limit, "timed out waiting for the seat to be gone");
+		// Without a pause the server, which runs here too, gets no turn.
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
 	assert.deepEqual(Object.fromEntries(team.seats.map(({ seat, setup }) => [seat, setup])), {
 		[FACILITATOR]: "made",
 		h: "gone",

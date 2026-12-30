@@ -6,12 +6,13 @@ import { ErrorLine, type Held, useAction, useMessages } from "@earendil-works/pi
 import { TranscriptColumn, TranscriptDock } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, type RefObject, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import styles from "./channel.module.css";
-import type { ChannelId, ChannelKind, Message, RunCard } from "./contract.ts";
+import type { ChannelId, ChannelKind, Message, Question, RunCard, TeamCard } from "./contract.ts";
 import { MessageList, type MessageListHandle } from "./message-list.tsx";
 import { keyOf, numberOf } from "./message-row.tsx";
 import { messages } from "./messages.ts";
 import { ReplyComposer } from "./reply-composer.tsx";
 import type { Retry } from "./run-card.tsx";
+import type { Steer } from "./team-panel.tsx";
 
 /** A channel as it is held for what may be done in it; what it says is held by each level. */
 type HeldChannel = Held<(typeof ChannelKind)["contract"], readonly []>;
@@ -27,6 +28,21 @@ export type ChannelSeen = {
 export function useRetry(held: HeldChannel): Retry | undefined {
 	const { write } = held.can;
 	return useMemo(() => write && ((root, ctx) => write.tryAgain({ root }, ctx)), [write]);
+}
+
+/** What the reader may do with the channel's teams. */
+export function useSteer(held: HeldChannel): Steer | undefined {
+	const { read, write, manage } = held.can;
+	const manages = manage !== undefined;
+	return useMemo(
+		() =>
+			read && {
+				hold: (root, how, ctx) => read.holdTeam({ root, how }, ctx),
+				goOn: write && ((root, id, ctx) => write.goOnTeam({ root, ...(id === undefined ? {} : { id }) }, ctx)),
+				manages,
+			},
+		[manages, read, write],
+	);
 }
 
 export type Rows<Row> = { readonly rows: readonly Row[]; readonly moreAfter: boolean };
@@ -52,6 +68,8 @@ export function Conversation<Row extends Message>({
 	placeholder,
 	markError,
 	run: work,
+	team,
+	question,
 	list,
 }: ChannelSeen & {
 	/** Whose thread this is; 0: the top level. */
@@ -73,6 +91,9 @@ export function Conversation<Row extends Message>({
 	readonly markError: string | undefined;
 	/** The work of the thread, which a reply can go to. */
 	readonly run?: RunCard | undefined;
+	/** The team of the thread, and the question it waits for an answer to. */
+	readonly team?: TeamCard | undefined;
+	readonly question?: Question | undefined;
 	readonly list: RefObject<MessageListHandle | null>;
 }) {
 	const { t } = useMessages(messages);
@@ -150,9 +171,12 @@ export function Conversation<Row extends Message>({
 						channel={thing}
 						onSent={() => list.current?.toEnd()}
 						placeholder={placeholder}
-						post={(parts, ctx) => write.post({ root, parts, audience: "everyone" }, ctx)}
+						lookup={(requestId, ctx) => write.lookup({ requestId }, ctx)}
+						post={(parts, ctx, more) => write.post({ root, parts, audience: "everyone", ...more }, ctx)}
+						question={question}
 						root={root}
 						run={work}
+						team={team}
 						workspace={workspace}
 					/>
 				) : (

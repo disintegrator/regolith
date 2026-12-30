@@ -23,7 +23,7 @@ Channels are things in a project or in Global, shown in the Coding app, where pe
 
 ## 1. The code
 
-- **Contract and stored shapes:** `contract.ts`, `own.ts` (between worker and server), `tables.ts`, `settings.ts`, `handles.ts`. `store.ts` owns every table; `run-rows.ts`, `action-rows.ts`, `team-rows.ts` and `sends.ts` are the steps of its transactions. `team-tables.ts`, `team-rules.ts`, `team-starting.ts` (what it needs of Pi Roam is in `team-kickoff.ts`), `team-keeper.ts`, `team-waking.ts`, `team-looking.ts`, `team-desk.ts`, `team-own.ts`, `team-posting.ts`, `team-card.ts`, `team-worker.ts`, `seat-guide.ts` and `facilitator-brief.ts` are for work by several sessions, which nothing starts yet.
+- **Contract and stored shapes:** `contract.ts`, `own.ts` (between worker and server), `tables.ts`, `settings.ts`, `handles.ts`. `store.ts` owns every table; `run-rows.ts`, `action-rows.ts`, `team-rows.ts` and `sends.ts` are the steps of its transactions. `team-tables.ts`, `team-rules.ts`, `team-starting.ts` (what it needs of Pi Roam is in `team-kickoff.ts`), `team-keeper.ts`, `team-waking.ts`, `team-looking.ts`, `team-desk.ts`, `team-own.ts`, `team-posting.ts`, `team-card.ts`, `team-worker.ts`, `seat-guide.ts` and `facilitator-brief.ts` are for work by several sessions.
 - **A post and what it starts:** `posting.ts`, `starting.ts`, `pressing.ts`; what they need of Pi Roam is in `channel-log.ts` and `kickoff.ts`.
 - **The server's own work:** `mailroom.ts` and `delivering.ts` (messages to sessions), `keeper.ts`, `following.ts` and `standing.ts` (where a run stands), `transcript.ts`, `answers.ts` and `telling.ts` (what the thread gets), `origins.ts` (which sessions came from channels).
 - **The worker:** `worker.ts`, `watching.ts` (what it tells), `agent-tools.ts`. What agents read and may write: `agent-text.ts`, `reading.ts`, `wording.ts`, `offering.ts`, `allowance.ts`.
@@ -89,7 +89,7 @@ Names are stored, so changing one takes a migration.
 - `author`: `person:<id>` or `agent:<session>`, so an id is its author's own. `payload`, a digest of all that was sent.
 - `n`: the message; `0`: somebody was told that it never came. `at`. Rows stay as long as their channel.
 
-**`teams`**, **`team-seats`**, **`team-works`**, **`team-texts`**, **`team-wakes`**, **`team-events`**, **`team-questions`**, **`team-said`**, **`team-cards`** and **`missing-checks`** are tables of work by several sessions in one thread. Nothing in the product starts such work yet: no contract, tool or page leads there. What each holds is said in `team-tables.ts`, the rules are `team-rules.ts`, and `team-rows.ts` has the steps of the store's transactions. What already holds of them:
+**`teams`**, **`team-seats`**, **`team-works`**, **`team-texts`**, **`team-wakes`**, **`team-events`**, **`team-questions`**, **`team-said`**, **`team-cards`** and **`missing-checks`** are tables of work by several sessions in one thread. A post that says so starts it (`to`, section 4). What each holds is said in `team-tables.ts`, the rules are `team-rules.ts`, and `team-rows.ts` has the steps of the store's transactions. What already holds of them:
 
 - A thread has a run or a team, decided in one transaction, and never the other after it.
 - Every seat of a team that isn't over counts under the cap, also one that has no session yet and those of a paused team. A team gets all its places at once, or none.
@@ -137,9 +137,10 @@ Editors make one, and the add sheet asks for its name (`channel-make.tsx`): with
 - `post({ root, parts, audience, requestId })` answers the message's `n`. A person's is always for `everyone`. More than 30,000 bytes are refused, for a page of a list carries whole messages.
 - `tryAgain({ root })` begins a run that could not start again. Only the author of its message may, since it goes out in their name. (Pi Roam keeps the name `retry`.)
 - `press({ n, action, requestId })` answers where the text went, `{ root, n }`. People only, as `tryAgain`: agents have the tick, and each method checks.
-- `requestId` is the caller's own name for a post or a press, new for each, and may be left out. The same again is the post there is: it answers the first number and does nothing more, whatever has changed since, but the caller still needs Write. The same id with other content is refused. A refused post keeps none. Our page sends none yet.
+- `requestId` is the caller's own name for a post or a press, new for each, and may be left out. The same again is the post there is: it answers the first number and does nothing more, whatever has changed since, but the caller still needs Write. The same id with other content is refused. A refused post keeps none. Our page sends one with each.
 - `lookup({ requestId })` answers the `n` the caller's post became, or null: it never came. That is final, so one still on its way is refused when it arrives.
 - `post` also takes `to`, whom a message in a team's thread is for: `team`, with the goal its author saw it at, or `people`; and `answers`, the open question it answers. Without them a post is what it always was. For people alone, handles are stored as plain names and wake nobody. For the team, a handle outside it, a goal that is over and an author who may not send to each of its sessions are refused, and the message and the team's input are one transaction.
+- A post `to` start names the handles its author was shown; others than it mentions are refused, so nobody starts a team unawares. `holdTeam({ root, how })` pauses or ends a team, for who started it, with Read alone too, and the channel's managers. `goOnTeam({ root, id })` has it go on after a pause, after what `id` of its card says, or where a session couldn't be made.
 - `answer({ root, goal, question, option, requestId })` presses an option of a team's question. The first answer counts, by a press or in words.
 - `teams` are the cards of teams beside `runs`, and `Thread` has `team` and `questions` of its own. A card is worked out from the team's record as that changes (`team-card.ts`) and has codes for reasons; briefs, results, why somebody is blocked, instructions, sessions and Pi's own error texts aren't in it.
 - **Version 2** of the contract brought these; a page of version 1 is served as before, each post one of its own.
@@ -385,6 +386,19 @@ A message carries no mentions to the agent: a document named in it arrives as it
 **A session is removed:** its run, or its seat in a team, is `gone`, its facts, its outbox rows and its open buttons end, and the thread stays. **A channel is deleted:** its rows go from every table. A write to a run changes only one that is still there, so nothing comes back to a channel deleted meanwhile.
 
 ## 11. Known limits
+
+**What teams don't have yet**
+
+- News of a seat that has been silent for long, and the server looking after it by itself.
+- Another session in a seat's place, and another goal for a team that is over.
+- A view of a team's details, its objections and what was set aside; reasons for a member that wasn't asked.
+- Teams in the sidebar's count of what waits for a person.
+- What was said in a thread before a team started there isn't given to it.
+- A draft keeps neither whom it was for nor the id of a post that wasn't confirmed over a reload.
+- Its seats still have the tools every agent has to read and post in channels; they are only told not to post themselves.
+- `configure` lets a channel change to links alone while a team works there: its answer is then posted as a link.
+- A line in the thread when a team ends or fails: only its card says so.
+- **Not tried with real sessions:** inputs that still wait in a seat's queue, other agents and plugins as those who write to it, new instructions during its work, an elevation that shuts its sponsor out, and a run that ends in a round of tools after `finish`.
 
 **What the card can't know**
 

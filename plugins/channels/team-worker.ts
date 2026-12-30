@@ -48,6 +48,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { StopsDoc } from "@earendil-works/pi-roam/v1/worker/sessions";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { fromRoam, runRoam } from "../../shared/roam.ts";
 import { valuesOf } from "../../shared/watching.ts";
@@ -396,7 +397,12 @@ export function serveTeamWorker(host: FacetHost<PiRoamPrincipal>): void {
 			// An idle seat says so once more after a while: until then a wake may have come that hasn't begun its turn.
 			Stream.switchMap(([{ open, active }]) => {
 				const tell = (quiet: boolean) =>
-					Stream.fromEffect(fromRoam((ctx) => told(open, active, quiet, mine, requests, ctx)));
+					Stream.fromEffect(
+						// One that fails is no reason to tell nothing any more.
+						fromRoam((ctx) => told(open, active, quiet, mine, requests, ctx)).pipe(
+							Effect.retry({ times: 3, schedule: Schedule.spaced(AGAIN_MS[0]!) }),
+						),
+					);
 				const later = Stream.fromEffect(Effect.sleep(QUIET_MS)).pipe(Stream.flatMap(() => tell(true)));
 				return active ? tell(false) : Stream.concat(tell(false), later);
 			}),

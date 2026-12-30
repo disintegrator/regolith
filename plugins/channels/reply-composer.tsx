@@ -1,7 +1,7 @@
 // The composer of a channel's top level or of one of its threads. In a thread with work it starts with the work's handle,
 // and says over the field, before anything is sent, whether a reply goes to the session or is talk among people. That
 // part lives in the composer's own header, from where it reads what is written.
-import { Composer } from "@earendil-works/elanor-react";
+import { Composer, SegmentedControl } from "@earendil-works/elanor-react";
 import type { Context, SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
@@ -15,10 +15,20 @@ import {
 import * as Predicate from "effect/Predicate";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styles from "./channel.module.css";
-import { type ChannelId, HandleMention, type RunCard, takesReplies } from "./contract.ts";
+import {
+	type ChannelId,
+	HandleMention,
+	type Question,
+	type RunCard,
+	takesReplies,
+	type TeamCard,
+	type To,
+} from "./contract.ts";
 import { useHome } from "./home.ts";
 import { messages } from "./messages.ts";
 import { asPeople, ComposingContext } from "./people-mention.tsx";
+import { safeSender } from "./safe-send.ts";
+import { isGoing } from "./team-standing.ts";
 import { asPlaces, placeOf, useStartable } from "./project-mention.tsx";
 
 /** Files are left out: outside a session the composer keeps them for one the message would start. */
@@ -29,8 +39,11 @@ export function ReplyComposer({
 	channel,
 	root,
 	run,
+	team,
+	question,
 	placeholder,
 	post,
+	lookup,
 	onSent,
 }: {
 	readonly workspace: WorkspaceId;
@@ -40,7 +53,13 @@ export function ReplyComposer({
 	/** The work of the thread. */
 	readonly run: RunCard | undefined;
 	readonly placeholder: string;
-	readonly post: (parts: SendPart[], ctx: Context) => Promise<unknown>;
+	/** The team of the thread, and its open question. */
+	readonly team?: TeamCard | undefined;
+	readonly question?: Question | undefined;
+	/** `more`: whom it is for, and the id it is known by. */
+	readonly post: (parts: SendPart[], ctx: Context, more: More) => Promise<unknown>;
+	/** Whether the post of that id came: its number, or null for never. */
+	readonly lookup?: ((requestId: string, ctx: Context) => Promise<number | null>) | undefined;
 	readonly onSent: () => void;
 }) {
 	const composing = useMemo(() => ({ workspace, channel }), [workspace, channel]);
@@ -54,15 +73,67 @@ export function ReplyComposer({
 	const takes = run !== undefined && takesReplies(run);
 	// The same element while nothing in it changes: a new one draws the whole composer again.
 	const isGlobal = useHome(workspace, channel)?.isGlobal === true;
+	const { t } = useMessages(messages);
+	const [safely] = useState(() => safeSender());
+	/** The handles the line over the field named last, by their ids: what the writer knows they start. */
+	const shown = useRef("");
+	const onShown = useCallback((handles: string) => void (shown.current = handles), []);
+	const [toTeam, setToTeam] = useState(true);
+	const startsTeam = handle === undefined && team === undefined && !isGlobal;
+	const taking = team !== undefined && isGoing(team);
 	const header = useMemo(
 		() =>
-			handle !== undefined ? (
+			team !== undefined ? (
+				taking ? (
+					<ToTeam {...{ toTeam, setToTeam }} asks={question !== undefined} />
+				) : (
+					<p className={styles.reaches} role="status">
+						{t("teamOverHere")}
+					</p>
+				)
+			) : startsTeam ? (
+				<StartsTeam inThread={root !== 0} onShown={onShown} />
+			) : handle !== undefined ? (
 				<ReplyTo {...{ workspace, handle, name, session, takes, sent, clear }} />
 			) : isGlobal ? (
 				<StartsIn />
 			) : undefined,
-		[clear, handle, isGlobal, name, sent, session, takes, workspace],
+		[
+			clear,
+			handle,
+			isGlobal,
+			name,
+			onShown,
+			question,
+			root,
+			sent,
+			session,
+			startsTeam,
+			t,
+			taking,
+			takes,
+			team,
+			toTeam,
+			workspace,
+		],
 	);
+	/** Whom a message is for. It throws what the writer has to read first. */
+	const forWhom = (parts: readonly SendPart[]): More => {
+		if (team !== undefined) {
+			if (!taking || !toTeam) return { to: { kind: "people" } };
+			const answers = question === undefined ? {} : { answers: question.id };
+			return { to: { kind: "team", goal: team.goal }, ...answers };
+		}
+		const handles = handlesOf(parts);
+		if (!startsTeam || handles.size < 2) return {};
+		const key = keyOf(handles);
+		if (shown.current !== key) {
+			// Typed names become handles only as they are sent. Said now, the next Send means it.
+			shown.current = key;
+			throw new Error(t("nowATeam", namesOf(handles)));
+		}
+		return { to: { kind: "start", handles: [...handles.keys()] } };
+	};
 	return (
 		<ComposingContext value={composing}>
 			<MessageComposer
@@ -70,8 +141,17 @@ export function ReplyComposer({
 				header={header}
 				placeholder={placeholder}
 				ref={composer}
-				send={async (parts, _how, ctx) => {
-					await post(asPlaces(asPeople(parts)), ctx);
+				send={async (written, _how, ctx) => {
+					const parts = asPlaces(asPeople(written));
+					const more = forWhom(parts);
+					const key = JSON.stringify([parts, more]);
+					await safely(
+						key,
+						(requestId) => post(parts, ctx, { ...more, requestId }),
+						lookup && ((id) => lookup(id, ctx)),
+						{ never: t("notSent"), unsure: t("sentUnsure"), earlier: t("earlierSent") },
+					);
+					setToTeam(true);
 					setSent((before) => before + 1);
 					onSent();
 				}}
@@ -82,8 +162,104 @@ export function ReplyComposer({
 	);
 }
 
+/** What a post says beside its words. */
+export type More = {
+	readonly to?: To | undefined;
+	readonly answers?: number | undefined;
+	readonly requestId?: string | undefined;
+};
+
+/** The handles named, each once: the name of each by its id. */
+function handlesOf(written: Written): ReadonlyMap<string, string> {
+	const found = new Map<string, string>();
+	for (const each of written) {
+		if (Predicate.isString(each) || !isHandle(each)) continue;
+		const { thing } = each.subject as { readonly thing?: unknown };
+		if (Predicate.isString(thing)) found.set(thing, each.label ?? "");
+	}
+	return found;
+}
+const keyOf = (handles: ReadonlyMap<string, string>) => [...handles.keys()].toSorted().join(" ");
+const LIST = new Intl.ListFormat("en", { type: "conjunction" });
+const namesOf = (handles: ReadonlyMap<string, string>) =>
+	LIST.format([...handles.values()].map((name) => `@${name}`).toSorted());
+
+/**
+ * Where nothing works yet: that a message with two or three handles starts a team, before it is sent. `onShown` is
+ * told the handles it names, which are kept once the field is empty.
+ */
+function StartsTeam({
+	inThread,
+	onShown,
+}: {
+	readonly inThread: boolean;
+	readonly onShown: (handles: string) => void;
+}) {
+	const { t } = useMessages(messages);
+	// A text, so that the line is drawn anew only as its handles change.
+	const named = Composer.useValue<MentionChip, string>((value) => JSON.stringify([...handlesOf(value)]));
+	const handles = useMemo(() => new Map(JSON.parse(named) as [string, string][]), [named]);
+	useEffect(() => {
+		if (handles.size > 1) onShown(keyOf(handles));
+	}, [handles, onShown]);
+	const says =
+		handles.size > 3
+			? t("tooManyForTeam")
+			: handles.size > 1
+				? t(inThread ? "sendToTeamInThread" : "sendToTeam", namesOf(handles))
+				: "";
+	return says === "" ? null : (
+		<p className={styles.reaches} data-starts-team={handles.size} role="status">
+			{says}
+		</p>
+	);
+}
+
+/** In a team's thread: whom the message is for, the team unless the writer says otherwise. */
+function ToTeam({
+	toTeam,
+	setToTeam,
+	asks,
+}: {
+	readonly toTeam: boolean;
+	readonly setToTeam: (toTeam: boolean) => void;
+	/** It waits for an answer. */
+	readonly asks: boolean;
+}) {
+	const { t } = useMessages(messages);
+	const names = Composer.useValue<MentionChip, string>((value) => namesOf(handlesOf(value)));
+	return (
+		<div className={styles.directed}>
+			<SegmentedControl.Root
+				aria-label={t("sendTo")}
+				density="compact"
+				onValueChange={([value]) => {
+					// The one that is pressed again stays.
+					if (value !== undefined) setToTeam(value === "team");
+				}}
+				value={[toTeam ? "team" : "people"]}
+			>
+				<SegmentedControl.Item value="team">{t("toTeam")}</SegmentedControl.Item>
+				<SegmentedControl.Item value="people">{t("toPeople")}</SegmentedControl.Item>
+			</SegmentedControl.Root>
+			<p className={styles.reaches} data-to-team={toTeam ? "team" : "people"} role="status">
+				{!toTeam
+					? t("onlyPeopleRead")
+					: asks
+						? t("answersTeam")
+						: names === ""
+							? t("goesToTeam")
+							: t("goesToTeamFor", names)}
+			</p>
+		</div>
+	);
+}
+
 /** What is written: words, and chips, of which only mentions have a type. */
-type Written = readonly (string | { readonly kind: string; readonly type?: string; readonly subject?: unknown })[];
+type Written = readonly (
+	| string
+	| { readonly kind: string; readonly type?: string; readonly label?: string; readonly subject?: unknown }
+)[];
 
 /**
  * In a Global channel, once a handle is there: that the work needs one project to start in, and that everyone reads which.

@@ -36,11 +36,11 @@
 	block-size: var(--semantic-dimension-size-x-small);
 }
 
-.card[data-run="needs-you"] .icon {
+.card:is([data-run="needs-you"], [data-team="needs-you"]) .icon {
 	color: var(--semantic-color-icon-information);
 }
 
-.card:is([data-run="failed"], [data-run="could-not-start"]) .icon {
+.card:is([data-run="failed"], [data-run="could-not-start"], [data-team="failed"], [data-team="could-not-start"]) .icon {
 	color: var(--semantic-color-icon-negative);
 }
 
@@ -48,7 +48,7 @@
 	flex: none;
 }
 
-.card:is([data-run="needs-you"], [data-run="failed"], [data-run="could-not-start"]) .standing {
+.card:is([data-run="needs-you"], [data-run="failed"], [data-run="could-not-start"], [data-team]) .standing {
 	color: var(--semantic-color-text-primary);
 	font-weight: var(--semantic-font-weight-ui-selected);
 }
@@ -63,4 +63,27 @@
 .detail {
 	margin: 0;
 	overflow-wrap: anywhere;
+}
+
+/* Of a team: all its members, on as many lines as they take. */
+.members {
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.needs {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+}
+
+.actions:empty {
+	display: none;
 }

@@ -7,12 +7,13 @@ import * as Predicate from "effect/Predicate";
 import { memo, type ReactNode, useMemo } from "react";
 import { Answer, Post } from "./answer.tsx";
 import styles from "./channel.module.css";
-import type { Author, Message, RunCard as Run, TopMessage } from "./contract.ts";
+import type { Author, Message, RunCard as Run, TeamCard, TopMessage } from "./contract.ts";
 import { useMessageTime } from "./message-time.ts";
 import { messages } from "./messages.ts";
 import { NoticeRow } from "./notice.tsx";
 import { type Retry, RunCard } from "./run-card.tsx";
 import { Said } from "./said.tsx";
+import { type Steer, TeamPanel } from "./team-panel.tsx";
 
 /** A message's key in its list. */
 export function keyOf({ n }: Pick<Message, "n">): string {
@@ -45,6 +46,10 @@ export const MessageRow = memo(function MessageRow({
 	onOpen,
 	run,
 	retry,
+	team,
+	steer,
+	question,
+	gap,
 	offered,
 	beside,
 }: {
@@ -60,6 +65,13 @@ export const MessageRow = memo(function MessageRow({
 	/** The work of the thread this message is the first of. */
 	readonly run?: Run | undefined;
 	readonly retry?: Retry | undefined;
+	/** The team of the thread this message is the first of, and what may be done with it. */
+	readonly team?: TeamCard | undefined;
+	readonly steer?: Steer | undefined;
+	/** The question it is, drawn in place of its words. */
+	readonly question?: ReactNode;
+	/** What an answer goes without, over its words. */
+	readonly gap?: ReactNode;
 	/** The buttons under it. */
 	readonly offered?: ReactNode;
 	/** It is shown beside the session of that work. */
@@ -73,7 +85,8 @@ export const MessageRow = memo(function MessageRow({
 	const name = nameOf(author, t("theAgent"), t("thePlugin"));
 	if (notice !== null) return <NoticeRow notice={notice} message={message} shown={shown} />;
 	const own = author.kind === "person" && me?.kind === "person" && author.person === me.person;
-	const grouped = joined && !shown && run === undefined && offered === undefined;
+	const grouped =
+		joined && !shown && run === undefined && team === undefined && offered === undefined && question === undefined;
 	// A short follow-up can do without a second byline. An agent's Markdown can run to pages: keep its handle.
 	const continuation = grouped && author.kind === "person";
 	const sent = <Elanor.Time dateTime={time.dateTime} />;
@@ -121,13 +134,17 @@ export const MessageRow = memo(function MessageRow({
 							{continuation ? sent : null}
 						</div>
 						{run === undefined ? null : <RunCard beside={beside} retry={retry} run={run} />}
+						{team === undefined ? null : <TeamPanel card={team} onOpen={onOpen} steer={steer} />}
 					</Elanor.Bubble>
 					{reply === null ? null : <Elanor.Actions>{reply}</Elanor.Actions>}
 				</>
 			) : (
 				<>
 					{heading}
-					{message.kind === "answer" ? (
+					{gap}
+					{question !== undefined ? (
+						question
+					) : message.kind === "answer" ? (
 						<Answer message={message} />
 					) : author.kind === "agent" && message.parts.every(Predicate.isString) ? (
 						<Post message={message} session={author.session} />

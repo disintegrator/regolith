@@ -1,12 +1,20 @@
 // One thread of a channel: its first message with its card, its replies and their buttons, and a composer. The channel's
 // own view shows it, and the pane beside a session.
-import { Marker } from "@earendil-works/elanor-react";
+import { Marker, Notice } from "@earendil-works/elanor-react";
 import { NotAvailable, useHeld, useMessages, useScreenId } from "@earendil-works/pi-roam/v1/web";
 import { TranscriptColumn } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import styles from "./channel.module.css";
 import { continues } from "./continues.ts";
-import { type Action, type Message, type RunCard, Thread, type TopMessage } from "./contract.ts";
+import {
+	type Action,
+	type Message,
+	type Question,
+	type RunCard,
+	type TeamCard,
+	Thread,
+	type TopMessage,
+} from "./contract.ts";
 import {
 	type ChannelSeen,
 	Conversation,
@@ -15,6 +23,7 @@ import {
 	type More,
 	type Rows,
 	useRetry,
+	useSteer,
 	useVisible,
 } from "./conversation.tsx";
 import { useMarkSeen } from "./mark-seen.ts";
@@ -23,9 +32,11 @@ import { keyOf, MessageRow } from "./message-row.tsx";
 import { messages } from "./messages.ts";
 import { OfferedActions, type Press } from "./offered-actions.tsx";
 import type { Spot } from "./spot-route.ts";
+import { useMissing } from "./team-panel.tsx";
+import { type AnswerIt, TeamQuestion } from "./team-question.tsx";
 import { readByThread, useReading } from "./unread.ts";
 
-const THREAD_READ = ["first", "run", "replies", "actions"] as const;
+const THREAD_READ = ["first", "run", "replies", "actions", "team", "questions"] as const;
 
 export type OpenThreadProps = ChannelSeen & {
 	readonly spot: NonNullable<Spot>;
@@ -58,7 +69,7 @@ export function OpenThread(props: OpenThreadProps) {
 			body = <Failed error={thread.error} />;
 			break;
 		case "ready": {
-			const { first, run, replies, actions } = thread.held.data;
+			const { first, run, replies, actions, team, questions } = thread.held.data;
 			body =
 				first === null ? (
 					<Line>{t("threadGone")}</Line>
@@ -69,7 +80,9 @@ export function OpenThread(props: OpenThreadProps) {
 						first={first}
 						run={run ?? undefined}
 						more={thread.held.plain.more}
+						questions={questions.rows}
 						replies={replies}
+						team={team ?? undefined}
 						screen={screen}
 					/>
 				);
@@ -92,6 +105,8 @@ function ThreadMessages({
 	spot,
 	first,
 	run,
+	team,
+	questions,
 	replies,
 	actions,
 	more,
@@ -101,6 +116,8 @@ function ThreadMessages({
 }: OpenThreadProps & {
 	readonly first: TopMessage;
 	readonly run: RunCard | undefined;
+	readonly team: TeamCard | undefined;
+	readonly questions: readonly Question[];
 	readonly replies: Rows<Message>;
 	readonly actions: readonly Action[];
 	readonly more: More;
@@ -117,6 +134,9 @@ function ThreadMessages({
 			: 0;
 	const markError = useMarkSeen(workspace, thing, seen);
 	const retry = useRetry(held);
+	const steer = useSteer(held);
+	const missing = useMissing();
+	const questionOf = useMemo(() => new Map(questions.map((question) => [question.n, question])), [questions]);
 	const offeredOn = useMemo(
 		() =>
 			Map.groupBy(
@@ -138,9 +158,20 @@ function ThreadMessages({
 			}),
 		[go, spot.root, write],
 	);
+	const answer = useMemo<AnswerIt | undefined>(
+		() =>
+			write &&
+			(async ({ goal, id }, option, ctx) => {
+				await write.answer({ root: spot.root, goal, question: id, option }, ctx);
+				list.current?.toEnd();
+			}),
+		[spot.root, write],
+	);
 	const renderRow = useCallback(
 		(message: Message, previous: Message | undefined) => {
 			const offered = offeredOn.get(message.n);
+			const question = questionOf.get(message.n);
+			const isPartial = team?.outcome === "partial" && team.answerAt === message.n;
 			return (
 				<MessageRow
 					joined={previous !== undefined && !offeredOn.has(previous.n) && continues(previous, message)}
@@ -150,12 +181,21 @@ function ThreadMessages({
 							<OfferedActions channel={thing} actions={offered} press={press} run={run} workspace={workspace} />
 						)
 					}
+					gap={
+						isPartial ? (
+							<Notice.Root live={false} semantic="warning">
+								<Notice.Icon />
+								<Notice.Title data-team-gap="">{`${t("partialAnswer")} ${missing(team) || t("teamPartial")}`}</Notice.Title>
+							</Notice.Root>
+						) : undefined
+					}
+					question={question && <TeamQuestion answer={answer} question={question} />}
 					shown={message.n === spot.n}
 					workspace={workspace}
 				/>
 			);
 		},
-		[offeredOn, press, run, spot.n, thing, workspace],
+		[answer, missing, offeredOn, press, questionOf, run, spot.n, t, team, thing, workspace],
 	);
 	const reveal = useMemo(
 		() => (spot.n === spot.root ? undefined : { key: keyOf(spot), visit: `${screen}/${spot.n}` }),
@@ -171,6 +211,8 @@ function ThreadMessages({
 						retry={retry}
 						run={run}
 						shown={false}
+						steer={steer}
+						team={team}
 						workspace={workspace}
 					/>
 					{first.replies === 0 ? null : (
@@ -193,7 +235,9 @@ function ThreadMessages({
 			renderRow={renderRow}
 			reveal={reveal}
 			root={spot.root}
+			question={questions.find(({ state }) => state === "open")}
 			run={run}
+			team={team}
 			rows={rows}
 			start={null}
 			thing={thing}

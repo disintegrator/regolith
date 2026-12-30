@@ -96,3 +96,22 @@
 .words:focus-visible {
 	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
 }
+
+/* A question of a team's: its words, what it would do, and the answers as buttons. */
+.question {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.asked,
+.recommended {
+	margin: 0;
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+}
+
+.asked {
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
