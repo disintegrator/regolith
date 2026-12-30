@@ -5,7 +5,7 @@ import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context, PI_WORKSPACE, SelectionList, until } from "@earendil-works/pi-roam/v1";
 import { DESKTOP, owner, PHONE, within } from "@earendil-works/pi-roam/v1/testing";
 import { ChannelKind, ChannelsBelow, ReadUpTo } from "../contract.ts";
-import { dotted, FIELD, GROUP, inView, is, isNot, LIST, message, numbers, topOf } from "./page.ts";
+import { dotted, FIELD, GROUP, inView, is, isNot, LIST, message, numbers, topOf, written } from "./page.ts";
 import { picture, sharedPage } from "./shared-page.ts";
 
 const onDesktop = sharedPage({ as: owner, viewport: DESKTOP });
@@ -207,10 +207,10 @@ it("asks for a channel's name when it is made from its project's menu", async ()
 	await browser.click('[aria-label="Actions for Webshop"]');
 	await browser.click('[data-coding-action="pi.coding.new"]');
 	await browser.click(`[data-things-make="${ChannelKind.name}"]`);
-	await browser.wait(is("[data-channel-name]"));
 	await browser.settled("[data-sheet-frame]");
+	await browser.wait(is("[data-things-make-name]:focus"));
 	await picture(browser, "new-channel-phone");
-	await browser.type("[data-channel-name]", "releases");
+	await browser.evaluate(written("releases"));
 	await browser.click("[data-things-make-go]");
 	await browser.wait(`${is(FIELD)} && document.querySelector("[data-title-bar]").innerText.includes("releases")`);
 	assert.deepEqual(browser.errors, []);

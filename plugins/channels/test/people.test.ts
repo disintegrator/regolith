@@ -8,7 +8,7 @@ import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { DESKTOP, type PagePerson, person, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { type ChannelId, ChannelKind, HandleKind, MESSAGE_BYTES_MAX } from "../contract.ts";
 import { ChannelStore } from "../store.ts";
-import { ask, dotted, FIELD, GROUP, inView, is, isNot, message, rowOf } from "./page.ts";
+import { ask, dotted, FIELD, GROUP, inView, is, isNot, message, rowOf, written } from "./page.ts";
 import { MIA, picture, sharedPage } from "./shared-page.ts";
 
 const HAND = { kind: "manual" } as const;
@@ -142,7 +142,9 @@ describe("the Channels group", () => {
 		// It waits for its name: nothing is made before the person says so.
 		await browser.settled("[data-sheet-frame]");
 		await picture(browser, "new-channel");
-		await browser.type("[data-channel-name]", "releases");
+		// The title is open for writing, and what is typed takes the place of what stands there.
+		await browser.wait(is("[data-things-make-name]:focus"));
+		await browser.evaluate(written("releases"));
 		assert.equal((await browser.evaluate<string[]>(texts)).length, 2);
 		await browser.enter();
 		await browser.wait(`${texts}.includes("releases") && ${is(FIELD)} && ${isNot("[data-sheet-frame]")}`);
