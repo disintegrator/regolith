@@ -12,6 +12,8 @@ the docs tool, and in `node_modules/@earendil-works/pi-roam/docs/`. The built-in
   dependencies are installed. What the running Pi provides (Pi Roam, React, Elanor) never goes in `dependencies`.
 - Code that plugins share goes in `shared/` at the root (add it to `include` in `tsconfig.json`), imported by relative
   path. Each plugin gets its own copy, so it can't hold state they share.
+- Use what Pi Roam offers. If something needs a trick to work (pressing Pi Roam's own buttons from code, hiding what it
+  draws, copying its styles by hand), take the simpler design, or ask first.
 - oxlint and oxfmt replace the Biome setup that Pi Roam's docs describe: don't bring Biome back. How they are run is
   said once, in `package.json`'s scripts, which `hk.pkl` calls. Never skip the pre-commit hook: fix what it reports.
 - Remove what is left of the starter's counter, its tests included, before calling a plugin done.
