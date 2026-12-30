@@ -3,7 +3,7 @@
 // codes, which the page has the words for. Pure.
 import type { EpochMs } from "@earendil-works/pi-roam/v1";
 import type { TeamCard } from "./contract.ts";
-import { FACILITATOR, missing, seatsAtWork, type Team } from "./team-rules.ts";
+import { FACILITATOR, isMuch, missing, seatsAtWork, type Team } from "./team-rules.ts";
 
 /** What may be said of an open event; everything else is for the team, or for who started it. */
 const SHOWN = new Set([
@@ -84,6 +84,10 @@ export function cardOf(team: Team): TeamCard {
 			...(question === undefined
 				? []
 				: [{ id: -question.id, about: "question", seat: FACILITATOR, text: question.text }]),
+			// Only as long as Resume has it go on: until then it may still finish by itself. No event has this number.
+			...(its.outcome === "none" && its.dispatch === "paused" && isMuch(team)
+				? [{ id: 0, about: "much-work", seat: "" }]
+				: []),
 			...open.flatMap(({ n, about, seat, person, who }) => {
 				if (SHOWN.has(about)) return [{ id: n, about, seat }];
 				if (!about.startsWith("right-lost:")) return [];

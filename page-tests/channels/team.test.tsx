@@ -228,6 +228,16 @@ it("lets only who started it or a manager pause, resume and end it, and ends not
 	await stands("paused");
 	assert.match(says(), /Paused by Sam\. Nothing new starts\..*1 session is finishing/);
 	assert.deepEqual(acts(), ["resume", "end"]);
+	// Also where the server paused it, whatever for.
+	const attention = [{ id: 0, about: "much-work", seat: "" }];
+	const resumed = panel(page, { dispatch: "paused", attention }, { mine: true });
+	await stands("needs-you");
+	assert.match(says(), /has done a lot of work without finishing/);
+	assert.deepEqual(acts(), ["resume", "end"]);
+	await page.user.click(document.querySelector('[data-team-act="resume"]')!);
+	await waitFor(() => assert.deepEqual(resumed, [["go on", 1, undefined]]));
+	panel(page, { dispatch: "paused", attention });
+	await waitFor(() => assert.deepEqual(acts(), []));
 });
 
 it("says what a person has to do, and lets what came from outside through only by who answers for the team", async () => {

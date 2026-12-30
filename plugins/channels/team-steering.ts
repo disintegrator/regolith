@@ -7,7 +7,7 @@ import type { Author } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { background } from "./reported.ts";
 import { openAgain, TeamKickoff, tryTeamAgain } from "./team-starting.ts";
-import { type Refused, type Seat, seatNamed, type Team } from "./team-rules.ts";
+import { isMuch, type Refused, type Seat, seatNamed, type Team } from "./team-rules.ts";
 
 const teamFor = Effect.fnUntraced(function* (root: number, by: Author) {
 	const team = yield* (yield* TeamKickoff).team(root);
@@ -87,8 +87,9 @@ export const goOnTeam = Effect.fnUntraced(function* (root: number, id: number | 
 				{ main: mains[seat!.session as SessionId] ?? null, away },
 			]);
 	if (done !== null && "refused" in done) return yield* whyNot(done, team);
-	// The server paused it as the conversation changed: whoever looked at that means the team.
-	if (!isPause && team.team.dispatch === "paused" && team.team.pausedBy === null && standing !== "writer")
+	// The server paused it as the conversation changed, and for nothing else: whoever looked at that means the team.
+	const isBack = team.team.pausedWhy === "main-changed" && lost.length === 0 && !isMuch(team);
+	if (!isPause && team.team.dispatch === "paused" && isBack && standing !== "writer")
 		yield* teams.act(root, "resume", [person, standing, lost]);
 	return;
 });

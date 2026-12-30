@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { EpochMs, SessionId } from "@earendil-works/pi-roam/v1";
 import type { ChannelId } from "../contract.ts";
+import { cardOf } from "../team-card.ts";
 import * as T from "../team-rules.ts";
 
 const SAM = { person: "sam", name: "Sam" };
@@ -1183,4 +1184,76 @@ it("a cancel ends all that is open, once, and a seat counts as stopped only once
 	assert.deepEqual(t.waits(), ["stop-unconfirmed a scout"]);
 	t.tell("a", "idle");
 	assert.deepEqual(t.waits(), []);
+});
+
+describe("a team that does much without finishing", () => {
+	/** The facilitator is woken with one more message, and claims it. */
+	const turn = (t: Made, n: number) => {
+		T.said(t.team, SAM, n, "More");
+		return t.claim(T.FACILITATOR).refused;
+	};
+	const paused = (t: Made) => [t.team.team.dispatch, t.team.team.pausedWhy];
+	const MUCH = ["paused", "much-work"];
+	const shown = (t: Made) => cardOf(t.team).attention.map(({ about }) => about);
+
+	it("gets no turn after 12, and as many again once who answers for it has it go on", () => {
+		const t = begun();
+		for (let n = 2; n <= 12; n++) assert.equal(turn(t, 10 + n), undefined);
+		assert.deepEqual([paused(t), shown(t)], [["open", ""], []]);
+		T.said(t.team, SAM, 30, "And this");
+		assert.deepEqual([paused(t), shown(t), t.wakes()], [MUCH, ["much-work"], ["13:1 held"]]);
+		assert.deepEqual(T.resume(t.team, PAT, "writer", []), { refused: "not-theirs" });
+		assert.deepEqual(T.resume(t.team, SAM, "starter", []), { done: true });
+		assert.match(t.claim(T.FACILITATOR).brief, /And this/);
+		for (let n = 2; n <= 12; n++) assert.equal(turn(t, 30 + n), undefined);
+		T.said(t.team, SAM, 50, "Still");
+		assert.deepEqual(paused(t), MUCH);
+		// Also where the wake was out before.
+		const other = begun();
+		T.said(other.team, SAM, 11, "More");
+		other.team.team.turns = 12;
+		assert.deepEqual([other.claim(T.FACILITATOR).refused, paused(other)], ["paused", MUCH]);
+	});
+
+	it("gives out no work after 12, keeps what is under way, and may still finish", () => {
+		const t = atWork();
+		t.team.team.assigned = 12;
+		assert.deepEqual(paused(t), ["open", ""]);
+		assert.deepEqual(t.assign([t.step("b")]), { refused: "paused" });
+		assert.deepEqual(paused(t), MUCH);
+		assert.equal(t.claim("a").refused, "paused");
+		T.resume(t.team, SAM, "starter", []);
+		t.claim("a");
+		t.team.team.assigned = 12;
+		t.claim(T.FACILITATOR);
+		assert.deepEqual(t.assign([t.step("b")]), { refused: "paused" });
+		assert.deepEqual(t.submit("a", "Kept"), { state: "held" });
+		T.resume(t.team, SAM, "starter", []);
+		assert.deepEqual(
+			t.claim(T.FACILITATOR).given.map(({ text }) => text),
+			["Kept"],
+		);
+		t.team.team.assigned = 12;
+		assert.deepEqual(t.finish(), { state: "accepted" });
+	});
+
+	it("still has the answer posted that it was let finish with, unless something else holds it", () => {
+		for (const [lost, state] of [
+			[[], "posted"],
+			[[lostBy(SAM)], "overtaken"],
+		] as const) {
+			const t = begun();
+			t.finish();
+			T.pause(t.team, null, "much-work");
+			assert.equal(t.answered({}, { world: { lost } }).state, state);
+		}
+	});
+});
+
+it("a report that is older than the last one says nothing", () => {
+	const t = atWork();
+	t.claim("a");
+	t.tell("a", "running", { at: 300 as EpochMs });
+	t.tell("a", "idle", { at: 299 as EpochMs });
+	assert.equal(t.team.seats[1]!.now, "running");
 });

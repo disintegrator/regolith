@@ -133,6 +133,16 @@ await patched(
 	'run(does("submit", proof, its), ctx)',
 	'run(Effect.tap(does("submit", proof, its), () => Effect.promise(() => waits("submitted-" + session))), ctx)',
 );
+await patched("team-worker.ts", "Schedule.spaced(AGAIN_MS[0]!)", "Schedule.spaced(10)");
+await patched(
+	"team-desk.ts",
+	"				tell: (seen, ctx) =>\n					run(\n						Effect.gen(function* () {\n",
+	`				tell: (seen, ctx) =>
+					run(
+						Effect.gen(function* () {
+							yield* Effect.sync(() => (globalThis as any)[Symbol.for("telling")]?.(session));
+`,
+);
 await patched("worker.ts", "	serveTeamWorker(host);\n", "	serveTeamWorker(host);\n	serveProbe(host);\n");
 await patched(
 	"worker.ts",

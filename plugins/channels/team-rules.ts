@@ -142,10 +142,16 @@ function hold(team: Team, about: string, seat: string, who = ""): void {
 const wakesOf = ({ wakes, works }: Team, seat: string) =>
 	wakes.filter(({ work }) => works.some((each) => each.n === work && each.seat === seat));
 
+/** So much work given to members, or so many turns of the facilitator's, and a person has to look before there is more. */
+export const MUCH = 12;
+const MUCH_WORK = "much-work";
+export const isMuch = ({ team: { assigned, turns } }: Pick<Team, "team">) => assigned >= MUCH || turns >= MUCH;
+
 /** Stops handing out work. `by`: null where the server does, for `why`. */
 export function pause({ team, wakes, now }: Team, by: Person | null, why = ""): void {
 	for (const wake of wakes) if (wake.state === "ready") wake.state = "held";
-	if (team.dispatch === "paused") return;
+	// Only that was too much is no reason to keep back an answer: any other takes its place.
+	if (team.dispatch === "paused" && (team.pausedWhy !== MUCH_WORK || why === MUCH_WORK)) return;
 	Object.assign(team, { dispatch: "paused", pausedBy: by, pausedWhy: why, pausedAt: now });
 }
 
@@ -159,6 +165,8 @@ function wake(team: Team, work: Work): void {
 	team.wakes = team.wakes.filter((each) => each.work !== work.n);
 	// One without a session yet is woken for as it gets it.
 	if (seat?.setup !== "ready") return;
+	// Not for a reminder: that is of a turn it has.
+	if (seat.role === FACILITATOR && work.state === "queued" && team.team.turns >= MUCH) pause(team, null, MUCH_WORK);
 	const may = team.team.dispatch === "open" && holdOf(team, work.seat) === undefined;
 	team.wakes.push({ work: work.n, attempt: work.attempt, state: may ? "ready" : "held", at: team.now });
 }
@@ -430,6 +438,10 @@ export function claim(team: Team, seat: Seat, proof: Proof, world: World): Brief
 		) ?? mine.findLast(({ state }) => state === "claimed");
 	if (work === undefined) return refused("nothing");
 	const duplicate = work.state === "claimed";
+	if (!duplicate && seat.role === FACILITATOR && team.team.turns >= MUCH) {
+		pause(team, null, MUCH_WORK);
+		return refused("paused");
+	}
 	settle(team, seat.seat, "unclaimed", "undelivered", "no-result");
 	Object.assign(work, { state: "claimed", claimedAt: team.now });
 	// Whoever claims is at it, whatever its worker said last.
@@ -690,6 +702,10 @@ export function assign(
 	const writers = all.filter(({ writes }) => writes).length;
 	if (writers > 1 || (writers === 1 && isWriting(team))) return refused("second-writer");
 	if (!team.works.some((work) => isOf(work, seat) && work.state === "claimed")) return refused("nothing-claimed");
+	if (team.team.assigned >= MUCH) {
+		pause(team, null, MUCH_WORK);
+		return refused("paused");
+	}
 	const { input } = team.team;
 	const batch = Math.max(0, ...team.works.map((work) => work.batch)) + 1;
 	// Whoever's words the facilitator has before it may be in what it writes: their rights go along.
@@ -855,7 +871,8 @@ export function answered(
 	if (its.recheckedBy !== boot) return { state: "wait" };
 	if (!whole || text.trim() === "") return unconfirm(team);
 	if (lost.length > 0) pauseFor(team, lost);
-	if (its.dispatch !== "open" || its.input !== its_finish.input || holdOf(team, seat.seat) !== undefined) {
+	const isPaused = its.dispatch !== "open" && its.pausedWhy !== MUCH_WORK;
+	if (isPaused || its.input !== its_finish.input || holdOf(team, seat.seat) !== undefined) {
 		its.finish = { ...its_finish, state: "overtaken" };
 		note(team, "overtaken", seat.seat, { text });
 		if (its.input !== its_finish.input) {
@@ -891,7 +908,8 @@ export type Told = {
 
 export function told(team: Team, session: SessionId, { now, quiet, asks, stops, at }: Told, boot: string): void {
 	const seat = team.seats.find((each) => each.session === session);
-	if (seat === undefined) return;
+	// One that was long in coming says nothing of now.
+	if (seat === undefined || at < seat.toldAt) return;
 	const name = seat.seat;
 	Object.assign(seat, { now, toldAt: at, toldTo: boot });
 	// Of one that was replaced only that is asked: whether it still works.
@@ -1032,7 +1050,7 @@ const answersForIt = (standing: Standing) => standing === "starter" || standing 
 /**
  * Has a paused team go on. `lost`: the rights lacking now. For someone else's, whoever has it go on answers: what that
  * person wrote is theirs from here on, and the record says so. But only for what they were shown; else it stays paused,
- * and shows it.
+ * and shows it. A team that did much work may do as much again.
  */
 export function resume(
 	team: Team,
@@ -1067,7 +1085,9 @@ export function resume(
 		note(team, "vouched", FACILITATOR, { person: each.by.person, who: each.by.name, by: named(by) });
 	}
 	Object.assign(its, { dispatch: "open", pausedBy: null, pausedWhy: "", pausedAt: NEVER });
-	note(team, "resumed", "", { by: named(by) });
+	const used = isMuch(team) ? `after ${its.assigned} pieces of work and ${its.turns} turns` : "";
+	if (used !== "") Object.assign(its, { assigned: 0, turns: 0 });
+	note(team, "resumed", "", { by: named(by), text: used });
 	goOn(team);
 	return { done: true };
 }

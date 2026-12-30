@@ -76,6 +76,8 @@ const REASONS = {
 	unclaimed: ["needsUptake", "retry"],
 	"no-result": ["needsResult", "retry"],
 	"rights-kept": ["needsRightsBack", "retry"],
+	// Resume is under it.
+	"much-work": ["needsLimit", undefined],
 } as const;
 
 const SETUP_WHY: Readonly<Record<string, "seatRefused" | "seatInterrupted" | "seatUncertainWhy" | "seatRightsLost">> = {
@@ -174,7 +176,7 @@ export const TeamPanel = memo(function TeamPanel({
 				{answersForIt && isGoing(card) && card.wokenAt !== 0 ? (
 					card.dispatch === "open" ? (
 						<Act act={(ctx) => steer.hold(card.root, "pause", ctx)} name="pause" />
-					) : card.pausedBy !== null && goOn !== undefined ? (
+					) : goOn !== undefined ? (
 						<Act act={(ctx) => goOn(card.root, undefined, ctx)} name="resume" />
 					) : null
 				) : null}

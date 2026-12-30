@@ -149,6 +149,7 @@ export const messages = channelsPlugin.messages({
 		needsConfirm: "The team finished, but its answer couldn't be confirmed.",
 		needsRightsBack: (name: string) => `${name}'s session gives its maker more rights than it should.`,
 		needsCompared: "Pi couldn't check this team after it started again. You can end it.",
+		needsLimit: "This team has done a lot of work without finishing. Look at it before it goes on.",
 		needsLook: "The team needs a person.",
 		letGoOn: "Let it go on",
 		checkAgain: "Check again",

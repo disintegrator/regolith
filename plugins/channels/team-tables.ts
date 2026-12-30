@@ -72,7 +72,7 @@ export const Teams = channelsPlugin.table("teams", {
 		),
 		/** The start of the server that last compared all of this with sessions and rights. */
 		recheckedBy: str(),
-		/** How much was used for this goal: work given to members, turns of the facilitator, reminders. */
+		/** Work given to members and turns of the facilitator, since the goal began or `MUCH` was allowed again; reminders. */
 		assigned: int(),
 		turns: int(),
 		reminders: int(),

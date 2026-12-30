@@ -11,11 +11,13 @@ import {
 	until,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import * as Effect from "effect/Effect";
 import type { SendPart } from "@earendil-works/pi-roam/v1/sessions";
 import { type PagePerson, refused, within } from "@earendil-works/pi-roam/v1/testing";
 import { type ChannelId, type HandleId, Thread, type To } from "../contract.ts";
 import { FACILITATOR_BRIEF } from "../facilitator-brief.ts";
-import { FACILITATOR, type Team } from "../team-rules.ts";
+import { FACILITATOR, type Lost, type Team } from "../team-rules.ts";
+import { goOnTeam } from "../team-steering.ts";
 import { openAgain, startTeam } from "../team-starting.ts";
 import { proof, teams } from "./teams.ts";
 
@@ -181,6 +183,37 @@ describe("a team a page starts", () => {
 		assert.deepEqual([(await team()).team.outcome, (await team()).team.endedBy?.name], ["cancelled", "Sam"]);
 		await refused(does(t.sam, "go on"), "invalid", "teamOver");
 		await refused(post(["Hello?"], { to: TEAM }), "invalid", "teamFinished");
+	});
+
+	it("isn't had to go on, nor somebody's words answered for, by whoever only tries one of its sessions again", async () => {
+		const [pat, ann] = [await t.someone("Pat", "participant"), await t.someone("Ann")];
+		const goOn = async (lost: readonly Lost[]) => {
+			await t.act(channel, root, "unreachable", [
+				(await team()).seats.find(({ handleName }) => handleName === "builder")!.session,
+			]);
+			const event = (await team()).events.find(({ about }) => about === "unreachable")!;
+			await t.called(
+				channel,
+				ann,
+				goOnTeam(root, event.n, { kind: "person", person: ann.person, name: "Ann" }),
+				(its) => ({
+					look: (now) => Effect.map(its.look(now), (seen) => ({ ...seen, lost })),
+				}),
+			);
+			return team();
+		};
+		await post(["Look here"], { to: TEAM }, pat);
+		const lost = [{ person: pat.person, name: "Pat", right: "send", seat: FACILITATOR }];
+		await t.act(channel, root, "pauseFor", [lost]);
+		const after = await goOn(lost);
+		assert.deepEqual([after.team.dispatch, after.said[0]!.vouchedBy], ["paused", null]);
+		assert.deepEqual(
+			after.events.map(({ about }) => about),
+			["right-lost:send"],
+		);
+		await t.act(channel, root, "resume", [{ person: ann.person, name: "Ann" }, "manager", lost]);
+		await t.act(channel, root, "pause", [null, "main-changed"]);
+		assert.equal((await goOn([])).team.dispatch, "open");
 	});
 
 	it("goes on after something outside only by who answers for it", async () => {

@@ -50,6 +50,9 @@ comes with them. The line over the field says so before you send.
 - **Pause, Resume, End team:** for whoever started it, and the channel's Editors.
 - **The answer** comes into the thread once. If something wasn't checked, it says what, above its words.
 
+A team that has done a lot without finishing, 12 pieces of work or 12 turns of its facilitator, stops and asks for a look.
+**Resume** lets it do as much again.
+
 A team takes a place for each of its sessions, the facilitator's too, so a channel has room for one unless you raise the
 limit in Settings. The facilitator uses the model new sessions in the project get. Teams need a project whose new
 sessions are shared, and a channel that doesn't get answers as links alone.

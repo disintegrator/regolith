@@ -398,9 +398,9 @@ export function serveTeamWorker(host: FacetHost<PiRoamPrincipal>): void {
 			Stream.switchMap(([{ open, active }]) => {
 				const tell = (quiet: boolean) =>
 					Stream.fromEffect(
-						// One that fails is no reason to tell nothing any more.
+						// Until it is told, or something newer is to be: a server that isn't told waits for this seat for good.
 						fromRoam((ctx) => told(open, active, quiet, mine, requests, ctx)).pipe(
-							Effect.retry({ times: 3, schedule: Schedule.spaced(AGAIN_MS[0]!) }),
+							Effect.retry(Schedule.spaced(AGAIN_MS[0]!)),
 						),
 					);
 				const later = Stream.fromEffect(Effect.sleep(QUIET_MS)).pipe(Stream.flatMap(() => tell(true)));

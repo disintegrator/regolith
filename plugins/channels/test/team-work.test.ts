@@ -3,7 +3,7 @@
 // lets the facilitator decide, elsewhere the test gives work in its name, so that a case starts one worker.
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, withTicks } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type SessionId, withTicks } from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import type { ChannelId } from "../contract.ts";
 import { guideFor } from "../seat-guide.ts";
@@ -205,6 +205,32 @@ it("the end of a team stops a seat's busy helper too, and names who doesn't say 
 	} finally {
 		process.kill(its.pid, "SIGCONT");
 	}
+});
+
+it("a seat whose reports fail for long still tells what it does once they come through", async () => {
+	const s = await begun({ builder: [work("One"), "Done."], idler: [] });
+	const a = s.of("builder");
+	const asked = await hold("asking", a);
+	let failed = 0;
+	const telling = Symbol.for("telling");
+	Object.assign(globalThis, {
+		[telling]: (session: SessionId) => {
+			if (session !== a) return;
+			failed++;
+			throw new Error("not now");
+		},
+	});
+	try {
+		await s.give("builder");
+		await asked.reached();
+		await soon("more failures than a few", async () => failed > 6);
+	} finally {
+		Object.assign(globalThis, { [telling]: undefined });
+	}
+	// It stands still meanwhile: nothing newer has it tell anew.
+	await s.once("what it does", ({ seats }) => seats.some(({ session, toldAt }) => session === a && toldAt > 0));
+	await asked.open();
+	await s.once("its result", submitted(2));
 });
 
 it("what somebody writes to a seat or its helper holds its result; its own helper's report doesn't", async () => {
