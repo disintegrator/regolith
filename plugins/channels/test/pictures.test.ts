@@ -12,7 +12,7 @@ import { mentionPart, PartyMention } from "@earendil-works/pi-roam/v1/mentions";
 import { makeWorkspace, setRowFacts, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { DESKTOP, ids, type OpenedPage, owner, person, PHONE, type Viewport } from "@earendil-works/pi-roam/v1/testing";
-import { type AnswerSpot, ChannelKind, HandleKind, type Standing } from "../contract.ts";
+import { type AnswerSpot, ChannelKind, HandleKind, HandleMention, type Standing } from "../contract.ts";
 import { ChannelStore, lineOf } from "../store.ts";
 import { told } from "../telling.ts";
 import { FIELD, GROUP, is, isNot, LIST, message } from "./page.ts";
@@ -276,6 +276,72 @@ for (const [name, viewport, opened] of LOOKS)
 		await page.open(`/at/w/${project}/t/${channel}/-/~settings?app=pi.coding.app`);
 		await browser.wait(`document.querySelector("[data-channel-answers]")?.innerText.includes("First paragraph")`);
 		await shot(browser, `settings-${name}`);
+		assert.deepEqual(browser.errors, []);
+	});
+
+for (const [name, , opened] of LOOKS)
+	it(`shows three people and two agents in one thread: ${name}`, async () => {
+		const { page, browser, by, project, channel, makeHandle, say, at, asServer } = await opened();
+		const anna = await person(page.server, { name: "Anna Lindqvist" }, context);
+		const ben = await person(page.server, { name: "Benjamin Fernández del Río-Lindström" }, context);
+		const builder = await makeHandle("builder", project);
+		const handle = mentionPart(HandleMention, { workspace: project, thing: builder }, "builder");
+		const topic = "which project are you in, and where is it?";
+		const root = 1;
+		await asServer(async (ctx) => {
+			const store = await ctx.get(ChannelStore, {});
+			const things = await ctx.get(Things, {});
+			const maker = { kind: "person", person: by.person } as const;
+			const inside = { workspace: project, input: {}, by: maker };
+			const session = sessionOf(
+				(await makeWorkspace(things, SessionWorkspace, { ...inside, name: topic }, ctx)).workspace,
+			);
+			const startedBy = { person: by.person, name: by.name };
+			const said = { channel, kind: "said" as const, audience: "everyone" as const, answer: null };
+			await store.begin(
+				{
+					message: { ...said, root: 0, author: { ...maker, ...startedBy }, parts: [handle, ` ${topic}`] },
+					beginning: { handle: builder, handleName: "builder", startedBy, cap: 5 },
+				},
+				ctx,
+			);
+			await store.link({ channel, root, session }, ctx);
+			await store.delivered({ channel, root, n: root }, ctx);
+			await store.stand({ session, standing: "settled", reason: "", told: 0 }, ctx);
+			const author = { kind: "agent" as const, session, handle: "builder" };
+			await store.add(
+				{
+					...said,
+					root,
+					author,
+					kind: "answer",
+					answer: { session, conversation: "1" as AnswerSpot["conversation"], entry: 4 },
+					parts: [
+						"I'm in **Webshop** at `/home/anna/sites/webshop/clients/autumn-campaign/orders`. It has the changes to the label filter.",
+					],
+				},
+				ctx,
+			);
+			await say("Good. Does that include the fix for archived orders?", { root, as: anna });
+			await say("The old list kept them.", { root, as: anna });
+			const review = await makeWorkspace(things, SessionWorkspace, { ...inside, name: "Review the filter" }, ctx);
+			const reviewer = { kind: "agent" as const, session: sessionOf(review.workspace), handle: "reviewer" };
+			await store.add(
+				{
+					...said,
+					root,
+					author: reviewer,
+					parts: ["Yes, the filter keeps archived orders. I checked it in `orders/filter.ts`."],
+				},
+				ctx,
+			);
+			await say("Can we keep that in the release notes?", { root, as: ben });
+			await say("Just added it.", { root });
+			await say("Thanks for checking!", { root });
+		});
+		await page.open(at("/-/1/1"));
+		await browser.wait(`${is(message(8))} && ${is("[data-post-link]")} && ${is('[data-reply-to="session"]')}`);
+		await shot(browser, `team-${name}`);
 		assert.deepEqual(browser.errors, []);
 	});
 

@@ -9,6 +9,7 @@ import styles from "./answer.module.css";
 import type { AnswerSpot, Message } from "./contract.ts";
 import { FoldingText } from "./folding-text.tsx";
 import { messages } from "./messages.ts";
+import { QuietLink } from "./quiet-link.tsx";
 
 export function Answer({ message }: { readonly message: Message }) {
 	const { t } = useMessages(messages);
@@ -55,13 +56,12 @@ function ToPoster({ session }: { readonly session: SessionId }) {
 	const held = useWorkspace(session, NOTHING);
 	if (held.kind !== "ready") return null;
 	return (
-		<a
-			className={styles.link}
+		<QuietLink
 			data-post-link=""
 			href={links.href({ kind: "workspace", workspace: session }, { kind: "app", app: CodingApp })}
 		>
 			{t("openItsSession")}
-		</a>
+		</QuietLink>
 	);
 }
 
@@ -77,9 +77,9 @@ function ToSession({ answer, needed }: { readonly answer: AnswerSpot; readonly n
 	if (held.kind === "unavailable") return needed ? <p className={styles.note}>{t("sessionUnavailable")}</p> : null;
 	if (held.kind !== "ready") return null;
 	const link = (href: string) => (
-		<a className={styles.link} data-answer-link="" href={href}>
+		<QuietLink data-answer-link="" href={href}>
 			{t("openAnswer")}
-		</a>
+		</QuietLink>
 	);
 	if (!toEntry) return link(links.href({ kind: "workspace", workspace: session }, { kind: "app", app: CodingApp }));
 	return (

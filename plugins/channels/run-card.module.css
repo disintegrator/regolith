@@ -1,31 +1,26 @@
-/* A thread's work on its first message. */
+/* A run belongs to its prompt. Give it one line where there is room, then any details below. */
 .card {
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
 	gap: var(--semantic-dimension-space-gap-x-small);
-	box-sizing: border-box;
-	inline-size: fit-content;
-	min-inline-size: min(16rem, 100%);
-	max-inline-size: 100%;
-	margin-block: var(--semantic-dimension-space-gap-small);
-	padding-block: var(--semantic-dimension-space-padding-small);
-	padding-inline: var(--semantic-dimension-space-padding-medium);
-	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
-	border-radius: var(--semantic-dimension-radius-small);
-	color: var(--semantic-color-text-primary);
+	min-inline-size: 0;
+	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
 }
 
-/* It asks for the reader: the one card that stands out. */
-.card[data-run="needs-you"] {
-	border-color: var(--semantic-color-border-information);
+.summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	column-gap: var(--semantic-dimension-space-gap-small);
+	max-inline-size: 100%;
 }
 
 .line {
 	display: flex;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small);
+	gap: var(--semantic-dimension-space-gap-x-small);
 	max-inline-size: 100%;
 	min-block-size: var(--semantic-dimension-size-small);
 }
@@ -37,8 +32,8 @@
 }
 
 .icon > svg {
-	inline-size: var(--semantic-dimension-size-icon-small);
-	block-size: var(--semantic-dimension-size-icon-small);
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
 }
 
 .card[data-run="needs-you"] .icon {
@@ -51,25 +46,21 @@
 
 .standing {
 	flex: none;
+}
+
+.card:is([data-run="needs-you"], [data-run="failed"], [data-run="could-not-start"]) .standing {
+	color: var(--semantic-color-text-primary);
 	font-weight: var(--semantic-font-weight-ui-selected);
 }
 
 .handle {
 	overflow: hidden;
 	min-inline-size: 0;
-	color: var(--semantic-color-text-secondary);
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
 .detail {
 	margin: 0;
-	color: var(--semantic-color-text-secondary);
-	overflow-wrap: anywhere;
-}
-
-.session {
-	max-inline-size: 100%;
-	color: var(--semantic-color-text-link, var(--semantic-color-text-information));
 	overflow-wrap: anywhere;
 }

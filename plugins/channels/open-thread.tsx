@@ -1,8 +1,11 @@
 // One thread of a channel: its first message with its card, its replies and their buttons, and a composer. The channel's
 // own view shows it, and the pane beside a session.
+import { Marker } from "@earendil-works/elanor-react";
 import { NotAvailable, useHeld, useMessages, useScreenId } from "@earendil-works/pi-roam/v1/web";
+import { TranscriptColumn } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import styles from "./channel.module.css";
+import { continues } from "./continues.ts";
 import { type Action, type Message, type RunCard, Thread, type TopMessage } from "./contract.ts";
 import {
 	type ChannelSeen,
@@ -74,7 +77,9 @@ export function OpenThread(props: OpenThreadProps) {
 	}
 	return (
 		<div className={styles.view} data-channel-view="thread">
-			<header className={styles.head}>{head}</header>
+			<header className={styles.head}>
+				<TranscriptColumn>{head}</TranscriptColumn>
+			</header>
 			{body}
 		</div>
 	);
@@ -134,10 +139,11 @@ function ThreadMessages({
 		[go, spot.root, write],
 	);
 	const renderRow = useCallback(
-		(message: Message) => {
+		(message: Message, previous: Message | undefined) => {
 			const offered = offeredOn.get(message.n);
 			return (
 				<MessageRow
+					joined={previous !== undefined && !offeredOn.has(previous.n) && continues(previous, message)}
 					message={message}
 					offered={
 						offered && (
@@ -158,7 +164,21 @@ function ThreadMessages({
 	return (
 		<Conversation
 			above={
-				<MessageRow beside={beside} message={first} retry={retry} run={run} shown={false} workspace={workspace} />
+				<>
+					<MessageRow
+						beside={beside}
+						message={first}
+						retry={retry}
+						run={run}
+						shown={false}
+						workspace={workspace}
+					/>
+					{first.replies === 0 ? null : (
+						<Marker.Root className={styles.divider}>
+							<Marker.Label>{t("replies", first.replies)}</Marker.Label>
+						</Marker.Root>
+					)}
+				</>
 			}
 			canWrite={held.can.write !== undefined}
 			held={held}

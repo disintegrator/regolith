@@ -5,6 +5,7 @@ import {
 	ArrowBackIcon,
 	NotAvailable,
 	type ThingViewProps,
+	TitleRow,
 	useLinks,
 	useMessages,
 	useScreenId,
@@ -12,6 +13,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styles from "./channel.module.css";
+import { continues } from "./continues.ts";
 import { ChannelKind, type RunCard, type TopMessage } from "./contract.ts";
 import { Conversation, Failed, Line, type Rows, useRetry, useVisible } from "./conversation.tsx";
 import { useWayIn } from "./home.ts";
@@ -119,8 +121,9 @@ function TopMessages({
 	const retry = useRetry(held);
 	const list = useRef<MessageListHandle>(null);
 	const renderRow = useCallback(
-		(message: TopMessage) => (
+		(message: TopMessage, previous: TopMessage | undefined) => (
 			<MessageRow
+				joined={previous?.replies === 0 && !runOf.has(previous.n) && continues(previous, message)}
 				message={message}
 				onOpen={onOpen}
 				replies={message.replies}
@@ -152,7 +155,7 @@ function TopMessages({
 					<EmptyState.Root className={styles.empty}>
 						<EmptyState.Copy>
 							<EmptyState.Title level={2}>{t("emptyTitle")}</EmptyState.Title>
-							<EmptyState.Description>
+							<EmptyState.Description className={styles.intro}>
 								{t(held.can.write === undefined ? "emptyRead" : "emptyWrite")}
 							</EmptyState.Description>
 						</EmptyState.Copy>
@@ -170,11 +173,20 @@ function TopMessages({
 function ThreadHead({ onLeave }: { readonly onLeave: () => void }) {
 	const { t } = useMessages(messages);
 	return (
-		<>
-			<IconButton aria-label={t("backToChannel")} data-leave-thread="" hierarchy="tertiary" onClick={onLeave}>
-				<ArrowBackIcon />
-			</IconButton>
-			<h2 className={styles.title}>{t("thread")}</h2>
-		</>
+		<TitleRow
+			level={2}
+			mark={
+				<IconButton
+					aria-label={t("backToChannel")}
+					data-leave-thread=""
+					hierarchy="tertiary"
+					density="default"
+					onClick={onLeave}
+				>
+					<ArrowBackIcon />
+				</IconButton>
+			}
+			name={t("thread")}
+		/>
 	);
 }

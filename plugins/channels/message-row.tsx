@@ -1,8 +1,7 @@
 // One message: who wrote it, what they said and when; at the top level also the way into its thread.
 import { Button, IconButton, Message as Elanor } from "@earendil-works/elanor-react";
 import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { ReplyIcon, SmartToyIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { PersonInitial } from "@earendil-works/pi-roam/v1/web/chrome";
+import { ReplyIcon, useMe, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type MessageSender, SenderLine } from "@earendil-works/pi-roam/v1/web/transcript";
 import * as Predicate from "effect/Predicate";
 import { memo, type ReactNode, useMemo } from "react";
@@ -41,6 +40,7 @@ export const MessageRow = memo(function MessageRow({
 	message,
 	workspace,
 	shown,
+	joined,
 	replies,
 	onOpen,
 	run,
@@ -52,6 +52,8 @@ export const MessageRow = memo(function MessageRow({
 	readonly workspace: WorkspaceId;
 	/** The address names this message. */
 	readonly shown: boolean;
+	/** The row before is the same writer's (`continues`), with no card or buttons between. */
+	readonly joined?: boolean | undefined;
 	/** How many replies its thread has; left out: it isn't said, and nothing opens the thread. */
 	readonly replies?: number | undefined;
 	readonly onOpen?: ((n: number) => void) | undefined;
@@ -64,56 +66,79 @@ export const MessageRow = memo(function MessageRow({
 	readonly beside?: boolean | undefined;
 }) {
 	const { t } = useMessages(messages);
+	const me = useMe();
 	const { author, notice } = message;
 	const time = useMessageTime()(message.at);
 	const where = useMemo(() => ({ workspace }), [workspace]);
 	const name = nameOf(author, t("theAgent"), t("thePlugin"));
 	if (notice !== null) return <NoticeRow notice={notice} message={message} shown={shown} />;
+	const own = author.kind === "person" && me?.kind === "person" && author.person === me.person;
+	const grouped = joined && !shown && run === undefined && offered === undefined;
+	// A short follow-up can do without a second byline. An agent's Markdown can run to pages: keep its handle.
+	const continuation = grouped && author.kind === "person";
+	const sent = <Elanor.Time dateTime={time.dateTime} />;
+	const reply =
+		replies !== 0 || onOpen === undefined ? null : (
+			<IconButton
+				aria-label={t("replyTo", name)}
+				className={styles.reply}
+				data-open-thread={message.n}
+				density="default"
+				hierarchy="tertiary"
+				onClick={() => onOpen(message.n)}
+				title={t("replyTo", name)}
+			>
+				<ReplyIcon />
+			</IconButton>
+		);
+	const heading = (
+		<div className={styles.line}>
+			<SenderLine sender={senderOf(author, name)} />
+			{sent}
+			{message.pressed ? <span>{t("withButton")}</span> : null}
+			{message.audience === "agents" ? <span>{t("forAgents")}</span> : null}
+			{author.kind === "person" ? null : reply}
+		</div>
+	);
 	return (
-		<div
+		<Elanor.Root
+			align={own ? "end" : "start"}
+			aria-label={continuation ? name : undefined}
+			aria-roledescription={t("message")}
 			className={styles.message}
 			data-audience={message.audience}
+			data-joined={grouped ? "" : undefined}
 			data-message={message.n}
 			data-shown={shown ? "" : undefined}
+			time={time.label}
 		>
-			<span aria-hidden="true" className={styles.initial}>
-				{author.kind === "agent" ? (
-					<span className={styles.agent}>
-						<SmartToyIcon />
-					</span>
-				) : (
-					<PersonInitial name={name} size="medium" />
-				)}
-			</span>
-			<Elanor.Root align="start" aria-roledescription={t("message")} className={styles.body} time={time.label}>
-				<div className={styles.line}>
-					<SenderLine sender={senderOf(author, name)} />
-					<Elanor.Time className={styles.time} dateTime={time.dateTime} />
-					{message.pressed ? <span className={styles.time}>{t("withButton")}</span> : null}
-					{message.audience === "agents" ? <span className={styles.time}>{t("forAgents")}</span> : null}
-					{replies === undefined || replies > 0 || onOpen === undefined ? null : (
-						<IconButton
-							aria-label={t("replyTo", name)}
-							className={styles.reply}
-							data-open-thread={message.n}
-							density="compact"
-							hierarchy="tertiary"
-							onClick={() => onOpen(message.n)}
-						>
-							<ReplyIcon />
-						</IconButton>
+			{author.kind === "person" ? (
+				<>
+					<Elanor.Bubble>
+						{continuation ? null : heading}
+						<div className={styles.words}>
+							<Said parts={message.parts} where={where} />
+							{continuation ? sent : null}
+						</div>
+						{run === undefined ? null : <RunCard beside={beside} retry={retry} run={run} />}
+					</Elanor.Bubble>
+					{reply === null ? null : <Elanor.Actions>{reply}</Elanor.Actions>}
+				</>
+			) : (
+				<>
+					{heading}
+					{message.kind === "answer" ? (
+						<Answer message={message} />
+					) : author.kind === "agent" && message.parts.every(Predicate.isString) ? (
+						<Post message={message} session={author.session} />
+					) : (
+						<Said parts={message.parts} where={where} />
 					)}
-				</div>
-				{message.kind === "answer" ? (
-					<Answer message={message} />
-				) : author.kind === "agent" && message.parts.every(Predicate.isString) ? (
-					<Post message={message} session={author.session} />
-				) : (
-					<Said parts={message.parts} where={where} />
-				)}
-				{offered}
-				{run === undefined ? null : <RunCard beside={beside} retry={retry} run={run} />}
-				{replies === undefined || replies === 0 || onOpen === undefined ? null : (
+					{offered}
+				</>
+			)}
+			{replies === undefined || replies === 0 || onOpen === undefined ? null : (
+				<Elanor.Footer>
 					<Button
 						aria-label={t("repliesTo", replies, name)}
 						className={styles.replies}
@@ -125,9 +150,9 @@ export const MessageRow = memo(function MessageRow({
 					>
 						{t("replies", replies)}
 					</Button>
-				)}
-			</Elanor.Root>
-		</div>
+				</Elanor.Footer>
+			)}
+		</Elanor.Root>
 	);
 });
 

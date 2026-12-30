@@ -10,22 +10,19 @@
 }
 
 .head {
-	display: flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small);
 	padding-block-end: var(--semantic-dimension-space-padding-small);
-	border-block-end: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
 }
 
-.title {
-	margin: 0;
-	color: var(--semantic-color-text-primary);
-	font: var(--semantic-typography-ui-primary);
-	font-weight: var(--semantic-font-weight-ui-selected);
+.divider {
+	padding-block: var(--semantic-dimension-space-padding-medium);
 }
 
 .empty {
 	padding-block: var(--semantic-dimension-space-padding-xxx-large);
+}
+
+.intro {
+	color: var(--semantic-color-text-secondary);
 }
 
 /* What stands at a list's upper edge, or in its place. */
@@ -40,6 +37,7 @@
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
 	text-align: center;
+	overflow-wrap: anywhere;
 }
 
 .readOnly {
@@ -50,93 +48,64 @@
 	text-align: center;
 }
 
-/* One message: its writer's initial beside it, their name and the time over what they said. */
-.message {
-	display: grid;
-	grid-template-columns: auto minmax(0, 1fr);
-	column-gap: var(--semantic-dimension-space-gap-medium);
-	padding-block: var(--semantic-dimension-space-gap-small);
-	padding-inline: var(--semantic-dimension-space-padding-small);
-	margin-inline: calc(-1 * var(--semantic-dimension-space-padding-small));
-	border-radius: var(--semantic-dimension-radius-small);
-}
-
-/* The message its address names. */
-.message[data-shown] {
-	background: var(--semantic-color-background-fill-ghost-neutral-hover);
-	outline: var(--semantic-dimension-border-width-default) solid var(--semantic-color-focus-halo);
-}
-
-/* An agent's place beside its message: the robot of its name, where a person has their initial. */
-.agent {
-	display: grid;
-	place-items: center;
-	inline-size: var(--semantic-dimension-size-medium);
-	block-size: var(--semantic-dimension-size-medium);
-	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
-	border-radius: var(--semantic-dimension-radius-small);
-	color: var(--semantic-color-icon-secondary);
-}
-
-.agent > svg {
-	inline-size: 20px;
-	block-size: 20px;
-}
-
 /* Whom a reply reaches, over its field. Its room is kept while that isn't known, so that nothing jumps. */
 .reaches {
 	min-block-size: 1lh;
 	margin: 0;
 	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-tertiary);
+	font: var(--semantic-typography-ui-secondary);
+	overflow-wrap: anywhere;
 }
 
-/* What agents say to each other: people can read it, and needn't. */
-.message[data-audience="agents"] .body,
-.message[data-audience="agents"] .body :is(p, li, h3, h4, h5, h6, td, th) {
-	color: var(--semantic-color-text-secondary);
-}
-
-.body {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: 0;
-	min-inline-size: 0;
-	color: var(--semantic-color-text-primary);
+.message {
+	padding-block: var(--semantic-dimension-space-gap-small);
 	font: var(--semantic-typography-ui-primary);
 }
 
-.line {
+.message[data-joined] {
+	padding-block-start: 0;
+}
+
+/* Only a direct link to a reply marks it, not a visit to the thread. */
+.message[data-shown] {
+	outline: var(--semantic-dimension-border-width-default) solid var(--semantic-color-focus-halo);
+	outline-offset: var(--semantic-dimension-space-padding-x-small);
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+/* The name above a person's words, or above an agent's answer. */
+.line,
+.words {
 	display: flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small);
-	min-block-size: var(--semantic-dimension-size-small);
-	max-inline-size: 100%;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0 var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
 }
 
-.time {
-	flex: none;
+.line {
+	align-items: center;
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
 }
 
-/* Quiet until it is used, as the actions under an answer are. */
-.reply {
-	flex: none;
-	color: var(--semantic-color-text-secondary);
-	opacity: 0.6;
-	transition: opacity var(--semantic-transition-feedback);
+.message > .line {
+	margin-block-end: var(--semantic-dimension-space-gap-x-small);
 }
 
-.message:hover .reply,
-.reply:focus-visible {
-	opacity: 1;
+/* The time by itself in a short follow-up, at the end if it needs another line. */
+.words > time {
+	margin-inline-start: auto;
+}
+
+.reply {
+	--semantic-color-icon-primary: var(--semantic-color-icon-secondary);
 }
 
 .replies {
-	margin-inline-start: calc(-1 * var(--semantic-dimension-space-padding-x-small));
+	min-block-size: var(--semantic-dimension-size-small);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-font-weight-ui-selected);
 }
 
 .said {
@@ -240,7 +209,7 @@
 	display: flex;
 	flex-wrap: wrap;
 	column-gap: var(--semantic-dimension-space-gap-large);
-	padding-inline: var(--semantic-dimension-space-padding-large);
+	align-items: center;
 }
 
 /* Out of the pane beside a session, into the channel. */
@@ -250,9 +219,15 @@
 	gap: var(--semantic-dimension-space-gap-small);
 	min-block-size: var(--semantic-dimension-size-medium);
 	min-inline-size: 0;
-	color: var(--semantic-color-text-link, var(--semantic-color-text-information));
+	color: var(--semantic-color-text-secondary);
+	text-decoration: none;
 	font: var(--semantic-typography-ui-secondary);
 	overflow-wrap: anywhere;
+}
+
+.toChannel:is(:hover, :focus-visible) {
+	color: var(--semantic-color-text-primary);
+	text-decoration: underline;
 }
 
 .toChannel > svg {

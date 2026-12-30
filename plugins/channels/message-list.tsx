@@ -36,7 +36,11 @@ export type MessageListProps<Row> = {
 	readonly rows: readonly Row[];
 	/** A row's own key: it names the row for as long as it exists, also after a reload. */
 	readonly keyOf: (row: Row) => string;
-	readonly renderRow: (row: Row) => ReactNode;
+	/**
+	 * Draws a row, after the one before it, for a row may be set closer to that. None for a row that was the first one
+	 * loaded: once more are above it, it would change under the reader.
+	 */
+	readonly renderRow: (row: Row, previous: Row | undefined) => ReactNode;
 	/** What stands above the first row: what is loading, or that nothing comes before. */
 	readonly top?: ReactNode;
 	readonly label: string;
@@ -74,6 +78,8 @@ export function useKeepPlace(): () => void {
 	return useContext(KeepPlace);
 }
 
+const NO_SEAMS: ReadonlySet<string> = new Set();
+
 type KeptRow = { readonly element: HTMLElement; readonly top: number };
 
 export function MessageList<Row>(props: MessageListProps<Row>) {
@@ -82,6 +88,10 @@ export function MessageList<Row>(props: MessageListProps<Row>) {
 	const scroller = useRef<HTMLDivElement>(null);
 	const content = useRef<HTMLDivElement>(null);
 	const [atEnd, setAtEnd] = useState<boolean>();
+	// The rows that were the first one loaded, with more to come above them.
+	const [seams, setSeams] = useState<ReadonlySet<string>>(NO_SEAMS);
+	const first = rows[0] === undefined || !props.hasEarlier ? undefined : keyOf(rows[0]);
+	if (first !== undefined && !seams.has(first)) setSeams(new Set([...seams, first]));
 	const state = useRef({
 		following: true,
 		/** Where the list was scrolled to as its rows were last kept in mind. */
@@ -263,11 +273,11 @@ export function MessageList<Row>(props: MessageListProps<Row>) {
 					<KeepPlace value={keepPlace}>
 						<TranscriptColumn>
 							{top}
-							{rows.map((row) => {
+							{rows.map((row, index) => {
 								const key = keyOf(row);
 								return (
 									<div data-scroll-anchor={key} key={key}>
-										{renderRow(row)}
+										{renderRow(row, seams.has(key) ? undefined : rows[index - 1])}
 									</div>
 								);
 							})}

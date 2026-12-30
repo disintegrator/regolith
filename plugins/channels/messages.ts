@@ -109,7 +109,7 @@ export const messages = channelsPlugin.messages({
 		whyArchived: "The session is archived.",
 		whyUnreachable: "The session didn't take the message.",
 		whyWorker: "The session can't run: its process doesn't start.",
-		openSession: "Open the session",
+		openSession: "Open session",
 		sessionUnavailable: "Its session is not available to you.",
 		waitsForPeople: (count: number) =>
 			count === 1 ? "1 session waits for a person" : `${count} sessions wait for a person`,

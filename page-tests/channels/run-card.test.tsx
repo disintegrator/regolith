@@ -131,10 +131,10 @@ it("names the session only to who may open it, and follows its name", async () =
 		}),
 	);
 	page.render(<RunCard run={runOf(page.person, { session })} />);
-	const link = await page.screen.findByRole("link", { name: "Label filter" });
+	const link = await page.screen.findByRole("link", { name: "Open session: Label filter" });
 	assert.match(link.getAttribute("href") ?? "", new RegExp(`/${session}\\?app=pi\\.coding\\.app$`));
 	await page.things.renameWorkspace({ workspace: session, name: "Archived sessions" });
-	await page.screen.findByRole("link", { name: "Archived sessions" });
+	await page.screen.findByRole("link", { name: "Open session: Archived sessions" });
 	await page.setRole("none");
 	await page.screen.findByText("Its session is not available to you.");
 	assert.ok(page.screen.queryByText(/Archived sessions/) === null);

@@ -1,0 +1,9 @@
+.link {
+	--semantic-dimension-size-icon: var(--semantic-dimension-size-x-small);
+	min-block-size: var(--semantic-dimension-size-small);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.link.quiet:not(:hover, :focus-visible) {
+	color: var(--semantic-color-text-secondary);
+}

@@ -35,7 +35,7 @@ it("shows the work as it goes: starting, working, needs you with a mark on the c
 	assert.deepEqual(await browser.evaluate("globalThis.stood"), ["starting", "working", "needs-you"]);
 	assert.match(
 		await browser.evaluate<string>(`document.querySelector('${card(1)}').innerText`),
-		/Needs you\s*@builder\s*1 open question\s*ship the label filter/,
+		/Needs you\s*@builder\s*Open session\s*1 open question/,
 	);
 	await browser.wait(is(`${GROUP} [data-needs-you="1"]`));
 	await answerFirst(page.server, by);

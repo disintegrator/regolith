@@ -24,6 +24,7 @@ import { memo, type ReactNode, useId } from "react";
 import { type Reason, REASONS, type RunCard as Run, type Standing } from "./contract.ts";
 import { msUntil, useMessageTime } from "./message-time.ts";
 import { messages } from "./messages.ts";
+import { QuietLink } from "./quiet-link.tsx";
 import styles from "./run-card.module.css";
 
 /** Tries the run of thread `root` again. */
@@ -45,21 +46,25 @@ export const RunCard = memo(function RunCard({
 	const details = useDetails(run);
 	return (
 		<section aria-labelledby={heading} className={styles.card} data-run={standing}>
-			<div className={styles.line}>
-				<span aria-hidden="true" className={styles.icon}>
-					{ICONS[standing]}
-				</span>
-				<span className={styles.standing} id={heading} role="status">
-					{t(WORDS[standing])}
-				</span>
-				<span className={styles.handle}>{`@${run.handle.name}`}</span>
+			<div className={styles.summary}>
+				<div className={styles.line}>
+					<span aria-hidden="true" className={styles.icon}>
+						{ICONS[standing]}
+					</span>
+					<span className={styles.standing} id={heading} role="status">
+						{t(WORDS[standing])}
+					</span>
+					<span className={styles.handle} title={`@${run.handle.name}`}>{`@${run.handle.name}`}</span>
+				</div>
+				{session === null || beside === true || standing === "gone" ? null : (
+					<SessionLink asks={standing === "needs-you"} session={session} />
+				)}
 			</div>
 			{details.map((line) => (
 				<p className={styles.detail} key={line}>
 					{line}
 				</p>
 			))}
-			{session === null || beside === true || standing === "gone" ? null : <SessionLink session={session} />}
 			{standing === "could-not-start" && retry !== undefined ? <TryAgain retry={retry} run={run} /> : null}
 		</section>
 	);
@@ -151,8 +156,11 @@ const NOTHING_DECLARED = { running: "", waitingFor: "" };
 
 const INFO = ["info"] as const;
 
-/** The session by its name, a link to it; for who has no role there, that it isn't available. */
-function SessionLink({ session }: { readonly session: SessionId }) {
+/**
+ * The way to the session. Its name, usually the first line of the message above, is said to a screen reader and in the
+ * tooltip alone. For who has no role there, that it isn't available.
+ */
+function SessionLink({ session, asks }: { readonly session: SessionId; readonly asks: boolean }) {
 	const { t } = useMessages(messages);
 	const links = useLinks();
 	const held = useWorkspace(session, INFO);
@@ -164,14 +172,18 @@ function SessionLink({ session }: { readonly session: SessionId }) {
 				{t("sessionUnavailable")}
 			</p>
 		);
+	const name = held.held.data.info.name;
+	const open = t("openSession");
 	return (
-		<a
-			className={styles.session}
+		<QuietLink
+			aria-label={name === "" ? open : `${open}: ${name}`}
+			asks={asks}
+			title={name || open}
 			data-run-session="ready"
 			href={links.href({ kind: "workspace", workspace: session }, { kind: "app", app: CodingApp })}
 		>
-			{held.held.data.info.name || t("openSession")}
-		</a>
+			{open}
+		</QuietLink>
 	);
 }
 

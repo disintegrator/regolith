@@ -225,7 +225,7 @@ What is archived, removed or could not start posts nothing: the card says it.
 
 ### The card
 
-`run-card.tsx`, on the thread's first message. Its words come from the run; only the session's name comes from the session, starts no worker and is never stored.
+`run-card.tsx`, on the thread's first message. Its words come from the run; only the session's name comes from the session, starts no worker and is never stored. The link says "Open session"; the name, usually the message's own first line, is in its tooltip and what a screen reader hears.
 
 - **Under the standing**, a line for each: open questions, when it goes on, why it failed or stopped, a message that waits. A wake less than a minute away is Pi trying a request again ("It will try again."), a later one a time the agent waits for ("It waits until 22:19.").
 - **`reason` is read by the standing.** On a run at work it holds the number of questions and the next wake, for which there is no column. Else it is a code: one of `REASONS`, or Pi Roam's, which `useFailureWords` puts into words. `interrupted` is ours on a run that could not start and Pi Roam's on a failed one. For a code nobody knows: "Its session says why."
@@ -313,6 +313,10 @@ A message carries no mentions to the agent: a document named in it arrives as it
 ### Messages
 
 `message-list.tsx` is a list of our own, for none could be reused. The scroller stands on its end, so what loads above the reader moves nothing; what changes below the row they read is put right by hand. A thread shows its first message above everything, also while older replies are loading. At the top level answers and notices show in a thread's number of replies alone.
+
+- **A person's words** (`message-row.tsx`) stand in a bubble of Pi Roam's `Message`: the reader's own at the end of the line, everyone else's at its start. What an agent writes has no bubble, only its handle and the time above it.
+- **Messages are joined** (`continues.ts`), so set closer, when the same person, or the same session under the same handle, goes on within five minutes of the same day. A person's then leaves out the name and has the time after the words. One sent with a button, one written for agents, one with a card or buttons, and one a link points at stand by themselves. Nor is a row joined that was the first one loaded, so that it doesn't change when earlier ones come above it.
+- **The run's card** is inside the bubble of the message that started it: standing, handle and "Open session" on one line, any details under it.
 
 - **An answer** (`answer.tsx`) is Markdown. Whole or folded is the message's own, so a changed setting redraws no old one. Folded, it shows its blocks up to the first paragraph, else the first block (`folding-text.tsx`). "Open in its session" shows for whoever may open that; the others are told only where words are missing. Pictures are links, so that reading a channel asks no other server for anything.
 - **An agent's post** is drawn alike, with a link to its session, since two sessions of one handle look alike. One for `agents` says so.

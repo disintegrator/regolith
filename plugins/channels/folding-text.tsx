@@ -8,7 +8,7 @@ import {
 	MarkdownRoot,
 } from "@earendil-works/elanor-markdown/react";
 import { Button, Heading } from "@earendil-works/elanor-react";
-import { useMessages } from "@earendil-works/pi-roam/v1/web";
+import { ExpandLessIcon, ExpandMoreIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import styles from "./answer.module.css";
 import { useKeepPlace } from "./message-list.tsx";
@@ -68,6 +68,7 @@ export function FoldingText({
 						data-answer-fold=""
 						density="compact"
 						hierarchy="tertiary"
+						iconEnd={open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
 						onClick={() => {
 							keepPlace();
 							toggled.current = true;

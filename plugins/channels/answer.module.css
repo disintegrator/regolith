@@ -4,15 +4,28 @@
 	flex-direction: column;
 	align-items: flex-start;
 	gap: var(--semantic-dimension-space-gap-x-small);
-	inline-size: 100%;
 	min-inline-size: 0;
 }
 
+/* As in a transcript, keep prose's rhythm and use the conversation's typeface. */
 .text {
+	--semantic-typography-prose-primary-font-family: var(--semantic-typography-ui-primary-font-family);
+	--semantic-typography-prose-secondary-font-family: var(--semantic-typography-ui-secondary-font-family);
+	--semantic-typography-code-primary: var(--semantic-typography-code-secondary);
 	position: relative;
 	inline-size: 100%;
 	min-inline-size: 0;
 	overflow-wrap: anywhere;
+}
+
+/* A table can scroll within an answer. Keep its cells legible. */
+.text :is(th, td) {
+	overflow-wrap: normal;
+}
+
+/* What agents say to each other: people can read it, and needn't. */
+.answer[data-post="agents"] .text {
+	--semantic-color-text-primary: var(--semantic-color-text-secondary);
 }
 
 /* Where the unfolded part starts: takes the focus, and no room. */
@@ -21,17 +34,19 @@
 	outline: none;
 }
 
-.fold {
-	font: var(--semantic-typography-ui-secondary);
-	margin-inline-start: calc(-1 * var(--semantic-dimension-space-padding-x-small));
-}
-
 .foot {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	column-gap: var(--semantic-dimension-space-gap-medium);
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
 	min-block-size: var(--semantic-dimension-size-small);
+	margin-inline-start: calc(-1 * var(--semantic-dimension-space-control-padding-inline-x-small));
+}
+
+.fold {
+	--semantic-dimension-size-icon: var(--semantic-dimension-size-x-small);
+	min-block-size: var(--semantic-dimension-size-small);
+	font: var(--semantic-typography-ui-secondary);
 }
 
 .note {
@@ -40,36 +55,29 @@
 	font: var(--semantic-typography-ui-secondary);
 }
 
-.link {
-	color: var(--semantic-color-text-link, var(--semantic-color-text-information));
-	font: var(--semantic-typography-ui-secondary);
-}
-
 /* The plugin's own line about the work: quieter than what anyone said. */
 .notice {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: baseline;
-	gap: var(--semantic-dimension-space-gap-small);
-	padding-block: var(--semantic-dimension-space-gap-small);
-	padding-inline: var(--semantic-dimension-space-padding-small);
-	margin-inline: calc(-1 * var(--semantic-dimension-space-padding-small));
-	border-radius: var(--semantic-dimension-radius-small);
+	gap: 0 var(--semantic-dimension-space-gap-small);
+	padding-block: var(--semantic-dimension-space-padding-small);
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
 }
 
 .notice[data-shown] {
-	background: var(--semantic-color-background-fill-ghost-neutral-hover);
 	outline: var(--semantic-dimension-border-width-default) solid var(--semantic-color-focus-halo);
+	outline-offset: var(--semantic-dimension-space-padding-x-small);
+	border-radius: var(--semantic-dimension-radius-small);
 }
 
 .notice > p {
 	margin: 0;
-	min-inline-size: 0;
 	overflow-wrap: anywhere;
 }
 
 .notice > time {
-	flex: none;
 	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
 }

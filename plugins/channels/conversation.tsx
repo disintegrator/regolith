@@ -59,7 +59,7 @@ export function Conversation<Row extends Message>({
 	readonly name: "channel" | "thread";
 	readonly label: string;
 	readonly rows: readonly Row[];
-	readonly renderRow: (row: Row) => ReactNode;
+	readonly renderRow: (row: Row, previous: Row | undefined) => ReactNode;
 	/** What stands over every message, also over those not loaded yet. */
 	readonly above?: ReactNode;
 	/** What stands over the first message once it is loaded. */
@@ -114,7 +114,9 @@ export function Conversation<Row extends Message>({
 				</Button>
 			</div>
 		) : moreAfter ? (
-			<p className={styles.edge}>{t("loadingEarlier")}</p>
+			<p className={styles.edge} role="status">
+				{t("loadingEarlier")}
+			</p>
 		) : (
 			start
 		);
@@ -174,7 +176,9 @@ export function Line({ children }: { readonly children: ReactNode }) {
 export function Failed({ error }: { readonly error: string }) {
 	return (
 		<TranscriptColumn>
-			<ErrorLine text={error} />
+			<div className={styles.edge}>
+				<ErrorLine text={error} />
+			</div>
 		</TranscriptColumn>
 	);
 }
