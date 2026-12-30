@@ -102,7 +102,7 @@ Names are stored, so changing one takes a migration.
 
 ### `channel`
 
-Editors make one, and the add sheet asks for its name (`channel-make.tsx`): without a form of our own Pi Roam would make it at once, called "Channel". A tick and a method can't share a name, so the posting tick is `write`.
+Editors make one, and the add sheet asks for its name (`channel-make.tsx`): without a form of our own Pi Roam would make it at once, called "Channel". Enter in the name presses the sheet's Make button, since the sheet hands a form no way to make. A tick and a method can't share a name, so the posting tick is `write`.
 
 | Tick     | Who                                         | Gives                                             |
 | -------- | ------------------------------------------- | ------------------------------------------------- |

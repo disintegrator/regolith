@@ -144,7 +144,7 @@ describe("the Channels group", () => {
 		await picture(browser, "new-channel");
 		await browser.type("[data-channel-name]", "releases");
 		assert.equal((await browser.evaluate<string[]>(texts)).length, 2);
-		await browser.click("[data-things-make-go]");
+		await browser.enter();
 		await browser.wait(`${texts}.includes("releases") && ${is(FIELD)} && ${isNot("[data-sheet-frame]")}`);
 		assert.deepEqual(browser.errors, []);
 	});
