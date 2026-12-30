@@ -1,5 +1,5 @@
 // What is kept of teams, beside `tables.ts` in the same store, and by its rules: no null but in a `json(...)` column, no
-// schema of Pi Roam's, and another column or index takes a new version once it ran somewhere. Nothing starts a team yet.
+// schema of Pi Roam's, and another column or index takes a new version once it ran somewhere.
 //
 // What may be shown to whoever reads the channel is apart from what may not: `teams`, `team-works` and `team-events` name
 // purposes and states; briefs and results are in `team-texts` alone, a handle's instructions in `team-seats`.
