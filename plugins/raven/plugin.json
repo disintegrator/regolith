@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "regolith.raven",
+	"version": "0.1.0",
+	"title": "Raven",
+	"icon": "how_to_vote",
+	"requires": ["pi.environments", "pi.harness", "pi.sessions", "pi.sign-in", "pi.transcript"],
+	"description": "Review the changes where a conversation works, navigate code with language servers, and send comments or approval to that conversation."
+}

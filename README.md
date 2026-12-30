@@ -5,6 +5,9 @@
 Each folder in `plugins/` is one plugin, named `regolith.<folder>`. Pi loads the repository as one source, and each
 plugin can be turned on and off by itself.
 
+[Raven](plugins/raven/README.md) brings guided code review into a session pane. It needs a `raven` binary with
+`raven host` on the machine where the conversation works, not an MCP server.
+
 The plugins are written in [Effect](https://effect.website). `shared/roam.ts` is the bridge between it and Pi Roam.
 
 ## Set up
