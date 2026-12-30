@@ -109,15 +109,6 @@ const ChannelItem = memo(function ChannelItem({ row, model }: { readonly row: Ra
 	);
 });
 
-/** A channel's icon in the sidebar. In the group the heading has it for them all, and the names start under the heading's. */
-export function ChannelRowIcon() {
-	return (
-		<span className={styles.rowIcon} data-channel-icon="">
-			<ForumIcon />
-		</span>
-	);
-}
-
 /** The end of a channel's row, in the group and wherever else the sidebar lists it: which one it is, what waits, and its dot. */
 export function ChannelRowEnd({ row }: { readonly row: RailRow }) {
 	const reading = useReading(row.kind === "thing" ? row.thing : "");

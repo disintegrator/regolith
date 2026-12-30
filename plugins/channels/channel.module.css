@@ -187,22 +187,8 @@
 	color: inherit;
 }
 
-.rowIcon {
-	display: contents;
-}
-
-.rowIcon > svg {
-	inline-size: 100%;
-	block-size: 100%;
-}
-
 .rows {
 	gap: 0;
-}
-
-/* The heading has the icon for them all. Its column stays, so that the names start under the heading's. */
-.rows .rowIcon {
-	display: none;
 }
 
 .end {

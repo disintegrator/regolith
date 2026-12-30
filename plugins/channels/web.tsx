@@ -5,7 +5,7 @@ import { CodingRailRows, CodingRailSections } from "@earendil-works/pi-roam/v1/w
 import { ChannelMake } from "./channel-make.tsx";
 import { ChannelSettings, SETTINGS_READ } from "./channel-settings.tsx";
 import { CHANNEL_READ, ChannelScreen } from "./channel-view.tsx";
-import { ChannelRowEnd, ChannelRowIcon, ChannelsGroup } from "./channels-group.tsx";
+import { ChannelRowEnd, ChannelsGroup } from "./channels-group.tsx";
 import { ChannelKind, ChannelView, HandleKind } from "./contract.ts";
 import { registerHandles } from "./handle-mention.tsx";
 import { HANDLE_READ, HandleMake, HandleSettings } from "./handle-settings.tsx";
@@ -53,7 +53,7 @@ export default defineFacet((_host, self) => {
 		// Between Pinned (10) and the tree of projects (50).
 		{ slot: "body", part: channelsPlugin.id("group"), order: 30, component: ChannelsGroup },
 	]);
-	self.contribute(CodingRailRows, [{ kind: ChannelKind.name, icon: ChannelRowIcon, line: ChannelRowEnd }]);
+	self.contribute(CodingRailRows, [{ kind: ChannelKind.name, line: ChannelRowEnd }]);
 	// "New Channel" in a project's own menu.
 	self.contribute(Recommended, [{ place: Project, kinds: [ChannelKind] }]);
 	registerPeople(self);
