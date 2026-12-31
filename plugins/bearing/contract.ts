@@ -2,6 +2,7 @@
 import {
 	arr,
 	bool,
+	int,
 	method,
 	obj,
 	opt,
@@ -21,6 +22,8 @@ export type Where = Static<typeof Where>;
 export const Pull = obj({ url: str(), title: str(), state: str(), branch: str(), active: bool(), current: bool() });
 export type Pull = Static<typeof Pull>;
 export const Snapshot = obj({
+	/** Age of the GitHub reading, independent of the more frequent Git checks. */
+	ageMs: int({ min: 0 }),
 	root: str(),
 	main: str(),
 	branch: str(),
@@ -32,14 +35,14 @@ export const Snapshot = obj({
 });
 export type Snapshot = Static<typeof Snapshot>;
 export const Bearing = bearingPlugin.remote("bearing", {
-	version: 1,
+	version: 2,
 	params: WHERE,
 	hostAddress: () => Server(),
 	admission: obj({}),
 	methods: { read: method(obj({ force: opt(bool()) }), Snapshot) },
 });
 export const Probe = bearingPlugin.remote("probe", {
-	version: 1,
+	version: 2,
 	params: WHERE,
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),

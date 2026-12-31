@@ -6,6 +6,8 @@ import facet, { Bar } from "../../plugins/bearing/web.tsx";
 const facets = [{ name: "regolith.bearing", facet }];
 const at = { folder: "/work/feature/src", machine: "Laptop" };
 const checkout = {
+	ageMs: 0,
+	checkedAt: Date.now(),
 	root: "/work/feature",
 	main: "/work/app",
 	branch: "api",
@@ -25,13 +27,47 @@ const api = {
 it("shows the working folder separately from the linked checkout and its main worktree", async () => {
 	const page = await componentPage({ facets });
 	page.render(<Bar {...at} snapshot={{ ...checkout, pulls: [] }} />);
+	assert.ok(page.screen.queryByRole("link") === null);
 	await page.user.click(await page.screen.findByText("src"));
 	await page.screen.findByText(at.folder);
 	await page.screen.findByText(checkout.root);
 	await page.screen.findByText(checkout.main);
 	await page.screen.findByRole("button", { name: "Copy branch" });
+	const repo = await page.screen.findByRole("link", { name: checkout.repository });
+	assert.equal(repo.getAttribute("href"), "https://github.com/org/app");
+	assert.equal(repo.getAttribute("target"), "_blank");
+});
+it("omits the repository link without a GitHub remote", async () => {
+	const page = await componentPage({ facets });
+	page.render(<Bar {...at} snapshot={{ ...checkout, repository: "", pulls: [] }} />);
+	await page.user.click(await page.screen.findByText("src"));
+	await page.screen.findByText(at.folder);
 	assert.ok(page.screen.queryByRole("link") === null);
 });
+for (const stale of [true, false]) {
+	it(
+		stale ? "refreshes once on opening with minute-old PR data" : "does not refresh on opening with fresh PR data",
+		async () => {
+			const page = await componentPage({ facets });
+			let reads = 0;
+			const snapshot = { ...checkout, checkedAt: Date.now() - (stale ? 60_000 : 0), pulls: [] };
+			page.render(
+				<Bar
+					{...at}
+					snapshot={snapshot}
+					refresh={() => {
+						reads++;
+					}}
+				/>,
+			);
+			assert.equal(reads, 0);
+			await page.user.click(await page.screen.findByText("src"));
+			await page.screen.findByText(at.folder);
+			await page.loaded();
+			assert.equal(reads, stale ? 1 : 0);
+		},
+	);
+}
 it("links a lone PR directly", async () => {
 	const page = await componentPage({ facets });
 	page.render(<Bar {...at} snapshot={{ ...checkout, pulls: [api] }} />);

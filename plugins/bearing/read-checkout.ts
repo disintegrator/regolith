@@ -15,7 +15,7 @@ function sameHistory(pulls: readonly Pull[], history: readonly Pull[]) {
 
 /** One cache per Probe. Never cache Git: even a commit on the same branch should show its new revision. */
 export function readCheckout() {
-	let cache: { until: number; snapshot: Snapshot } | undefined;
+	let cache: { at: number; until: number; snapshot: Snapshot } | undefined;
 	return Effect.fnUntraced(function* (history: readonly Pull[], force = false) {
 		const at = yield* checkout;
 		const now = yield* Clock.currentTimeMillis;
@@ -27,10 +27,11 @@ export function readCheckout() {
 				last.repository === at.repository &&
 				sameHistory(last.pulls, history)
 			)
-				return { ...last, ...at };
+				return { ...last, ...at, ageMs: Math.max(0, now - cache.at) };
 		}
 		const snapshot = yield* inspect(history, at);
-		cache = { until: now + (snapshot.unavailable ? 15_000 : 60_000), snapshot };
+		const checked = yield* Clock.currentTimeMillis;
+		cache = { at: checked, until: checked + (snapshot.unavailable ? 15_000 : 60_000), snapshot };
 		return snapshot;
 	});
 }

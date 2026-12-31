@@ -13,7 +13,7 @@ import {
 import { useMachines } from "@earendil-works/pi-roam/v1/web/environments";
 import { useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
 import { composerPart, type ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Bearing, type Where, type Snapshot, type Pull } from "./contract.ts";
 import { bearingPlugin } from "./plugin.ts";
 import { messages } from "./messages.ts";
@@ -58,13 +58,13 @@ type Place = { folder: string; machine: string };
 
 function Live({ remote, ...place }: Place & { remote: PlainAccess<typeof Bearing> }) {
 	const { pending, overlap } = useAction(remote);
-	const [snapshot, setSnapshot] = useState<Snapshot>();
+	const [snapshot, setSnapshot] = useState<Reading>();
 	const [failed, setFailed] = useState(false);
 	const refresh = async (force = false) => {
 		if (pending) return;
 		const result = await overlap((ctx) => remote.read(force ? { force: true } : {}, ctx));
 		setFailed(result.kind === "failed");
-		if (result.kind === "done") setSnapshot(result.value);
+		if (result.kind === "done") setSnapshot({ ...result.value, checkedAt: Date.now() - result.value.ageMs });
 	};
 	const tick = useEffectEvent(() => {
 		if (!document.hidden) void refresh();
@@ -82,6 +82,19 @@ function Live({ remote, ...place }: Place & { remote: PlainAccess<typeof Bearing
 	return <Bar {...place} snapshot={snapshot} failed={failed} pending={pending} refresh={() => void refresh(true)} />;
 }
 
+type Reading = Snapshot & { checkedAt: number };
+
+// PickerShell mounts its contents once per opening, both in the desktop popover and on phones.
+function RefreshOnOpen({ checkedAt, refresh }: { checkedAt: number | undefined; refresh: (() => void) | undefined }) {
+	const opened = useRef(false);
+	useEffect(() => {
+		if (opened.current) return;
+		opened.current = true;
+		if (checkedAt === undefined || Date.now() - checkedAt >= 60_000) refresh?.();
+	}, [checkedAt, refresh]);
+	return null;
+}
+
 function name(path: string) {
 	return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }
@@ -92,7 +105,7 @@ export function Bar({
 	failed,
 	pending,
 	refresh,
-}: Place & { snapshot?: Snapshot | undefined; failed?: boolean; pending?: boolean; refresh?: () => void }) {
+}: Place & { snapshot?: Reading | undefined; failed?: boolean; pending?: boolean; refresh?: () => void }) {
 	const { t } = useMessages(messages);
 	const linked = s?.root && s.main && s.root !== s.main;
 	const branch = s?.branch || (s?.revision ? t("detached", s.revision.slice(0, 8)) : "");
@@ -125,9 +138,12 @@ export function Bar({
 			>
 				{() => (
 					<div className={styles.details}>
+						<RefreshOnOpen checkedAt={s?.checkedAt} refresh={refresh} />
 						<Field label={t("machine")} value={machine} />
 						<Field label={t("folder")} value={folder} copy />
-						<Field label={t("repository")} value={s?.repository} />
+						{s?.repository ? (
+							<Field label={t("repository")} value={s.repository} href={`https://github.com/${s.repository}`} />
+						) : null}
 						{linked && <Field label={t("linked")} value={s.root} copy />}
 						<Field label={t("main")} value={s?.main} copy />
 						<Field label={t("branch")} value={s?.branch} copy />
@@ -146,14 +162,30 @@ export function Bar({
 	);
 }
 
-function Field({ label, value, copy }: { label: string; value: string | undefined; copy?: boolean }) {
+function Field({
+	label,
+	value,
+	copy,
+	href,
+}: {
+	label: string;
+	value: string | undefined;
+	copy?: boolean;
+	href?: string;
+}) {
 	const { t } = useMessages(messages);
 	if (!value) return null;
 	return (
 		<div className={styles.field}>
 			<div>
 				<small>{label}</small>
-				{value}
+				{href ? (
+					<a href={href} target="_blank" rel="noreferrer">
+						{value}
+					</a>
+				) : (
+					value
+				)}
 			</div>
 			{copy && <CopyButton aria-label={t("copy", label)} copiedLabel={t("copied")} value={value} />}
 		</div>

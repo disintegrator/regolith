@@ -47,6 +47,7 @@
 	flex-shrink: 0.6;
 }
 .linked,
+.field a,
 .single,
 .pull strong {
 	color: var(--semantic-color-icon-information);

@@ -173,5 +173,5 @@ export const inspect = Effect.fnUntraced(function* (
 	}
 	const pulls = [...seen.values()];
 	const complete = yield* refresh(stack ? pulls : earlier);
-	return { ...at, stack, unavailable: unavailable || !complete, pulls };
+	return { ...at, ageMs: 0, stack, unavailable: unavailable || !complete, pulls };
 });
