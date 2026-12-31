@@ -1,8 +1,8 @@
 # Bearing
 
-Look below the session composer to see the working folder, branch (or detached commit) and whether the checkout is
-its repository's main worktree or a linked one. At the root of a linked checkout the first name identifies the main
-worktree and the linked label identifies this checkout. Press the location for the machine, full paths, branch and
+The bar below the session composer shows the current folder and branch (or detached commit). Only linked worktrees
+get a worktree label.
+Press the location for the machine, full paths, GitHub repository link, branch and
 commit, copy buttons and **Refresh**. The folder follows the conversation, not a `cd` inside an individual command.
 
 One PR links straight to GitHub. **N PRs** opens the list, with the current stack in merge order, the checked-out

@@ -4,6 +4,7 @@ import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import {
 	FolderIcon,
 	KeyboardArrowDownIcon,
+	LinkIcon,
 	PickerShell,
 	type PlainAccess,
 	useAction,
@@ -117,15 +118,16 @@ export function Bar({
 				trigger={
 					<button type="button" className={styles.location} data-bearing-location="" title={folder}>
 						<FolderIcon aria-hidden />
-						<span>{name(linked && folder === s.root ? s.main : folder)}</span>
+						<span>{name(folder)}</span>
 						{branch && (
 							<span data-bearing-branch="" className={styles.branch}>
 								{branch}
 							</span>
 						)}
-						{s?.root && s.main ? (
-							<span className={linked ? styles.linked : undefined}>
-								{linked ? `${t("linked")}: ${name(s.root)}` : t("main")}
+						{linked ? (
+							<span className={styles.linked}>
+								<LinkIcon aria-hidden />
+								{t("linked")}
 							</span>
 						) : null}
 						{warning && (

@@ -24,6 +24,26 @@ const api = {
 	active: true,
 	state: "OPEN",
 };
+it("shows the folder and branch without a worktree label in the main checkout", async () => {
+	const page = await componentPage({ facets });
+	page.render(
+		<Bar folder={checkout.main} machine={at.machine} snapshot={{ ...checkout, root: checkout.main, pulls: [] }} />,
+	);
+	const button = await page.screen.findByRole("button", { name: /^app.*api$/ });
+	await page.user.click(button);
+	await page.screen.findByText("Main worktree");
+});
+it("names the linked folder once instead of showing the main checkout first", async () => {
+	const page = await componentPage({ facets });
+	page.render(<Bar folder={checkout.root} machine={at.machine} snapshot={{ ...checkout, pulls: [] }} />);
+	const button = await page.screen.findByRole("button", { name: /^feature.*api.*Linked worktree$/ });
+	assert.equal(button.textContent?.match(/feature/g)?.length, 1);
+	const branch = page.screen.getByText("api");
+	const linked = page.screen.getByText("Linked worktree");
+	assert.equal(getComputedStyle(branch).color, getComputedStyle(linked).color);
+	assert.ok(linked.querySelector('svg[aria-hidden="true"]'));
+	assert.ok(page.screen.queryByRole("link") === null);
+});
 it("shows the working folder separately from the linked checkout and its main worktree", async () => {
 	const page = await componentPage({ facets });
 	page.render(<Bar {...at} snapshot={{ ...checkout, pulls: [] }} />);

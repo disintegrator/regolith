@@ -25,7 +25,6 @@
 }
 .bar button:hover,
 .pull,
-.branch,
 .field {
 	color: var(--semantic-color-text-primary);
 }
@@ -43,10 +42,13 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+.linked svg {
+	vertical-align: -0.15em;
+	margin-inline-end: 0.35em;
+}
 .location .branch {
 	flex-shrink: 0.6;
 }
-.linked,
 .field a,
 .single,
 .pull strong {
