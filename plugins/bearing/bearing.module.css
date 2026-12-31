@@ -1,0 +1,94 @@
+.bar,
+.location,
+.count,
+.field,
+.pull {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+.bar,
+.details {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	max-inline-size: 100%;
+	min-inline-size: 0;
+}
+.bar button {
+	background: none;
+	color: inherit;
+	font: inherit;
+	border: 0;
+	padding: 0;
+	cursor: pointer;
+	min-block-size: 1.75rem;
+}
+.bar button:hover,
+.pull,
+.branch,
+.field {
+	color: var(--semantic-color-text-primary);
+}
+.bar svg {
+	inline-size: 1em;
+	block-size: 1em;
+	flex: none;
+}
+.location,
+.location span {
+	min-inline-size: 0;
+	white-space: nowrap;
+}
+.location span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.location .branch {
+	flex-shrink: 0.6;
+}
+.linked,
+.single,
+.pull strong {
+	color: var(--semantic-color-icon-information);
+}
+.count,
+.single {
+	flex: none;
+	white-space: nowrap;
+}
+.details {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-medium);
+	padding: var(--semantic-dimension-space-gap-medium);
+	overflow-wrap: anywhere;
+}
+.details small {
+	display: block;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+.field,
+.pull {
+	justify-content: space-between;
+}
+.pull {
+	padding-block: var(--semantic-dimension-space-gap-small);
+	text-decoration: none;
+}
+.pull:hover span {
+	text-decoration: underline;
+}
+.pull small {
+	flex: none;
+}
+@media (pointer: coarse) {
+	.bar button,
+	.single {
+		min-block-size: 2.5rem;
+		display: flex;
+		align-items: center;
+	}
+}
+.branch::before {
+	content: "⑂ ";
+}

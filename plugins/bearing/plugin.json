@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "regolith.bearing",
+	"version": "0.1.0",
+	"title": "Bearing",
+	"description": "The working folder, Git worktree, branch and pull requests of a session."
+}
