@@ -25,8 +25,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { denial, fromRoam, refusal, type RoamError, runRoam } from "../../shared/roam.ts";
 import { admitReviewer } from "./access.ts";
+import { assetOf, hashOf, isNonced } from "./asset.ts";
 import { RAVEN_SWITCHES, RavenTools } from "./contract.ts";
-import { FRAME_ROUTE, frameHeaders, framePath, whereOf } from "./frame.ts";
+import { frameHeaders, LOADER, type Part, pathOf, routeOf, whereOf } from "./frame.ts";
 import { messages } from "./messages.ts";
 import { Host, Pane, type Where } from "./own.ts";
 import { ravenPlugin } from "./plugin.ts";
@@ -79,7 +80,7 @@ function servePane(host: FacetHost<PiRoamPrincipal>): void {
 			const run = <A>(effect: Effect.Effect<A, RoamError, Raven>, ctx: Context) =>
 				runRoam(Effect.provideService(effect, Raven, raven), ctx);
 			return {
-				frame: (_args, ctx) =>
+				frame: ({ cache }, ctx) =>
 					run(
 						Effect.gen(function* () {
 							const { principal } = ctx;
@@ -88,11 +89,20 @@ function servePane(host: FacetHost<PiRoamPrincipal>): void {
 									message: messages.message("noSignIn"),
 								});
 							const { signIn } = principal;
+							const address = (part: Part) =>
+								fromRoam(async (call) =>
+									(await ctx.get(SignIns, {})).urlToken({ signIn, path: pathOf(part, where) }, call),
+								).pipe(Effect.map(({ url }) => url));
 							// Raven that doesn't start says why here; in the frame there would be only an empty page.
-							yield* raven.call("hello", {});
-							return yield* fromRoam(async (call) =>
-								(await ctx.get(SignIns, {})).urlToken({ signIn, path: framePath(where) }, call),
-							);
+							if (cache !== true) {
+								yield* raven.call("hello", {});
+								return { url: yield* address("frame") };
+							}
+							// What the page has kept is asked for by the name of what Raven has now.
+							const { html } = yield* Effect.flatMap(raven.call("frame", {}), answerAs(Page));
+							if (isNonced(html)) return { url: yield* address("frame") };
+							const [url, asset] = yield* Effect.all([address("load"), address("asset")], { concurrency: 2 });
+							return { url, hash: hashOf(html), asset };
 						}),
 						ctx,
 					),
@@ -148,33 +158,67 @@ const ask = (host: RoamHost<PiRoamPrincipal>, where: Where, method: string, inpu
 function serveFrame(host: FacetHost<PiRoamPrincipal>): void {
 	contribute(host, ravenPlugin.id("frame"), (self) => {
 		const runtime = self.registry(ServerRuntime);
+		/** Raven's page as Raven has it now. */
+		const pageOf = async (where: Where, ctx: Context) => {
+			const asked = ask(runtime.value.host, where, "frame", {});
+			return (await runRoam(Effect.flatMap(asked, answerAs(Page)), ctx)).html;
+		};
 		self.contribute(Http, {
 			csp: { "frame-src": ["'self'"] },
-			routes: { [FRAME_ROUTE]: { handler: (request, ctx) => framed(runtime.value.host, request, ctx) } },
+			routes: {
+				[routeOf("frame")]: {
+					handler: (request, ctx) =>
+						reviewed(request, ctx, async (where, call) => ({
+							kind: "html",
+							body: await pageOf(where, call),
+							headers: frameHeaders(request.framer),
+						})),
+				},
+				[routeOf("load")]: {
+					handler: (request, ctx) =>
+						reviewed(request, ctx, async () => ({
+							kind: "html",
+							body: LOADER,
+							headers: frameHeaders(request.framer),
+						})),
+				},
+				[routeOf("asset")]: {
+					handler: (request, ctx) =>
+						reviewed(request, ctx, async (where, call) =>
+							assetOf(await pageOf(where, call), request.headers.get("accept-encoding")),
+						),
+				},
+			},
 		});
 	});
 }
 
-/** Raven's page, for the person the address signs in, who has to be let in on the review as anywhere. */
-async function framed(host: RoamHost<PiRoamPrincipal>, request: HttpRequest, ctx: Ctx): Promise<HttpResponse> {
+/**
+ * `answer`, for the person the address signs in, who has to be let in on the review as anywhere, to the end of what is
+ * sent. The review is held in the request's scope, which ends, and lets go of it, with the last byte or the browser.
+ */
+async function reviewed(
+	request: HttpRequest,
+	ctx: Ctx,
+	answer: (where: Where, ctx: Context) => Promise<HttpResponse>,
+): Promise<HttpResponse> {
 	const where = whereOf(request.params);
 	if (where === undefined) return { kind: "error", status: 400 };
 	const lost = new AbortController();
 	try {
-		const pane = await ctx.get(Pane, where);
-		try {
-			abortWhenLost(pane, "frame", lost, ctx);
-			const page = Effect.flatMap(ask(host, where, "frame", {}), answerAs(Page));
-			const { html } = await runRoam(page, withAbortSignal(lost.signal, ctx));
-			if (lost.signal.aborted) return { kind: "error", status: 403 };
-			return { kind: "html", body: html, headers: frameHeaders(request.framer) };
-		} finally {
-			pane.release();
-		}
+		abortWhenLost(await ctx.get(Pane, where), "frame", lost, ctx);
+		const response = await answer(where, withAbortSignal(lost.signal, ctx));
+		if (lost.signal.aborted) return { kind: "error", status: 403 };
+		if (response.kind !== "bytes") return response;
+		return {
+			...response,
+			read: async (...piece) => {
+				lost.signal.throwIfAborted();
+				return response.read(...piece);
+			},
+		};
 	} catch (error) {
 		if (lost.signal.aborted || isChordError(error, "forbidden")) return { kind: "error", status: 403 };
 		throw error;
-	} finally {
-		lost.abort();
 	}
 }

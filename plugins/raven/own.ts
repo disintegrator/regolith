@@ -59,13 +59,17 @@ export const Trust = obj({ changeSetId: str({ min: 1, max: 1000 }), allowed: boo
 export const Pane = ravenPlugin.remote(
 	"pane",
 	{
-		version: 1,
+		// Not by `evolve`: what that makes loses `linger: false`.
+		version: 2,
 		params: WHERE,
 		hostAddress: () => Server(),
 		admission: obj({}),
 		methods: {
-			/** An address of Raven's page, good for one load. */
-			frame: method(obj({}), obj({ url: str() })),
+			/**
+			 * An address of Raven's page, good for one load. With `cache`, one of a small page that takes Raven's from Pi's
+			 * page (`LOADER`), with the SHA-256 of the page it is to be given and an address that answers its bytes once.
+			 */
+			frame: method(obj({ cache: opt(bool()) }), obj({ url: str(), hash: opt(str()), asset: opt(str()) })),
 			call: method(obj({ method: oneOf("open", "rpc"), input: unknown() }), unknown()),
 			trust: method(Trust, unknown()),
 			/** Sends nothing: what `send` would. */

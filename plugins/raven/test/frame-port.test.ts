@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { after, it } from "node:test";
-import { type Answer, answerOn } from "../frame-port.ts";
+import { type Answer, answerOn, asksForPage } from "../frame-port.ts";
 import type { Look } from "../look.ts";
 
 const open: MessagePort[] = [];
@@ -78,4 +78,21 @@ it("tells the page Pi's look and hands it a font, unasked and without a number",
 		},
 	);
 	assert.equal(bytes.byteLength, 0, "handed over, not copied");
+});
+
+it("gives a page only to the frame it is for, on the one port it brought", () => {
+	const window = {} as Window;
+	const frame = { contentWindow: window } as HTMLIFrameElement;
+	const { port1, port2 } = new MessageChannel();
+	open.push(port1, port2);
+	const asks = { source: window, origin: "null", data: { kind: "raven.load", version: 1 }, ports: [port1] };
+	const portOf = (event: object) => asksForPage({ ...asks, ...event } as unknown as MessageEvent, frame);
+	assert.equal(portOf({}), port1);
+	assert.equal(portOf({ source: {} }), undefined);
+	assert.equal(portOf({ source: null }), undefined);
+	assert.equal(portOf({ origin: "https://pi.example" }), undefined);
+	assert.equal(portOf({ data: { kind: "raven.ready", version: 1 } }), undefined);
+	assert.equal(portOf({ data: { kind: "raven.load", version: 2 } }), undefined);
+	assert.equal(portOf({ ports: [] }), undefined);
+	assert.equal(portOf({ ports: [port1, port2] }), undefined);
 });

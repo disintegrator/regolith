@@ -37,6 +37,13 @@
 			return false;
 		}
 	};
+	const storesNothing = () => {
+		try {
+			return localStorage === undefined;
+		} catch {
+			return true;
+		}
+	};
 	/** Another one is another page: this one was loaded anew, and what was typed in it is gone. */
 	const thisPage = Math.random();
 	/** What Pi says of itself, unasked: how it looks, and the letters it is set in. */
@@ -58,14 +65,15 @@
 			else reject(new Error(error));
 		};
 		void tell({ page: thisPage, theme: data.theme });
-		const { title } = await call("open", { scope: "all" });
+		const { title, key } = await call("open", { scope: "all" });
 		for (const button of buttons) button.disabled = false;
 		// Like Raven's bundled page, compile WebAssembly in the sandbox. This is an empty module.
 		const wasm = await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(
 			() => true,
 			() => false,
 		);
-		await tell({ title, origin: self.origin, reachesPi: reachesPi(), wasm });
+		const isolated = self.origin === "null" && !reachesPi() && storesNothing();
+		await tell({ title, ui: "THE UI", review: key, isolated, wasm });
 	});
 	const ask = async (method, input) =>
 		tell(

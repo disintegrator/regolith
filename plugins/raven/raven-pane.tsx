@@ -16,10 +16,11 @@ import {
 import { useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { type Answer, connect, type Refusals, saysReady } from "./frame-port.ts";
+import { type Answer, asksForPage, connect, type Refusals, saysReady } from "./frame-port.ts";
 import { loadFonts, lookOf, watchLook } from "./look.ts";
 import { messages } from "./messages.ts";
 import { Pane, Proposal, Trust, type Where } from "./own.ts";
+import { keepsPages, pageOf } from "./page-cache.ts";
 import { RavenPane } from "./pane-token.ts";
 import { type Question, QuestionSheet } from "./question.tsx";
 import styles from "./raven.module.css";
@@ -44,7 +45,9 @@ export function RavenPaneView({ session, conversation, route }: SidePartProps<Co
 	const at = useConversationLocation(session, route.value ?? conversation);
 	return (
 		<div className={styles.pane} data-raven-pane="">
-			{at.kind === "loading" ? null : at.kind === "failed" ? (
+			{at.kind === "loading" ? (
+				<Opening />
+			) : at.kind === "failed" ? (
 				<Said error={at.error} />
 			) : at.kind === "unavailable" ? (
 				<Said error={at.why} />
@@ -77,6 +80,15 @@ function Said({ error, onRetry }: { readonly error: string | undefined; readonly
 	);
 }
 
+function Opening() {
+	const { t } = useMessages(messages);
+	return (
+		<div className={styles.opening} data-raven-opening="" role="status">
+			<Text>{t("opening")}</Text>
+		</div>
+	);
+}
+
 const NO_READ = [] as const;
 
 /** How long the page in the frame gets to say that it listens. It comes whole, from a program that runs already. */
@@ -86,7 +98,7 @@ function Review({ where }: { readonly where: Where }) {
 	const hold = useHeld(Pane, where, NO_READ);
 	switch (hold.kind) {
 		case "loading":
-			return null;
+			return <Opening />;
 		case "unavailable":
 			return <Said error={hold.why} />;
 		case "failed":
@@ -96,7 +108,18 @@ function Review({ where }: { readonly where: Where }) {
 	}
 }
 
-type Loaded = { readonly kind: "url"; readonly url: string } | { readonly kind: "failed"; readonly error: string };
+type Loaded =
+	| {
+			readonly kind: "url";
+			readonly url: string;
+			/** What the page at `url` is to become; none where it is Raven's page itself. */
+			readonly page: Promise<string> | undefined;
+	  }
+	| {
+			readonly kind: "failed";
+			/** In words for the person, where the server gave some. */
+			readonly error?: string;
+	  };
 
 function RavenFrame({ pane, where }: { readonly pane: PlainAccess<typeof Pane>; readonly where: Where }) {
 	const { session, conversation, folder } = where;
@@ -112,7 +135,10 @@ function RavenFrame({ pane, where }: { readonly pane: PlainAccess<typeof Pane>; 
 		asking.current = undefined;
 		setQuestion(undefined);
 	};
-	/** The address whose page never said that it listens. */
+	/** Whether the page goes straight into the frame: next, or always where the frame didn't become it. */
+	const direct = useRef<"next" | "always">(undefined);
+	/** The address whose page listens, and the one whose page never said so. */
+	const [listening, setListening] = useState<string>();
 	const [silent, setSilent] = useState<string>();
 	/** The change the page opened last, and the one the conversation's agent showed since the page was loaded. */
 	const [opened, setOpened] = useState<string>();
@@ -133,15 +159,27 @@ function RavenFrame({ pane, where }: { readonly pane: PlainAccess<typeof Pane>; 
 		setLoaded(undefined);
 		setLoad((n) => n + 1);
 	};
-	const fetchAddress = useEffectEvent(() => overlap((ctx) => pane.frame({}, ctx)));
+	const fetchAddress = useEffectEvent(() => {
+		const cache = keepsPages() && direct.current === undefined;
+		return overlap((ctx) => pane.frame(cache ? { cache } : {}, ctx));
+	});
 	useEffect(() => {
-		let current = true;
+		const gone = new AbortController();
 		void fetchAddress().then((answer) => {
-			if (current) setLoaded(answer.kind === "done" ? { kind: "url", url: answer.value.url } : answer);
+			if (gone.signal.aborted) return;
+			if (answer.kind === "failed") return setLoaded(answer);
+			const { url, hash, asset } = answer.value;
+			// At once, beside the frame's own load.
+			const page = hash === undefined || asset === undefined ? undefined : pageOf({ hash, asset }, gone.signal);
+			setLoaded({ kind: "url", url, page });
+			page?.catch(() => {
+				if (gone.signal.aborted) return;
+				direct.current ??= "next";
+				// Without the error's own words: they may name the address.
+				setLoaded({ kind: "failed" });
+			});
 		});
-		return () => {
-			current = false;
-		};
+		return () => gone.abort();
 	}, [pane, load]);
 
 	/** Puts a question to the person, one at a time; settles with what came of it. */
@@ -192,21 +230,48 @@ function RavenFrame({ pane, where }: { readonly pane: PlainAccess<typeof Pane>; 
 	});
 
 	const url = loaded?.kind === "url" ? loaded.url : undefined;
+	const page = loaded?.kind === "url" ? loaded.page : undefined;
+	/** How often the frame may load before it is another load of the same address. */
 	const loads = useRef(0);
 	const refusal = useEffectEvent((why: Parameters<Refusals>[0]) => t(why));
 	// A layout effect: the frame may say that it listens before the effects after a commit run. It says so once, so this
 	// runs again for nothing but another frame.
 	useLayoutEffect(() => {
 		if (url === undefined) return;
-		loads.current = 0;
-		const timer = setTimeout(() => setSilent(url), READY_MS);
+		loads.current = 1;
 		const gone = new AbortController();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const wait = () => {
+			if (gone.signal.aborted || connected) return;
+			timer = setTimeout(() => {
+				setSilent(url);
+				if (page !== undefined) direct.current = "always";
+			}, READY_MS);
+		};
 		let connected = false;
+		let asked = false;
 		const heard = (event: MessageEvent) => {
+			const port = page === undefined || asked ? undefined : asksForPage(event, frame.current);
+			if (port !== undefined) {
+				asked = true;
+				page?.then(
+					(html) => {
+						if (gone.signal.aborted) return port.close();
+						// Written in its place, the page loads once more.
+						loads.current += 1;
+						port.postMessage(html);
+						port.close();
+					},
+					() => port.close(),
+				);
+				return;
+			}
 			if (connected || frame.current === null || !saysReady(event, frame.current)) return;
 			connected = true;
 			clearTimeout(timer);
 			setSilent(undefined);
+			setListening(url);
+			if (direct.current === "next") direct.current = undefined;
 			const place = frame.current.parentElement ?? document.body;
 			const look = lookOf(place);
 			const link = connect(
@@ -223,15 +288,18 @@ function RavenFrame({ pane, where }: { readonly pane: PlainAccess<typeof Pane>; 
 			});
 		};
 		window.addEventListener("message", heard);
+		// How long the page takes to get here is the connection's.
+		if (page === undefined) wait();
+		else page.then(wait, () => undefined);
 		return () => {
 			clearTimeout(timer);
 			window.removeEventListener("message", heard);
 			gone.abort();
 		};
-	}, [url]);
+	}, [url, page]);
 	const framed = () => {
-		loads.current += 1;
-		if (loads.current > 1) again();
+		loads.current -= 1;
+		if (loads.current < 0) again();
 	};
 
 	return (
@@ -254,21 +322,26 @@ function RavenFrame({ pane, where }: { readonly pane: PlainAccess<typeof Pane>; 
 				</div>
 			) : null}
 			{url !== undefined && silent === url ? <Said error={t("silent")} onRetry={again} /> : null}
-			{loaded?.kind === "failed" ? <Said error={loaded.error} onRetry={again} /> : null}
-			{url === undefined ? null : (
-				<iframe
-					className={styles.frame}
-					data-raven-frame=""
-					key={url}
-					onLoad={framed}
-					ref={frame}
-					referrerPolicy="no-referrer"
-					// The answer's header sandboxes it too: this holds should a proxy drop it.
-					sandbox="allow-scripts allow-forms"
-					src={url}
-					title={t("frameTitle")}
-				/>
-			)}
+			{loaded?.kind === "failed" ? <Said error={loaded.error ?? t("pageFailed")} onRetry={again} /> : null}
+			<div className={styles.stage}>
+				{url === undefined ? null : (
+					<iframe
+						className={styles.frame}
+						data-raven-frame=""
+						key={url}
+						onLoad={framed}
+						ref={frame}
+						referrerPolicy="no-referrer"
+						// The answer's header sandboxes it too: this holds should a proxy drop it.
+						sandbox="allow-scripts allow-forms"
+						src={url}
+						title={t("frameTitle")}
+					/>
+				)}
+				{loaded?.kind === "failed" || (url !== undefined && (listening === url || silent === url)) ? null : (
+					<Opening />
+				)}
+			</div>
 			{question === undefined ? null : <QuestionSheet folder={folder} onClose={answered} question={question} />}
 		</>
 	);

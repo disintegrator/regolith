@@ -5,6 +5,7 @@ import type { Font, Look } from "./look.ts";
 
 const VERSION = 1;
 const Ready = obj({ kind: oneOf("raven.ready"), version: int({ min: VERSION, max: VERSION }) });
+const Load = obj({ kind: oneOf("raven.load"), version: int({ min: VERSION, max: VERSION }) });
 
 export const FrameMethod = oneOf("open", "rpc", "prepare");
 export type FrameMethod = Static<typeof FrameMethod>;
@@ -19,15 +20,25 @@ const AT_ONCE = 64;
 export type Refusals = (why: "unknownAsk" | "tooBig" | "tooMany") => string;
 export type Answer = (method: FrameMethod, input: unknown) => Promise<unknown>;
 
+/** Whether `event` comes from the page in `frame`. */
+const isFrom = (event: MessageEvent, frame: HTMLIFrameElement | null): boolean =>
+	event.source !== null &&
+	event.source === frame?.contentWindow &&
+	// An origin of its own: a document that isn't sandboxed is not the one put there.
+	event.origin === "null";
+
 /** Whether `event` is the page in `frame` saying that it listens. */
-export function saysReady(event: MessageEvent, frame: HTMLIFrameElement | null): boolean {
-	return (
-		event.source !== null &&
-		event.source === frame?.contentWindow &&
-		// An origin of its own: a document that isn't sandboxed is not the one put there.
-		event.origin === "null" &&
-		checkValue(Ready, event.data) === undefined
-	);
+export const saysReady = (event: MessageEvent, frame: HTMLIFrameElement | null): boolean =>
+	isFrom(event, frame) && checkValue(Ready, event.data) === undefined;
+
+/**
+ * Where the empty page in `frame` takes the page it is to become, if `event` is it asking: one message, a text, which it
+ * writes in its own place, still in the sandbox.
+ */
+export function asksForPage(event: MessageEvent, frame: HTMLIFrameElement | null): MessagePort | undefined {
+	return isFrom(event, frame) && checkValue(Load, event.data) === undefined && event.ports.length === 1
+		? event.ports[0]
+		: undefined;
 }
 
 /** What the page in the frame is told unasked. A Raven that knows nothing of it takes no notice. */

@@ -3,7 +3,7 @@ import { it } from "node:test";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { frameHeaders, framePath, whereOf } from "../frame.ts";
+import { frameHeaders, pathOf, whereOf } from "../frame.ts";
 
 const where = {
 	session: ids.session("s1"),
@@ -13,7 +13,7 @@ const where = {
 };
 
 it("reads back from the address what it was made of", () => {
-	const [session, conversation, machine, folder] = framePath(where).split("/").slice(-4).map(decodeURIComponent);
+	const [session, conversation, machine, folder] = pathOf("frame", where).split("/").slice(-4).map(decodeURIComponent);
 	assert.deepEqual(whereOf({ session, conversation, machine, folder }), where);
 	assert.equal(whereOf({ session, conversation, machine }), undefined);
 });

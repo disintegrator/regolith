@@ -30,6 +30,25 @@
 	padding: var(--semantic-dimension-space-gap-medium);
 }
 
+.stage {
+	position: relative;
+	display: flex;
+	flex: 1;
+	min-block-size: 0;
+}
+
+.opening {
+	padding: var(--semantic-dimension-space-gap-medium);
+}
+
+/* Over the frame, which is empty until its page is there. */
+.stage > .opening {
+	position: absolute;
+	inset-block-start: 0;
+	inset-inline: 0;
+	pointer-events: none;
+}
+
 .frame {
 	flex: 1;
 	min-block-size: 0;

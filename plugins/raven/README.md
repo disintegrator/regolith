@@ -50,6 +50,14 @@ Pi passes the pane’s appearance directly to the sandboxed page, not to the wor
 Latin faces of Niphra Sans and Mono from Pi’s public font files. Other characters and missing fonts fall back to the
 browser’s fonts. The review page itself can’t fetch files, and the standalone CLI’s theme is unchanged.
 
+On HTTPS or localhost, Pi caches up to three versions of Raven’s interface in your browser, including the WebAssembly.
+The first download uses Brotli if the browser supports it. Each time you open the pane, Pi checks your access and
+verifies the cached copy against the SHA-256 hash of the running Raven’s page. A missing or outdated copy triggers a
+fresh download. If browser storage is unavailable, you can still open the review.
+
+The cache contains no sign-in links, diffs, source files or comments. Each link works once, within a minute, and only
+while you have access. The review itself comes from the working machine each time.
+
 Raven keeps the review on the working machine, in the same state files as the CLI. Version 0.0.13 starts a new
 store in `$XDG_STATE_HOME/raven-blood` (usually `~/.local/state/raven-blood`). Reviews from earlier builds stay in
 the old store. Pi keeps the conversation, not the running program. Opening the pane again can start a fresh engine.

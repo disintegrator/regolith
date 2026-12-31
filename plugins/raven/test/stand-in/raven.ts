@@ -47,9 +47,16 @@ function host() {
 		.on("close", end);
 }
 
-/** The name of the change: what the file `revision` in the folder says. */
-function revision(): string {
-	return existsSync("revision") ? readFileSync("revision", "utf8") : "first";
+/** What the file `name` in the folder says: `revision` names the change, `ui` the version of the page. */
+function said(name: "revision" | "ui"): string {
+	return existsSync(name) ? readFileSync(name, "utf8") : "first";
+}
+
+/** Bigger than all that is around it, as Raven's own page is with its WebAssembly. */
+const WEIGHT = `<!-- ${"raven ".repeat(50_000)} -->`;
+
+function page(): string {
+	return readFileSync(join(import.meta.dirname, "frame.html"), "utf8").replace("THE UI", said("ui")) + WEIGHT;
 }
 
 function answer(method: string, input: Request["input"]): unknown {
@@ -57,11 +64,11 @@ function answer(method: string, input: Request["input"]): unknown {
 		case "hello":
 			return { version: 1 };
 		case "frame":
-			return { html: readFileSync(join(import.meta.dirname, "frame.html"), "utf8") };
+			return { html: page() };
 		case "open":
 			return {
 				id: "change-1",
-				key: revision(),
+				key: said("revision"),
 				title: "A stand-in review",
 				baseRef: "main",
 				head: "abc",

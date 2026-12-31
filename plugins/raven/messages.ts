@@ -5,6 +5,8 @@ export const messages = ravenPlugin.messages({
 		title: "Raven",
 		frameTitle: "Raven review",
 		nowhere: "This conversation works in no folder yet.",
+		opening: "Opening the review…",
+		pageFailed: "The review couldn't be loaded. Try again.",
 		retry: "Try again",
 		reload: "Load the review again",
 		newer: "The agent has a new review of its changes. What you are typing here is lost when you load it.",

@@ -22,7 +22,7 @@ import {
 	thingsStore,
 } from "@earendil-works/pi-roam/v1/testing";
 import { pluginRepository } from "../../../shared/testing.ts";
-import { ended, standInRaven, type Told } from "./stand-in/programs.ts";
+import { ended, type Program, standInRaven, type Told } from "./stand-in/programs.ts";
 
 const REPOSITORY = await pluginRepository("raven");
 /** The program stays a moment after its last pane: a short one here. */
@@ -151,13 +151,17 @@ async function shown() {
 const inputOf = (input: unknown) =>
 	((input as { input?: Record<string, unknown> } | undefined)?.input ?? {}) as Record<string, unknown>;
 
+/** What each page that started in the frame told of itself, in order. */
+const shows = (host: Program) =>
+	host.told.map(({ input }) => inputOf(input)).filter(({ title }) => title !== undefined);
+
 it("shows the review from +, sends its feedback once the person agrees, and ends the program with the pane", async () => {
 	const { browser, server } = await opened(["On it."]);
 	await add(browser);
 	const { host, server: language, inFrame } = await shown();
 	assert.deepEqual(host.told[0]?.["argv"], ["host"]);
 	assert.equal(host.told[0]?.["cwd"], folder);
-	assert.deepEqual(inFrame, { title: "A stand-in review", origin: "null", reachesPi: false, wasm: true });
+	assert.deepEqual(inFrame, { title: "A stand-in review", ui: "first", review: "first", isolated: true, wasm: true });
 
 	const acknowledged = () => host.told.filter(({ method }) => method === "ack").length;
 	await browser.click(FRAME);
@@ -223,12 +227,8 @@ it("tells the person that the agent has a newer review, and loads it only when t
 	await ask("Show me", "Have a look.");
 	await browser.wait(is(FRAME));
 	const { host } = await shown();
-	const loads = () => host.told.filter(({ method }) => method === "frame").length;
-	const loaded = (count: number) =>
-		host.tells(
-			`load ${count}`,
-			() => host.told.filter(({ input }) => inputOf(input)["title"] !== undefined).length === count,
-		);
+	const loads = () => shows(host).length;
+	const loaded = (count: number) => host.tells(`load ${count}`, () => loads() === count);
 	await ask("Anything new?", "Still the same.");
 	assert.ok(await browser.evaluate(isNot(older)), "the same change is no newer one");
 
@@ -302,13 +302,169 @@ it("gives the open review Pi's look, and each change of it, without loading it a
 		],
 	);
 	assert.equal(new Set(looks().map(({ page: each }) => each)).size, 1, "the same page all along");
-	assert.equal(host.told.filter(({ method }) => method === "frame").length, 1);
 
 	// As it was, for the next case.
 	await pressCtrl(browser, { key: "0", code: "Digit0", windowsVirtualKeyCode: 48 });
 	await pickTheme(browser, "System");
 	await browser.colorScheme("light");
 	await look("the look of the start", (theme) => JSON.stringify(theme) === JSON.stringify(first));
+	assert.deepEqual(browser.errors, []);
+	assert.deepEqual(server.errors, []);
+});
+
+/** Pi's page keeps all it notes of its requests: by default a browser stops at 250, fewer than Pi's own. */
+const NOTES_ALL = "performance.setResourceTimingBufferSize(10_000)";
+/** The bytes of each page of Raven's that Pi's page fetched since it was opened. */
+const FETCHED = `performance.getEntriesByType("resource")
+	.filter(({ name, initiatorType }) => initiatorType === "fetch" && new URL(name).pathname.startsWith("/x/regolith.raven/"))
+	.map(({ decodedBodySize }) => decodedBodySize)`;
+/** What the browser keeps of all that Pi's page put in its caches. */
+const KEPT = `Promise.all((await caches.keys()).map(async (name) => {
+	const cache = await caches.open(name);
+	return Promise.all((await cache.keys()).map(async (request) => {
+		const answer = await cache.match(request);
+		return { url: request.url, headers: JSON.stringify([...request.headers, ...answer.headers]), body: await answer.text() };
+	}));
+})).then((all) => all.flat())`;
+const KEPT_BROKEN = `(await ${KEPT}).filter(({ body }) => body === "<p>broken")`;
+type Kept = { readonly url: string; readonly headers: string; readonly body: string };
+const kept = (browser: Browser) => browser.evaluate<readonly Kept[]>(`(async () => ${KEPT})()`);
+/** Waits until the browser keeps `count` pages of Raven's: it stores them beside showing them. */
+const keeps = (browser: Browser, count: number) =>
+	browser.evaluate(`(async () => {
+		for (const end = performance.now() + 5000; ; await new Promise(requestAnimationFrame)) {
+			const found = (await Promise.all((await caches.keys()).map(async (name) => (await (await caches.open(name)).keys()).length)))
+				.reduce((sum, each) => sum + each, 0);
+			if (found === ${count}) return;
+			if (performance.now() > end) throw new Error("the browser keeps " + found + " pages, not ${count}");
+		}
+	})()`);
+const PAGE_BYTES = 300_000;
+
+/** A session in a browser that keeps nothing of Raven yet. */
+async function openedAnew() {
+	const app = await opened([]);
+	await app.browser.call("Page.addScriptToEvaluateOnNewDocument", { source: NOTES_ALL });
+	await app.browser.evaluate(
+		`(async () => { ${NOTES_ALL}; for (const name of await caches.keys()) await caches.delete(name); })()`,
+	);
+	return app;
+}
+
+/** The same with the pane open, and a wait for its `count`th page. */
+async function firstOpened() {
+	const app = await openedAnew();
+	const { browser } = app;
+	await add(browser);
+	const { host } = await shown();
+	/** What the `count`th page told; no other started since. */
+	const loaded = async (count: number) => {
+		await host.tells(`page ${count}`, () => shows(host).length >= count);
+		assert.equal(shows(host).length, count);
+		return shows(host)[count - 1]!;
+	};
+	const fetched = () => browser.evaluate<readonly number[]>(FETCHED);
+	const reload = () => browser.click("[data-raven-reload]");
+	/** Makes the folder's file `name` say `text`, for the case. */
+	const say = async (name: "revision" | "ui", text: string) => {
+		await writeFile(join(folder, name), text);
+		after(() => rm(join(folder, name), { force: true }));
+	};
+	return { ...app, host, loaded, fetched, reload, say };
+}
+
+const SHOWN = { title: "A stand-in review", ui: "first", review: "first", isolated: true, wasm: true };
+
+it("keeps Raven's page in the browser, but nothing of the review or of who may see it", async () => {
+	const { browser, server, loaded, fetched, reload, say } = await firstOpened();
+	assert.deepEqual(await loaded(1), SHOWN);
+	const sizes = await fetched();
+	assert.equal(sizes.length, 1);
+	assert.ok(sizes[0]! > PAGE_BYTES, "the whole page");
+	await keeps(browser, 1);
+
+	await say("revision", "second");
+	await reload();
+	assert.deepEqual(await loaded(2), { ...SHOWN, review: "second" });
+	assert.equal((await fetched()).length, 1, "not fetched again");
+
+	// Pi's page anew, with the pane where it was.
+	await say("revision", "third");
+	await browser.reload();
+	assert.deepEqual(await loaded(3), { ...SHOWN, review: "third" });
+	assert.deepEqual(await fetched(), []);
+
+	const all = await kept(browser);
+	assert.equal(all.filter(({ body }) => body.includes("Raven stand-in")).length, 1);
+	for (const { url, headers, body } of all) {
+		assert.ok(!/token/i.test(url + headers), "no address that signs in");
+		assert.ok(!body.includes("A stand-in review"), "no review");
+	}
+	await rm(join(folder, "revision"));
+	assert.deepEqual(browser.errors, []);
+	assert.deepEqual(server.errors, []);
+});
+
+it("fetches the page again once Raven has another, or the kept one is broken", async () => {
+	const { browser, server, loaded, fetched, reload, say } = await firstOpened();
+	await loaded(1);
+	const versions = ["second", "third", "fourth"];
+	for (const [at, ui] of versions.entries()) {
+		await say("ui", ui);
+		await reload();
+		assert.deepEqual(await loaded(at + 2), { ...SHOWN, ui });
+		assert.equal((await fetched()).length, at + 2);
+		// A few, for machines with different Ravens, and never more.
+		await keeps(browser, Math.min(at + 2, 3));
+	}
+
+	await browser.evaluate(`(async () => {
+		for (const name of await caches.keys()) {
+			const cache = await caches.open(name);
+			for (const request of await cache.keys()) await cache.put(request, new Response("<p>broken"));
+		}
+	})()`);
+	await reload();
+	assert.deepEqual(await loaded(5), { ...SHOWN, ui: "fourth" });
+	assert.equal((await fetched()).length, 5);
+	await browser.evaluate(`(async () => {
+		for (const end = performance.now() + 5000; (${KEPT_BROKEN}).length > 2; await new Promise(requestAnimationFrame))
+			if (performance.now() > end) throw new Error("the broken page is still kept");
+	})()`);
+	await reload();
+	await loaded(6);
+	assert.equal((await fetched()).length, 5, "kept again");
+	await rm(join(folder, "ui"));
+	assert.deepEqual(browser.errors, []);
+	assert.deepEqual(server.errors, []);
+});
+
+it("shows the review where the browser keeps nothing, and in a frame that Pi put elsewhere", async () => {
+	const { browser, server, loaded, reload } = await firstOpened();
+	await loaded(1);
+	// As a pane that is moved: the browser loads its frame again, whose address is used up.
+	await browser.evaluate(
+		`(() => { const frame = document.querySelector("${FRAME}"); frame.parentElement.append(frame); })()`,
+	);
+	assert.deepEqual(await loaded(2), SHOWN);
+	await browser.evaluate(`CacheStorage.prototype.open = CacheStorage.prototype.match = async () => {
+		throw new DOMException("no storage", "SecurityError");
+	}`);
+	await reload();
+	assert.deepEqual(await loaded(3), SHOWN);
+	// It works as any other, and is still the only one.
+	await browser.click(FRAME);
+	await browser.settled(CONFIRM);
+	await browser.click(CANCEL);
+	await browser.wait(isNot(CONFIRM));
+	await loaded(3);
+
+	// Nor can the page be fetched: the person hears of it, and trying again needs neither.
+	await browser.evaluate("window.fetch = async () => { throw new TypeError('no network'); }");
+	await reload();
+	await browser.click("[data-raven-retry]");
+	assert.deepEqual(await loaded(4), SHOWN);
+	assert.ok(await browser.evaluate(isNot("[data-raven-error]")));
 	assert.deepEqual(browser.errors, []);
 	assert.deepEqual(server.errors, []);
 });
@@ -381,13 +537,23 @@ it(
 		git("commit", "-qm", "first");
 		await writeFile(join(folder, "a.go"), "package a\n\nfunc One() int { return 1 + 1 }\n");
 		test.after(await raven.real(RAVEN_BIN!));
-		const { browser, worker } = await opened([]);
+		const { browser, worker } = await openedAnew();
 		await add(browser);
 		// Raven starts it for the files of the review its page opened, so all of the way to the page works.
 		const language = await raven.running("server");
 		const { pid, parent, group } = language.told[0] as { pid: number; parent: number; group: number };
 		assert.notEqual(group, pid, "the language server leads no process group of its own");
 		assert.ok(await browser.evaluate(is(FRAME)));
+		// Its page says that it listens once its WebAssembly runs: from the browser's own copy too.
+		const [bytes, ...more] = await browser.evaluate<readonly number[]>(FETCHED);
+		assert.ok(bytes! > PAGE_BYTES && more.length === 0);
+		await browser.evaluate(`window.listens = new Promise((heard) => addEventListener("message", ({ data }) => {
+			if (data?.kind === "raven.ready") heard(true);
+		})), 0`);
+		await keeps(browser, 1);
+		await browser.click("[data-raven-reload]");
+		assert.equal(await browser.evaluate("window.listens"), true);
+		assert.equal((await browser.evaluate<readonly number[]>(FETCHED)).length, 1);
 		await picture(browser, "raven-real");
 		process.kill(await worker(), "SIGKILL");
 		await language.gone("the language server");
