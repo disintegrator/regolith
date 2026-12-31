@@ -1,0 +1,89 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Raven stand-in</title>
+<style>
+	html,
+	body,
+	#send {
+		width: 100%;
+		height: 100%;
+		margin: 0;
+	}
+	#trust {
+		position: fixed;
+		inset: auto 0 0;
+		width: 100%;
+		height: 40px;
+	}
+</style>
+<button disabled id="send">Send feedback</button>
+<button disabled id="trust">Trust this repository</button>
+<script>
+	const buttons = document.querySelectorAll("button");
+	const waiting = new Map();
+	let port;
+	let last = 0;
+	const call = (method, input) =>
+		new Promise((resolve, reject) => {
+			waiting.set(++last, { resolve, reject });
+			port.postMessage({ id: last, method, input });
+		});
+	/** What happened in here, told to the test the one way out: through the host. */
+	const tell = (input) => call("rpc", { method: "changeset.files", input });
+	const reachesPi = () => {
+		try {
+			return parent.document !== null;
+		} catch {
+			return false;
+		}
+	};
+	const storesNothing = () => {
+		try {
+			return localStorage === undefined;
+		} catch {
+			return true;
+		}
+	};
+	/** Another one is another page: this one was loaded anew, and what was typed in it is gone. */
+	const thisPage = Math.random();
+	/** What Pi says of itself, unasked: how it looks, and the letters it is set in. */
+	const heard = async ({ kind, theme, family, weight, bytes }) => {
+		if (kind === "raven.theme") await tell({ page: thisPage, theme });
+		if (kind !== "raven.font") return;
+		const { status } = await new FontFace(family, bytes, { weight }).load();
+		await tell({ font: { family, weight, status } });
+	};
+	addEventListener("message", async ({ source, data, ports }) => {
+		if (source !== parent || port !== undefined || data?.kind !== "raven.connect") return;
+		[port] = ports;
+		port.onmessage = ({ data }) => {
+			const { id, result, error } = data;
+			if (id === undefined) return heard(data);
+			const { resolve, reject } = waiting.get(id);
+			waiting.delete(id);
+			if (error === undefined) resolve(result);
+			else reject(new Error(error));
+		};
+		void tell({ page: thisPage, theme: data.theme });
+		const { title, key } = await call("open", { scope: "all" });
+		for (const button of buttons) button.disabled = false;
+		// Like Raven's bundled page, compile WebAssembly in the sandbox. This is an empty module.
+		const wasm = await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(
+			() => true,
+			() => false,
+		);
+		const isolated = self.origin === "null" && !reachesPi() && storesNothing();
+		await tell({ title, ui: "THE UI", review: key, isolated, wasm });
+	});
+	const ask = async (method, input) =>
+		tell(
+			await call(method, input).then(
+				(answer) => ({ answer }),
+				() => ({ refused: true }),
+			),
+		);
+	document.querySelector("#send").onclick = () => ask("prepare", { decision: "commented", changeSetId: "change-1" });
+	document.querySelector("#trust").onclick = () =>
+		ask("rpc", { method: "lsp.trust", input: { changeSetId: "change-1", allowed: true } });
+	parent.postMessage({ kind: "raven.ready", version: 1 }, "*");
+</script>
