@@ -7,6 +7,13 @@
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-small);
 }
+.bar {
+	margin-inline-start: auto;
+	/* Bring the status row closer to the footer without shrinking its buttons. */
+	margin-block-start: calc(
+		-1 * (var(--semantic-dimension-space-gap-small) + var(--semantic-dimension-space-padding-small))
+	);
+}
 .bar,
 .details {
 	color: var(--semantic-color-text-secondary);
