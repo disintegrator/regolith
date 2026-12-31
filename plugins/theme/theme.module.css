@@ -1,0 +1,209 @@
+/* Paseo 0.23.2, Light / Pure black. Let Elanor resolve System and explicit overrides alike.
+ * Guard the whole palette: an unsupported function in a custom property would lose the colour at use time. */
+@supports (color: light-dark(white, black)) {
+	@media not (forced-colors: active) {
+		:root.theme {
+			--regolith-panel: light-dark(#fafafa, #0a0a0a);
+			--regolith-sidebar: light-dark(#f4f4f5, #000);
+			--regolith-raised: light-dark(#f4f4f5, #181818);
+			--regolith-control: light-dark(#e4e4e7, #303030);
+			--regolith-control-hover: light-dark(#d4d4d8, #454545);
+
+			--semantic-color-background-canvas: light-dark(#fff, #000);
+			--semantic-color-background-surface: var(--regolith-panel);
+			--semantic-color-background-backdrop: light-dark(#0002, #0009);
+			--semantic-color-background-fill-secondary: var(--regolith-raised);
+			--semantic-color-background-fill-secondary-hover: var(--regolith-control);
+			--semantic-color-background-fill-secondary-active: var(--regolith-control-hover);
+			--semantic-color-background-fill-ghost-neutral-hover: light-dark(#0000000f, #ffffff14);
+			--semantic-color-background-fill-ghost-neutral-active: light-dark(#00000017, #ffffff1d);
+			--semantic-color-background-fill-ghost-hover: var(--semantic-color-background-fill-ghost-neutral-hover);
+			--semantic-color-background-fill-ghost-active: var(--semantic-color-background-fill-ghost-neutral-active);
+			--semantic-color-border-secondary: light-dark(#ececec, #181818);
+			--semantic-color-border-edge: var(--semantic-color-border-secondary);
+			--semantic-color-border-primary: #71717a;
+
+			--semantic-color-text-primary: light-dark(#1a1a1e, #fafafa);
+			--semantic-color-text-secondary: light-dark(#71717a, #a1a1aa);
+			--semantic-color-text-on-secondary-fill: var(--semantic-color-text-primary);
+			--semantic-color-text-link: light-dark(#20744a, #7ccba0);
+			--semantic-color-icon-information: light-dark(#268ae0, #5caaf6);
+			--semantic-color-text-positive: light-dark(#3e704a, #6cb17b);
+			--semantic-color-text-negative: light-dark(#9d433b, #d8847b);
+			--semantic-color-text-warning: light-dark(#7b5d39, #c09664);
+
+			/* Keep white marks on green, including the dark scheme's checkboxes and switches. */
+			--semantic-color-background-fill-primary: #20744a;
+			--semantic-color-background-fill-primary-hover: #1b663f;
+			--semantic-color-background-fill-primary-active: #155433;
+			--semantic-color-background-fill-primary-positive: var(--semantic-color-background-fill-primary);
+			--semantic-color-background-fill-primary-positive-hover: var(--semantic-color-background-fill-primary-hover);
+			--semantic-color-background-fill-primary-positive-active: var(--semantic-color-background-fill-primary-active);
+			--semantic-color-background-fill-primary-negative: light-dark(#b04138, #c44a4a);
+			--semantic-color-background-fill-primary-negative-hover: #9d433b;
+			--semantic-color-background-fill-primary-negative-active: #87332d;
+			--semantic-color-background-fill-selected: var(--semantic-color-background-fill-primary);
+			--semantic-color-background-fill-selected-hover: var(--semantic-color-background-fill-primary-hover);
+			--semantic-color-background-fill-selected-active: var(--semantic-color-background-fill-primary-active);
+			--semantic-color-text-on-primary-fill: #fff;
+			--semantic-color-icon-on-selected-fill: #fff;
+			--semantic-color-background-switch: var(--regolith-control);
+			--semantic-color-background-switch-knob: #fff;
+			--semantic-color-focus-ring: var(--semantic-color-text-link);
+			--semantic-color-focus-halo: light-dark(#20744ab3, #7ccba099);
+		}
+
+		/* Sidebar rows use the neutral pressed fill for the current page. */
+		.theme :is([data-coding-sidebar], [data-coding-drawer-kept], [data-me="modal"]) {
+			--semantic-color-background-fill-ghost-neutral-active: light-dark(#d4d4d5, #1d1d1d);
+			--semantic-dimension-radius-small: 0.5rem;
+		}
+
+		.theme :is([data-coding-sidebar], [data-coding-drawer-kept]) {
+			--semantic-color-background-canvas: var(--regolith-sidebar);
+		}
+
+		.theme :is([data-coding-sidebar], [data-coding-splitter]) {
+			--semantic-color-border-secondary: light-dark(#e6e6e8, #0f0f0f);
+		}
+
+		.theme [data-coding-row] {
+			--semantic-color-text-secondary: light-dark(#4e4e52, #bebebe);
+		}
+
+		.theme [data-me="modal"] {
+			--semantic-color-background-surface: var(--regolith-sidebar);
+		}
+
+		.theme [data-person-initial] {
+			--semantic-color-background-fill-secondary: var(--regolith-control);
+		}
+
+		.theme :is([data-preferences], [data-sign-ins]) > section > ul,
+		.theme [data-me-profile] > ul {
+			background: var(--regolith-panel);
+			border-inline: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+			border-radius: 0.5rem;
+		}
+
+		/* Right-click and ⋯ share Elanor's menu. Its highlight follows pointer and keyboard alike. */
+		.theme [role="menu"] {
+			--semantic-color-background-surface: light-dark(#fff, #171717);
+			--semantic-color-border-edge: light-dark(#e4e4e7, #262626);
+			--semantic-color-border-secondary: light-dark(#e9e9eb, #2e2e2e);
+			--semantic-color-background-fill-secondary-hover: light-dark(#f4f4f5, #404040);
+			--semantic-color-background-fill-secondary-active: light-dark(#e4e4e7, #353535);
+			--semantic-color-text-secondary: light-dark(#71717a, #a1a1a1);
+			--semantic-color-icon-primary: var(--semantic-color-text-secondary);
+			--semantic-dimension-size-icon: 1rem;
+			--semantic-dimension-radius-small: 0.5rem;
+			--semantic-number-opacity-disabled: 0.5;
+			--semantic-shadow-popup: 0 1px 3px #0001, 0 4px 12px light-dark(#00000014, #0006);
+			--menu-inset: var(--semantic-dimension-space-padding-x-small);
+			padding: var(--menu-inset);
+			border-radius: 0.6875rem;
+			min-inline-size: min(max(10rem, var(--anchor-width, 0px)), var(--available-width));
+		}
+
+		.theme [role="menu"] [role="menuitem"] {
+			/* Space the row, not the label: the same inset with or without an icon. */
+			--semantic-dimension-space-control-padding-inline-x-small: 0px;
+			padding-inline: var(--semantic-dimension-space-padding-small);
+			gap: var(--semantic-dimension-space-gap-small);
+		}
+
+		.theme [role="menuitem"][data-highlighted] {
+			--semantic-color-icon-primary: var(--semantic-color-text-primary);
+			--semantic-color-text-secondary: light-dark(#52525b, #d4d4d4);
+			--semantic-color-text-negative: light-dark(#9d433b, #ffa69b);
+		}
+
+		.theme [role="menu"] [role="separator"] {
+			inline-size: auto;
+			margin: var(--menu-inset) calc(-1 * var(--menu-inset));
+		}
+
+		.theme [role="menu"] [role="group"] {
+			gap: 0;
+		}
+
+		.theme [role="menu"] [role="group"][aria-labelledby] > [aria-hidden="true"][id] {
+			padding: var(--menu-inset) var(--semantic-dimension-space-padding-small);
+			font: var(--semantic-typography-ui-tertiary);
+			color: var(--semantic-color-text-secondary);
+		}
+
+		/* The end slot is icon-sized by default; key combinations need their whole width. */
+		.theme [role="menuitem"] > :has(> kbd) {
+			inline-size: auto;
+		}
+
+		.theme [role="menuitem"] kbd {
+			background: none;
+			border: 0;
+			padding: 0;
+			min-inline-size: 0;
+			font: var(--semantic-typography-ui-tertiary);
+			color: var(--semantic-color-text-secondary);
+			cursor: inherit;
+		}
+
+		/* Use the controls' own fills so disabled, focus, hover and touch states stay Elanor's. */
+		.theme :is(input, textarea, [data-composer-field]) {
+			--semantic-color-background-fill-secondary: var(--regolith-panel);
+			--semantic-color-background-fill-secondary-hover: var(--regolith-raised);
+			--semantic-dimension-radius-small: 0.5rem;
+		}
+
+		.theme [data-composer-field] {
+			border-radius: 1rem;
+		}
+
+		.theme :is([data-hierarchy="primary"], [data-hierarchy="secondary"], [data-composer-send]) {
+			--semantic-dimension-radius-small: var(--semantic-dimension-radius-full);
+		}
+
+		/* Default Button and ButtonLink: 36px tall at the base text size. Elanor uses the smaller
+		 * inline inset on the side with an icon, including in right-to-left layouts. */
+		.theme
+			:is([data-hierarchy="primary"], [data-hierarchy="secondary"])[data-density="default"]:not([data-icon-button]) {
+			--semantic-color-border-edge: transparent;
+			--semantic-dimension-radius-small: 0.5rem;
+			--semantic-dimension-space-control-padding-block-small: 0.375rem;
+			--semantic-dimension-space-control-padding-inline-small: 1rem;
+			--semantic-dimension-space-control-padding-inline-x-small: 0.75rem;
+			--semantic-dimension-space-control-gap-small: 0.5rem;
+		}
+
+		.theme [data-hierarchy="secondary"][data-semantic="neutral"] {
+			--semantic-color-background-fill-ghost: var(--regolith-control);
+			--semantic-color-background-fill-ghost-hover: var(--regolith-control-hover);
+			--semantic-color-background-fill-ghost-active: var(--regolith-control);
+			--semantic-color-border-information: transparent;
+			--semantic-color-text-information: var(--semantic-color-text-primary);
+		}
+
+		.theme [data-hierarchy="tertiary"][data-semantic="neutral"] {
+			--semantic-color-text-information: var(--semantic-color-text-secondary);
+			--semantic-color-icon-primary: var(--semantic-color-icon-secondary);
+			--semantic-dimension-radius-small: var(--semantic-dimension-radius-medium);
+		}
+
+		@media (hover: hover) {
+			.theme [data-hierarchy="tertiary"][data-semantic="neutral"]:hover:not([data-disabled]) {
+				--semantic-color-text-information: var(--semantic-color-text-primary);
+				--semantic-color-icon-primary: var(--semantic-color-text-primary);
+			}
+		}
+
+		/* Submit is a tertiary icon button, even when it is the main action. */
+		.theme [data-composer-send] {
+			--semantic-color-background-fill-ghost-information: var(--semantic-color-background-fill-primary);
+			--semantic-color-background-fill-ghost-information-hover: var(--semantic-color-background-fill-primary-hover);
+			--semantic-color-background-fill-ghost-information-active: var(
+				--semantic-color-background-fill-primary-active
+			);
+			--semantic-color-icon-information: var(--semantic-color-icon-on-primary-fill);
+		}
+	}
+}

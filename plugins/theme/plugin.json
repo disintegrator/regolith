@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "regolith.theme",
+	"version": "0.1.0",
+	"title": "Regolith theme",
+	"icon": "auto_awesome",
+	"description": "Paseo’s light and pure-black palettes for Pi Roam, following your System, Light or Dark preference."
+}
