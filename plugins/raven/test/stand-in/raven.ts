@@ -85,6 +85,9 @@ function answer(method: string, input: Request["input"]): unknown {
 				inquiries: [],
 				focus: { folds: 0, view: "diff", by: "settings" },
 			};
+		case "reply_to_comments":
+		case "reply":
+			return { replied: (input["replies"] as unknown[]).length };
 		case "prepare":
 			return { ticket: "ticket-1", text: "Rename the flag in a.ts, please." };
 		case "ack":

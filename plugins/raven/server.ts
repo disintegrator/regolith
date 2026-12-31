@@ -33,7 +33,15 @@ import { Host, Pane, type Where } from "./own.ts";
 import { ravenPlugin } from "./plugin.ts";
 import { answerAs, Conversation, type Drafts, prepare, Raven, send } from "./sending.ts";
 
-const Switches = ravenPlugin.thingValue(RavenTools, "switches", switchesValue(RAVEN_SWITCHES));
+const Switches = ravenPlugin.thingValue(RavenTools, "switches", {
+	...switchesValue(RAVEN_SWITCHES),
+	version: 2,
+	// Keep replies off where the person turned them off before comment replies had their own switch.
+	migrate: (old) => {
+		const disabled = old as string[];
+		return disabled.includes("reply_to_followups") ? [...disabled, "reply_to_comments"] : disabled;
+	},
+});
 
 const Page = Schema.Struct({ html: Schema.String });
 const Named = Schema.Struct({ method: Schema.String });

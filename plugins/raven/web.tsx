@@ -35,6 +35,7 @@ export default defineFacet((_host, self) => {
 			order_inquiries: { label: messages.message("toolOrder") },
 			focus_review: { label: messages.message("toolFocus") },
 			configure_review: { label: messages.message("toolConfigure") },
+			reply_to_comments: { label: messages.message("toolComments") },
 			reply_to_followups: { label: messages.message("toolReply") },
 			check_diagram: { label: messages.message("toolDiagram") },
 		},

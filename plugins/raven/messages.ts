@@ -58,6 +58,7 @@ export const messages = ravenPlugin.messages({
 		toolOrder: "Put lines of inquiry in order",
 		toolFocus: "Fold less important changes",
 		toolConfigure: "Choose how the review is shown",
+		toolComments: "Reply to and resolve your comments",
 		toolReply: "Reply to your follow-ups",
 		toolDiagram: "Check a diagram",
 	},

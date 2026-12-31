@@ -26,14 +26,15 @@ import { ravenPlugin } from "./plugin.ts";
 import { wordOf } from "./spot.ts";
 
 export const DESCRIPTION =
-	"Raven: show the person a review of the changes where you work, and explain them there; they answer in the conversation.";
+	"Raven: show the person a review of the changes where you work, explain them and reply to feedback in the review.";
 
 export const INSTRUCTIONS =
 	"`open_review` shows the review beside the conversation: the changes in your working directory against their base, " +
 	"uncommitted work included. Never wait or poll for an answer: the person's comments, approval and follow-ups come to " +
-	"you as their next message. Address each comment and say what you did about it; answer follow-ups with " +
-	"`reply_to_followups`. To explain a change, call `describe_review`, read the code, then `add_inquiry`. To spare the " +
-	"person lines that need no reading, fold them with `focus_review`.";
+	"you as their next message. Reply in Raven, not in the conversation. Use `reply_to_comments` for each comment: " +
+	"say what you did and resolve it if fully addressed; otherwise explain why and leave it unresolved. Answer " +
+	"follow-up questions with `reply_to_followups`. To explain a change, call `describe_review`, read the code, " +
+	"then `add_inquiry`. Fold lines that need no reading with `focus_review`.";
 
 /** Where a conversation works now; none when it works nowhere. */
 export type LocationOf = (conversation: ConversationId, context: Context) => Promise<Location | undefined>;
@@ -353,12 +354,41 @@ export function ravenTools(locationOf: LocationOf): readonly CodeModeTool[] {
 			execute: async ({ view }, { conversationId }, context) =>
 				answered({ view: (await ask(conversationId, ["view", { shown: view }], Shown, context)).shown }),
 		}),
+		reply_to_comments: defineTool({
+			name: named("reply_to_comments"),
+			description:
+				"Reply to every review comment in Raven, not in the conversation. Answer questions in the reply. " +
+				"If addressed, say what you did and resolve the comment. Otherwise explain why and leave it unresolved.",
+			parameters: obj({
+				replies: arr(
+					obj({
+						comment_id: described(str({ min: 1, max: 200 }), "The comment's id, from the person's message."),
+						reply: described(str({ min: 1, max: 12_000 }), "Your reply, in Markdown."),
+						resolved: described(bool(), "True only if you addressed the comment."),
+					}),
+					{ min: 1, max: 100 },
+				),
+			}),
+			structuredOutputSchema: obj({ replied: int() }),
+			execute: async ({ replies }, { conversationId }, context) =>
+				answered(
+					await ask(
+						conversationId,
+						[
+							"reply_to_comments",
+							{ replies: replies.map(({ comment_id: id, reply: body, resolved }) => ({ id, body, resolved })) },
+						],
+						Replied,
+						context,
+					),
+				),
+		}),
 		reply_to_followups: defineTool({
 			name: named("reply_to_followups"),
 			description:
-				"Replies to follow-ups the person sent you from the review: each reply shows under its follow-up. Answer them all " +
-				"in one call. Change code only when a follow-up asks for it, and say in the reply what you changed. An unknown or " +
-				"answered follow-up refuses the whole call. Further follow-ups come as the person's next message.",
+				"Answer follow-up questions in Raven, not in the conversation. Each reply appears under the question. " +
+				"Answer them all in one call. Change code only when a follow-up asks for it, and say in the reply what you changed. " +
+				"An unknown or answered follow-up refuses the whole call. Further follow-ups come as the person's next message.",
 			parameters: obj({
 				replies: arr(
 					obj({

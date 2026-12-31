@@ -93,6 +93,32 @@ it("asks one program where the conversation works, and ends it when the agents l
 	assert.equal(raven.alive(), 0);
 });
 
+it("posts comment replies with individual resolutions and answers follow-ups under notes", async () => {
+	const answer = await script(`
+		const comments = await tools.regolith__raven__tools__reply_to_comments({ replies: [
+			{ comment_id: "a", reply: "Renamed.", resolved: true },
+			{ comment_id: "b", reply: "Which version should we support?", resolved: false }
+		] });
+		const notes = await tools.regolith__raven__tools__reply_to_followups({ replies: [
+			{ followup_id: "c", reply: "It runs once." }
+		] });
+		return { comments: comments.replied, notes: notes.replied };`);
+	assert.match(answer, /"comments": ?2/);
+	assert.match(answer, /"notes": ?1/);
+	assert.deepEqual((await raven.running("host")).told.slice(-2), [
+		{
+			method: "reply_to_comments",
+			input: {
+				replies: [
+					{ id: "a", body: "Renamed.", resolved: true },
+					{ id: "b", body: "Which version should we support?", resolved: false },
+				],
+			},
+		},
+		{ method: "reply", input: { replies: [{ id: "c", body: "It runs once." }] } },
+	]);
+});
+
 it("follows the conversation to another folder and ends the program it left", async () => {
 	await script(DESCRIBE);
 	const host = await raven.running("host");

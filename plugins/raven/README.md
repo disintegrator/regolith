@@ -17,8 +17,10 @@ also use the reload button next to the folder after an edit or a disconnect. Sav
 Raven keeps the comments you’ve added, not text still in the editor.
 
 **Send comments**, **Approve** and **Ask** show you the message first. Confirm in Pi to send it to that conversation
-as yourself. The agent gets a new input even if it finished its turn hours ago. Replies to your follow-ups appear
-under the notes where you asked them. Cancelling the confirmation leaves your drafts alone.
+as yourself. The agent gets a new input even if it finished its turn hours ago. Cancelling leaves your drafts alone.
+
+Replies appear in Raven under your comments and questions. You can resolve a comment or reopen it. The agent
+resolves comments it addresses and explains what remains open.
 
 ## Set up
 
@@ -70,7 +72,9 @@ Pi deduplicates retries of the same feedback.
 - `open_review` shows the pane to people viewing the session. `describe_review` lists the change and declarations.
 - `add_inquiry`, `remove_inquiry`, `order_inquiries` and `check_diagram` help explain the change.
 - `focus_review` folds changes with a reason. `configure_review` chooses Focus, Diff or File.
-- `reply_to_followups` answers questions under notes. There is no `wait_for_review`: end the turn after asking.
+- `reply_to_comments` replies to each sent comment and resolves those addressed. Requires a `raven host`
+  with comment replies.
+- `reply_to_followups` answers questions where you asked them. There is no `wait_for_review`: end the turn after asking.
 
 These tools don’t accept an arbitrary folder, grant trust, approve a review or read unsent comments.
 
