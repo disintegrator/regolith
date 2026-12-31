@@ -9,7 +9,8 @@ export const SANDBOX = "allow-scripts allow-forms";
 
 const CSP = [
 	"default-src 'none'",
-	"script-src 'unsafe-inline'",
+	// Raven v0.0.13 compiles its bundled WebAssembly in the frame. Don't allow JavaScript eval.
+	"script-src 'unsafe-inline' 'wasm-unsafe-eval'",
 	"style-src 'unsafe-inline'",
 	"img-src data:",
 	"font-src data:",

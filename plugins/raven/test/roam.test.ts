@@ -157,7 +157,7 @@ it("shows the review from +, sends its feedback once the person agrees, and ends
 	const { host, server: language, inFrame } = await shown();
 	assert.deepEqual(host.told[0]?.["argv"], ["host"]);
 	assert.equal(host.told[0]?.["cwd"], folder);
-	assert.deepEqual(inFrame, { title: "A stand-in review", origin: "null", reachesPi: false });
+	assert.deepEqual(inFrame, { title: "A stand-in review", origin: "null", reachesPi: false, wasm: true });
 
 	const acknowledged = () => host.told.filter(({ method }) => method === "ack").length;
 	await browser.click(FRAME);

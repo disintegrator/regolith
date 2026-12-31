@@ -21,6 +21,8 @@ it("reads back from the address what it was made of", () => {
 it("serves the page without a network, without Pi's origin, and into Pi's page alone", () => {
 	const policy = frameHeaders(undefined)["Content-Security-Policy"] ?? "";
 	assert.match(policy, /default-src 'none'/);
+	assert.match(policy, /script-src 'unsafe-inline' 'wasm-unsafe-eval';/);
+	assert.doesNotMatch(policy, /'unsafe-eval'/);
 	assert.match(policy, /form-action 'none'/);
 	assert.match(policy, /sandbox allow-scripts allow-forms;/);
 	assert.match(policy, /frame-ancestors 'self'$/);

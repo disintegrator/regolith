@@ -22,9 +22,9 @@ under the notes where you asked them. Cancelling the confirmation leaves your dr
 
 ## Set up
 
-- Install a Raven build with **`raven host` (protocol 1)** on the machine where the conversation works. Check
-  `raven --help` there: `host` must be listed. The `v0.0.12` release predates it. `raven` and `git` must be on the
-  machine’s `PATH`. This also applies to a checkout over SSH: nothing needs installing in your browser.
+- Install [Raven v0.0.13 or later](https://github.com/disintegrator/raven/releases) on the machine where the conversation
+  works. Check `raven host --help` there. `raven` and `git` must be on the machine’s `PATH`. This also applies to a
+  checkout over SSH: nothing needs installing in your browser.
 - Enable **Raven** in Pi’s Plugins. You need **Send** on the session and **Use** on the machine. The session’s agents
   need **Work** there. **Raven tools** in Settings controls which tools the agents get, independently of your pane.
 - Language servers are optional. Raven uses the machine’s own `~/.config/raven/config.toml` and trust settings.
@@ -32,17 +32,9 @@ under the notes where you asked them. Cancelling the confirmation leaves your dr
 - Keep `raven mcp` configured in other harnesses. No MCP entry is needed in Pi. If you have one there, turn that
   entry off to avoid two sets of tools. The plugin never starts or stops the standalone background process.
 
-To try an unreleased build, from the **Raven** checkout (example for Linux on ARM64):
-
-```sh
-bun install --frozen-lockfile --ignore-scripts
-out=$(mktemp -d)
-bun run build --target linux-arm64 --out "$out"
-```
-
-Use `linux-x64` or `darwin-arm64` for those systems. The build empties its output directory first. Put the resulting
-`$out/raven-linux-arm64` on the working machine’s `PATH` as `raven`, ahead of any older version. Installing the
-Regolith plugin alone does not upgrade Raven.
+Raven v0.0.13 ships its page as WebAssembly. If the page says WebAssembly is blocked, update the Regolith plugin
+and reopen the pane. If a proxy adds a Content Security Policy, its `script-src` must also allow `'wasm-unsafe-eval'`
+for the Raven frame. It doesn’t need JavaScript `'unsafe-eval'` or network access.
 
 ## What runs and what lasts
 
@@ -58,10 +50,10 @@ Pi passes the pane’s appearance directly to the sandboxed page, not to the wor
 Latin faces of Niphra Sans and Mono from Pi’s public font files. Other characters and missing fonts fall back to the
 browser’s fonts. The review page itself can’t fetch files, and the standalone CLI’s theme is unchanged.
 
-Raven keeps the review on the working machine, in the same state files as the CLI. Pi keeps the conversation, not
-the running program. Opening the pane again can start a fresh engine. Pi deduplicates retries of the same comments
-or questions. An approval has no saved record in Raven: if Raven stopped while you were sending one, check the
-conversation before approving again.
+Raven keeps the review on the working machine, in the same state files as the CLI. Version 0.0.13 starts a new
+store in `$XDG_STATE_HOME/raven-blood` (usually `~/.local/state/raven-blood`). Reviews from earlier builds stay in
+the old store. Pi keeps the conversation, not the running program. Opening the pane again can start a fresh engine.
+Pi deduplicates retries of the same feedback.
 
 ## Agent tools
 

@@ -60,7 +60,12 @@
 		void tell({ page: thisPage, theme: data.theme });
 		const { title } = await call("open", { scope: "all" });
 		for (const button of buttons) button.disabled = false;
-		await tell({ title, origin: self.origin, reachesPi: reachesPi() });
+		// Like Raven's bundled page, compile WebAssembly in the sandbox. This is an empty module.
+		const wasm = await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(
+			() => true,
+			() => false,
+		);
+		await tell({ title, origin: self.origin, reachesPi: reachesPi(), wasm });
 	});
 	const ask = async (method, input) =>
 		tell(
