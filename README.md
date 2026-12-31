@@ -8,6 +8,9 @@ plugin can be turned on and off by itself.
 [Raven](plugins/raven/README.md) brings guided code review into a session pane. It needs a `raven` binary with
 `raven host` on the machine where the conversation works, not an MCP server.
 
+[Regolith theme](plugins/theme/README.md) gives Pi Roam Paseo’s light and pure-black palettes. It follows the existing
+System, Light or Dark choice in Preferences.
+
 The plugins are written in [Effect](https://effect.website). `shared/roam.ts` is the bridge between it and Pi Roam.
 
 ## Set up
