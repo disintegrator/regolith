@@ -7,13 +7,18 @@ import { messages } from "./messages.ts";
 import { RavenPane } from "./pane-token.ts";
 import { paneRoute, RavenPaneView } from "./raven-pane.tsx";
 
+// Let the theme distinguish Raven from other uses of Roam's ballot icon.
+function RavenIcon() {
+	return <HowToVoteIcon data-raven-icon="" />;
+}
+
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
 	self.contribute(SessionParts, [
 		sidePart({
 			token: RavenPane,
 			title: messages.message("title"),
-			icon: HowToVoteIcon,
+			icon: RavenIcon,
 			component: RavenPaneView,
 			route: paneRoute,
 			// Drawn anew it would lose the place in the review and what is being typed there.
@@ -23,7 +28,7 @@ export default defineFacet((_host, self) => {
 	switchesPage(self, RavenTools, {
 		makeRow: CheckRow,
 		title: messages.message("toolsTitle"),
-		icon: HowToVoteIcon,
+		icon: RavenIcon,
 		switches: RAVEN_SWITCHES,
 		note: messages.message("toolsNote"),
 		hiddenLine: messages.message("toolsHidden"),
