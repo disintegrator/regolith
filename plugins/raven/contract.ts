@@ -11,8 +11,9 @@ export const RAVEN_SWITCHES = [
 	"order_inquiries",
 	"focus_review",
 	"configure_review",
+	"reply_to_comments",
 	"reply_to_followups",
 	"check_diagram",
 ] as const;
 
-export const RavenTools = ravenPlugin.thing("tools", toolSwitches(RAVEN_SWITCHES, "Raven"));
+export const RavenTools = ravenPlugin.thing("tools", { ...toolSwitches(RAVEN_SWITCHES, "Raven"), version: 2 });

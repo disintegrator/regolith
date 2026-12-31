@@ -41,7 +41,7 @@ it("passes on nothing but the asks a review has", async () => {
 	const say = talk(async (method) => {
 		asked.push(method);
 	});
-	for (const method of ["ack", "reply", "share", "frame", "toString"])
+	for (const method of ["ack", "reply", "reply_to_comments", "share", "frame", "toString"])
 		assert.deepEqual(await say({ id: 3, method, input: {} }), { id: 3, error: "unknownAsk" });
 	assert.deepEqual(asked, []);
 });
