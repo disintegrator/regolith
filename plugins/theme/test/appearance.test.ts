@@ -60,6 +60,15 @@ it("follows System and explicit overrides across the page, row menus and Prefere
 		await browser.wait(
 			`document.querySelector('[data-composer-send]') && document.querySelector('[data-coding-row]')`,
 		);
+		const backdrop = `getComputedStyle(document.querySelector('[data-coding-app] > main')).backgroundImage`;
+		const photo = /url\("([^"]+)"\)/.exec(await browser.evaluate<string>(backdrop))?.[1];
+		assert.ok(photo, "the new session screen has a photograph");
+		assert.equal(new URL(photo).origin, await browser.evaluate("location.origin"));
+		await browser.evaluate(`(async () => {
+			const image = new Image();
+			image.src = ${JSON.stringify(photo)};
+			await image.decode();
+		})()`);
 		const canvas = background("body");
 		const sidebar = background("[data-coding-sidebar]");
 		const field = background("[data-composer-field]");
@@ -82,6 +91,9 @@ it("follows System and explicit overrides across the page, row menus and Prefere
 			await browser.call("Input.dispatchMouseEvent", { type, button: "right", clickCount: 1, ...row });
 		}
 		await menu("dark", "[data-coding-context-menu]");
+		await browser.click("[data-coding-row]");
+		await browser.wait(`document.querySelector('[data-coding-session]')`);
+		assert.equal(await browser.evaluate(backdrop), "none", "open conversations keep the plain canvas");
 		await browser.click("[data-account]");
 		await browser.click('[data-me-section="preferences"]');
 		const choice = '[data-preference-choice="pi.chrome.theme"]';

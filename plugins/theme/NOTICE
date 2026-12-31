@@ -1,0 +1,20 @@
+Regolith theme
+
+The CSS selectors include the original Google Material Symbols and Material
+Icons outlines (Apache-2.0, see LICENSE-APACHE). The CSS declarations use
+Phosphor Light (MIT, see phosphor.module.css). The Elanor Icons notice follows.
+
+Elanor Icons
+
+This product includes Material Symbols Outlined artwork from Google:
+https://github.com/google/material-design-icons
+Copyright Google LLC. Licensed under the Apache License, Version 2.0.
+
+The upstream outlines are unchanged; Elanor renames the icons and packages them
+as standalone SVG files and React components. This is not an official Google
+release. See provenance.json for the exact upstream revision and selected design
+axes, and LICENSE for the license text.
+
+Source: @earendil-works/elanor-icons-react 0.1.0, dist/provenance.json.
+Revision 50f0603134ce7b70b2d71b686cc13e8b57ccb74c, Material Symbols Outlined,
+weight 400, fill 0, grade 0, optical size 20.

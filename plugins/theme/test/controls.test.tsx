@@ -14,6 +14,7 @@ import {
 import { AddIcon, Menu } from "@earendil-works/pi-roam/v1/web";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
+import icons from "../phosphor.module.css";
 
 for (const colorScheme of ["light", "dark"] as const) {
 	it(`colours Elanor controls in ${colorScheme}, including the marks on selected controls`, async () => {
@@ -80,6 +81,34 @@ it("allows room for a button label without enlarging compact or icon-only contro
 	assert.equal(link.gap, "8px");
 	assert.equal(getComputedStyle(getByRole("button", { name: "Retry" })).padding, "0px 4px");
 	assert.equal(getComputedStyle(getByRole("button", { name: "Add" })).padding, "0px");
+});
+
+it("draws Phosphor Light only for a matching outline and falls back to the original SVG", async () => {
+	const page = await componentPage();
+	page.render(
+		<>
+			<AddIcon aria-label="Add" />
+			<svg aria-label="Other" role="img" viewBox="0 -960 960 960" fill="currentColor">
+				<path d="M444-444H240v-72h204Z" />
+			</svg>
+		</>,
+	);
+	await page.loaded();
+	const add = page.screen.getByRole("img", { name: "Add" }).querySelector("path")!;
+	const other = page.screen.getByRole("img", { name: "Other" }).querySelector("path")!;
+	const original = add.getAttribute("d");
+	// Phosphor Light's plus spans 188 units on its 256-unit grid; Roam draws on a 960-unit grid.
+	assert.equal(add.getBBox().width, (188 * 960) / 256);
+	assert.equal(other.getBBox().width, 204);
+	const root = document.documentElement;
+	root.classList.remove(icons.phosphor);
+	try {
+		assert.equal(add.getBBox().width, 480);
+		assert.equal(add.getAttribute("d"), original);
+		assert.equal(other.getBBox().width, 204);
+	} finally {
+		root.classList.add(icons.phosphor);
+	}
 });
 
 it("keeps group labels and shortcuts quiet and the keyboard highlight clear", async () => {

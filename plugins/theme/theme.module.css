@@ -53,6 +53,29 @@
 			--semantic-color-focus-halo: light-dark(#20744ab3, #7ccba099);
 		}
 
+		/* Only the new session screen, not the sidebar or a project's embedded composer. Shade the
+		 * shared title row and the middle of the falls where the labels sit. */
+		.theme [data-coding-app] > main:has([data-coding-start]) {
+			background:
+				linear-gradient(#000a, transparent) top / 100% calc(3 * var(--title-row-block-size, 0px)) no-repeat,
+				radial-gradient(ellipse 38rem 42% at 50% 35%, #0009 32%, light-dark(transparent, #0002)),
+				url("./images/waterfall.webp") 48% center / cover no-repeat;
+		}
+
+		.theme [data-frame]:has([data-coding-start]) > [data-top-bar="row"],
+		.theme
+			[data-coding-start]
+			:is(h2, [data-coding-start-places], [data-coding-start-denied], [data-composer-footer]) {
+			--semantic-color-text-primary: #fff;
+			--semantic-color-text-secondary: #ededee;
+			--semantic-color-icon-secondary: var(--semantic-color-text-secondary);
+			text-shadow: 0 1px 4px #000c;
+		}
+
+		.theme [data-coding-start] :is([data-coding-start-login], [data-error-line]) {
+			background-color: var(--regolith-panel);
+		}
+
 		/* Sidebar rows use the neutral pressed fill for the current page. */
 		.theme :is([data-coding-sidebar], [data-coding-drawer-kept], [data-me="modal"]) {
 			--semantic-color-background-fill-ghost-neutral-active: light-dark(#d4d4d5, #1d1d1d);
