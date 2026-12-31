@@ -1,0 +1,148 @@
+.page {
+	container-type: inline-size;
+	inline-size: 100%;
+	overflow: auto;
+	block-size: 100%;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+}
+.card {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	max-width: 36rem;
+	margin-inline: auto;
+	padding: var(--semantic-dimension-space-padding-medium);
+	gap: var(--semantic-dimension-space-gap-large);
+}
+.row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+.name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 1.45em;
+	line-height: 1.35;
+}
+.row span {
+	color: var(--semantic-color-text-secondary);
+}
+.note {
+	text-align: end;
+	font: var(--semantic-typography-ui-secondary);
+}
+.garden {
+	display: block;
+	width: 100%;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+.needs,
+.controls {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--semantic-dimension-space-gap-large);
+}
+.controls {
+	gap: var(--semantic-dimension-space-gap-small);
+}
+.controls button {
+	min-block-size: var(--semantic-dimension-size-large);
+}
+@container (width >= 32rem) {
+	.controls {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
+}
+@container (width < 17rem) {
+	.needs,
+	.controls {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+.need {
+	font-variant-numeric: tabular-nums;
+}
+.track {
+	margin-block-start: var(--semantic-dimension-space-gap-x-small);
+	height: 0.6em;
+	background: var(--semantic-color-background-fill-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	overflow: hidden;
+}
+.track div {
+	height: 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.track div {
+		transition: width 0.32s ease-out;
+	}
+	.clouds {
+		animation: drift 10s steps(8) infinite alternate;
+	}
+	.breathe {
+		animation: breathe 2.4s steps(2) infinite;
+	}
+	.blink {
+		animation: blink 5s steps(1) infinite;
+	}
+	.pop {
+		animation: float 2.2s steps(12) forwards;
+	}
+}
+@keyframes drift {
+	to {
+		translate: 8px 0;
+	}
+}
+@keyframes breathe {
+	50% {
+		scale: 1.02 0.96;
+	}
+}
+@keyframes blink {
+	94% {
+		scale: 1 0.3;
+		translate: 0 -12px;
+	}
+	97% {
+		scale: 1;
+		translate: 0;
+	}
+}
+@keyframes float {
+	to {
+		translate: 0 -14px;
+		opacity: 0;
+	}
+}
+.guide,
+.memorial {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+.guide strong {
+	color: var(--semantic-color-text-warning);
+}
+.guide .fatal {
+	color: var(--semantic-color-text-negative);
+}
+.guide .fatal,
+.warning {
+	font: var(--semantic-typography-ui-primary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+.memorial {
+	text-align: center;
+	overflow-wrap: anywhere;
+	padding-block: var(--semantic-dimension-space-padding-medium);
+	font: var(--semantic-typography-ui-primary);
+}
+.memorial strong {
+	font-size: 1.35em;
+	color: var(--semantic-color-text-primary);
+}
