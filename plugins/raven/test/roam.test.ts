@@ -358,10 +358,10 @@ async function firstOpened() {
 	await add(browser);
 	const { host } = await shown();
 	/** What the `count`th page told; no other started since. */
-	const loaded = async (count: number) => {
-		await host.tells(`page ${count}`, () => shows(host).length >= count);
-		assert.equal(shows(host).length, count);
-		return shows(host)[count - 1]!;
+	const loaded = async (count: number, program = host) => {
+		await program.tells(`page ${count}`, () => shows(program).length >= count);
+		assert.equal(shows(program).length, count);
+		return shows(program)[count - 1]!;
 	};
 	const fetched = () => browser.evaluate<readonly number[]>(FETCHED);
 	const reload = () => browser.click("[data-raven-reload]");
@@ -376,7 +376,7 @@ async function firstOpened() {
 const SHOWN = { title: "A stand-in review", ui: "first", review: "first", isolated: true, wasm: true };
 
 it("keeps Raven's page in the browser, but nothing of the review or of who may see it", async () => {
-	const { browser, server, loaded, fetched, reload, say } = await firstOpened();
+	const { browser, server, host, loaded, fetched, reload, say } = await firstOpened();
 	assert.deepEqual(await loaded(1), SHOWN);
 	const sizes = await fetched();
 	assert.equal(sizes.length, 1);
@@ -391,7 +391,10 @@ it("keeps Raven's page in the browser, but nothing of the review or of who may s
 	// Pi's page anew, with the pane where it was.
 	await say("revision", "third");
 	await browser.reload();
-	assert.deepEqual(await loaded(3), { ...SHOWN, review: "third" });
+	// Navigation can outlast the host's grace period. Wait for the restored frame before looking up its host.
+	await browser.wait(is(FRAME));
+	const active = await raven.running("host");
+	assert.deepEqual(await loaded(active === host ? 3 : 1, active), { ...SHOWN, review: "third" });
 	assert.deepEqual(await fetched(), []);
 
 	const all = await kept(browser);
