@@ -148,6 +148,10 @@ it("previews and retries a native delivery with stable IDs and no raw evidence i
 	const message = JSON.stringify(deliveries[0].args);
 	assert.match(message, /Strata question/);
 	assert.match(message, /Please help refresh this supplied snapshot/);
+	assert.match(
+		message,
+		/publication requires separate explicit approval for the exact data, destination and audience/,
+	);
 	assert.match(message, /obtain explicit consent before any external source access/);
 	assert.doesNotMatch(message, /Private detail|Payment|Checkout/);
 });

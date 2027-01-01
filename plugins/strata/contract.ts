@@ -15,7 +15,7 @@ import {
 	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
-import { Capture, Definition, Interval, Key, Manifest, Mark, Note, Publication, Review } from "./model.ts";
+import { Capture, Definition, Frames, Interval, Key, Manifest, Mark, Note, Publication, Review } from "./model.ts";
 import { strataPlugin } from "./plugin.ts";
 
 export const BoardView = strataPlugin.view("board");
@@ -46,6 +46,8 @@ export const Pin = obj({ capture: Key, pinned: bool() });
 export const Revise = obj({ base: int({ min: 1 }), definition: Definition });
 export const Revision = obj({ applied: bool(), revision: int({ min: 1 }), definition: Definition });
 export const Receipt = obj({ id: Key });
+export const Supply = obj({ base: int({ min: 1 }), frames: Frames, marks: opt(arr(Mark, { max: 32 })), request: Key });
+export type Supply = Static<typeof Supply>;
 
 // A template starts with no evidence or notes. Omitting both opens the built-in example.
 export const Make = obj({ publication: opt(Publication), template: opt(Definition) });
@@ -89,6 +91,8 @@ export const BoardKind = strataPlugin.thing("board", {
 		resolve: method(Resolve),
 		pin: method(Pin),
 		revise: method(Revise, Revision),
+		/** Append supplied evidence against the current unbound definition. Never executes a source. */
+		supply: method(Supply, Receipt),
 		/** Explicitly re-run the current fixed template, into a new capture. Never run on an evidence read. */
 		rerun: method(obj({ base: int({ min: 1 }) }), Receipt),
 	},
@@ -100,7 +104,11 @@ export const BoardKind = strataPlugin.thing("board", {
 			gives: ["read", "freeze", "mark", "comment", "mayAnswer", "reply", "resolve"],
 			atLeast: participant,
 		},
-		edit: { label: messages.message("tickEdit"), gives: ["discuss", "pin", "revise", "rerun"], atLeast: editor },
+		edit: {
+			label: messages.message("tickEdit"),
+			gives: ["discuss", "pin", "revise", "rerun", "supply"],
+			atLeast: editor,
+		},
 	},
 });
 export type BoardId = IdOf<typeof BoardKind>;

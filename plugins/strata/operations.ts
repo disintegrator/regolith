@@ -19,6 +19,7 @@ import type {
 	Reply,
 	Resolve,
 	Revise,
+	Supply,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import type { Author, Capture, Manifest, Publication, Review } from "./model.ts";
@@ -224,10 +225,36 @@ function sorted(value: unknown): unknown {
 	);
 }
 
-const digest = (input: Post | Freeze) =>
+const digest = (input: Post | Freeze | { supply: Supply }) =>
 	createHash("sha256")
 		.update(JSON.stringify(sorted(input)))
 		.digest("hex");
+/** A retry names the original write, even if another editor has since changed the recipe. The stamped
+ * digest includes the submitted base, frames and marks, never the board as it happens to look on retry. */
+export const supply = Effect.fnUntraced(function* (input: Supply, author: Author | null) {
+	if (!author || author.kind === "example") return yield* fail("noAuthor");
+	const board = yield* Board;
+	const current = yield* live;
+	if (!current) return yield* fail("unavailable");
+	const { base, frames, marks, request } = input;
+	const actor = callerKeyOf(author);
+	const prior = yield* board.lookup({ actor, request });
+	if (prior) {
+		if (prior.payload !== digest({ supply: input })) return yield* fail("requestConflict");
+		return { id: prior.id };
+	}
+	if (base !== current.revision) return yield* fail("staleRevision");
+	if (current.definition.binding) return yield* fail("invalidBoard", "Only an unbound board accepts supplied frames.");
+	const receipt = yield* publish(
+		current,
+		{ definition: current.definition, frames, ...(marks ? { marks } : {}) },
+		author,
+		false,
+	);
+	board.remember({ actor, request, payload: digest({ supply: input }), capture: receipt.id, id: receipt.id });
+	return receipt;
+});
+
 type Post = Ask | Static<typeof AddMark> | Static<typeof OpenThread> | Static<typeof Reply>;
 const discussion = Effect.fnUntraced(function* (id: string) {
 	const board = yield* Board;

@@ -116,6 +116,7 @@ export function server(clock: Effect.Effect<number>) {
 					resolve: (input, ctx) => store.resolve({ board, input }, ctx),
 					pin: (input, ctx) => store.pin({ board, input }, ctx),
 					revise: (input, ctx) => store.revise({ board, input }, ctx),
+					supply: (input, ctx) => store.supply({ board, input, author: authorOf(ctx.principal) }, ctx),
 					rerun: ({ base }, ctx) => store.rerun({ board, base }, ctx),
 				};
 			},

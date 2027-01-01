@@ -26,6 +26,7 @@ it("limits each rung to its board ticks and persists the default investigation a
 	const id = await k.holding(ann, k.pi, thing, async (ref, ctx) => {
 		assert.equal(ref.mark, undefined);
 		assert.equal(ref.rerun, undefined);
+		assert.equal(ref.supply, undefined);
 		assert.equal(ref.resolve, undefined);
 		const manifest = ref.manifest!.value;
 		assert.ok(manifest.latest);
@@ -44,6 +45,7 @@ it("limits each rung to its board ticks and persists the default investigation a
 		assert.equal(ref.pin, undefined);
 		assert.equal(ref.revise, undefined);
 		assert.equal(ref.rerun, undefined);
+		assert.equal(ref.supply, undefined);
 		assert.deepEqual((await ref.capture!({ capture: id }, ctx))?.frames, checkout(demo().definition, false));
 	});
 });
@@ -387,5 +389,64 @@ it("replays a reply receipt after resolution but refuses new replies until reope
 		assert.equal((await ref.review!({ capture }, ctx))?.threads[0]?.comments.length, 2);
 		await ref.resolve!({ capture, thread, resolved: false }, ctx);
 		await ref.reply!(followup, ctx);
+	});
+});
+
+it("appends only compatible supplied evidence and keeps prior receipts and anchors across revisions", async () => {
+	const ann = await k.person("Ann");
+	const { definition: bound } = demo();
+	const { binding: _, ...definition } = bound;
+	const frames = checkout(bound, false);
+	const board = await k.thingIn(k.pi, "Snapshots", { publication: { definition, frames } });
+	const mark = { focus: { selection: { span: "payment" } }, note: "Check the child" };
+	const updates = { ...checkout(bound, true), version: "second" };
+	const input = { base: 1, frames: updates, marks: [mark], request: "replace" };
+	const receipt = await k.holding(ann, k.pi, board, async (ref, ctx) => {
+		const capture = ref.manifest!.value.latest!;
+		const prior = { capture, mark, request: "prior" };
+		const oldAnchor = await ref.mark!(prior, ctx);
+		const oldReview = await ref.review!({ capture }, ctx);
+		await assert.rejects(ref.supply!({ ...input, request: "prior" }, ctx), /requestConflict/);
+		await assert.rejects(
+			ref.supply!(
+				{ ...input, frames: { ...updates, coverage: { ...updates.coverage, to: updates.coverage.from } } },
+				ctx,
+			),
+			/Coverage/,
+		);
+		await assert.rejects(
+			ref.supply!({ ...input, marks: [{ focus: { selection: { span: "gone" } } }] }, ctx),
+			/Span not in/,
+		);
+		const logs = Array.from({ length: 300 }, (_, i) => ({
+			...updates.logs[0]!,
+			id: `event-${i}`,
+			message: "x".repeat(2000),
+		}));
+		await assert.rejects(ref.supply!({ ...input, frames: { ...updates, logs } }, ctx), /512 KiB/);
+		const [saved, retry] = await Promise.all([ref.supply!(input, ctx), ref.supply!(input, ctx)]);
+		assert.deepEqual(saved, retry);
+		await until(ref.manifest!, (m) => m.latest === saved.id, within("appended evidence", ctx));
+		assert.equal(ref.manifest!.value.captures.length, 2);
+		assert.deepEqual((await ref.capture!({ capture }, ctx))?.frames, frames);
+		assert.deepEqual(await ref.mark!(prior, ctx), oldAnchor);
+		assert.deepEqual(await ref.review!({ capture }, ctx), oldReview);
+		const second = await ref.capture!({ capture: saved.id }, ctx);
+		assert.deepEqual(second?.frames, updates);
+		assert.deepEqual(second?.definition, definition);
+		const added = (await ref.review!({ capture: saved.id }, ctx))!.anchors[0]!;
+		assert.notEqual(added.id, oldAnchor.id);
+		assert.deepEqual(added.author, { kind: "person", person: ann.person, name: "Ann" });
+		await ref.revise!({ base: 1, definition: bound }, ctx);
+		await assert.rejects(ref.supply!({ ...input, request: "stale" }, ctx), /staleRevision/);
+		await assert.rejects(ref.supply!({ ...input, request: "new", base: 2 }, ctx), /unbound/);
+		await assert.rejects(ref.supply!({ ...input, base: 2 }, ctx), /requestConflict/);
+		await assert.rejects(ref.supply!({ ...input, frames }, ctx), /requestConflict/);
+		return saved;
+	});
+	await k.reload();
+	await k.holding(ann, k.pi, board, async (ref, ctx) => {
+		assert.deepEqual(await ref.supply!(input, ctx), receipt);
+		assert.equal(ref.manifest!.value.captures.length, 2);
 	});
 });

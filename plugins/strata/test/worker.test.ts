@@ -45,7 +45,7 @@ async function run(code: string) {
 	return result.text.split("Output:\n").at(-1)!.trim();
 }
 
-async function role(board: string, role: "viewer" | "none") {
+async function role(board: string, role: "participant" | "viewer" | "none") {
 	const principal = await owner(server, context);
 	const party = { kind: "agent", session: h.session } as const;
 	await server.host.root(
@@ -294,4 +294,101 @@ it("checks an invitation as its receiving agent at send time, binds the exact co
 	const refused = await expandMention(followUp);
 	assert.equal(refused.mention.outcome, "unavailable");
 	assert.doesNotMatch(JSON.stringify(refused.content), /Frozen Strata|Private|Later|Payment|retry/);
+});
+
+it("edits a single panel with CAS, preserving frozen evidence and rejecting invalid or unprivileged writes", async () => {
+	const board = await run(`
+  const {template}=await tools.regolith__strata__board__preflight({});
+  const definition=template.definition;
+  definition.groups=[{id:'section',title:'Overview',layout:'row'}];
+  definition.transforms=[{id:'delta',label:'Change',operation:'difference',left:'current',right:'previous'}];
+  definition.panels[0].group='section';
+  const {board,capture}=await tools.regolith__strata__board__publish({name:'Revisioned',publication:{definition}});
+  const {manifest:before}=await tools.regolith__strata__board__inspect({board});
+  const base=before.revision;
+  const panel=before.definition.panels[0];
+  const changes=['left','right'].map(title=>({board,base,panel:{...panel,title,display:'points',series:['delta']}}));
+  const responses=await Promise.all(changes.map(change=>tools.regolith__strata__board__replace_panel(change)));
+  const win=responses.findIndex(r=>r.applied);
+  const saved=responses[win];
+  const stale=responses[1-win];
+  if (!saved || stale.applied || saved.revision!==base+1 || saved.diff || !saved.warning.includes('Untrusted')) throw Error('Expected exactly one successful edit');
+  const proposed={...before.definition,panels:[changes[win].panel,...before.definition.panels.slice(1)]};
+  if (saved.definition.panels[0].title!==changes[win].panel.title || saved.definition.panels[0].display!=='points') throw Error('Missing replacement');
+  const unchanged=({panels,...rest})=>JSON.stringify([rest,panels.slice(1)]);
+  if (unchanged(saved.definition)!==unchanged(proposed)) throw Error('Panel edit changed other fields');
+  if (!stale.warning.includes('Untrusted') || stale.revision!==saved.revision || stale.diff.more || stale.diff.keys.join()!=='panel/trend' || JSON.stringify(stale.definition)!==JSON.stringify(saved.definition)) throw Error('Missing conflict details');
+  const losing={...before.definition,scope:{...before.definition.scope,region:'another'}};
+  const whole=await tools.regolith__strata__board__revise({board,base,definition:losing});
+  if (whole.applied || whole.diff.keys.join()!=='scope,panel/trend' || whole.revision!==saved.revision || !whole.warning.includes('Untrusted')) throw Error('Missing whole-definition diff');
+  for(const invalid of [{...panel,id:'absent'},{...panel,group:'unknown'},{...panel,series:['not_a_series']}]) {
+   let rejected=false;
+   try {await tools.regolith__strata__board__replace_panel({board,base:saved.revision,panel:invalid});} catch {rejected=true;}
+   if (!rejected) throw Error('Invalid edit accepted');
+  }
+  const {manifest:after}=await tools.regolith__strata__board__inspect({board});
+  if (after.revision!==saved.revision || JSON.stringify(after.definition)!==JSON.stringify(saved.definition) || after.latest!==capture || JSON.stringify(after.captures)!==JSON.stringify(before.captures)) throw Error('Side effect on invalid or stale edit');
+  const old=await tools.regolith__strata__board__inspect({board,capture});
+  if (!old.rows.some(r=>r.kind==='definition'&&r.definition.panels[0].title===panel.title))throw Error('Frozen definition replaced');
+  return board;
+ `);
+	await role(board, "participant");
+	const denied = await run(`
+  const board='${board}';
+  const {manifest}=await tools.regolith__strata__board__inspect({board});
+  try { await tools.regolith__strata__board__replace_panel({board,base:manifest.revision,panel:manifest.definition.panels[0]}); }
+  catch(error){return String(error);}
+ `);
+	assert.match(denied, /may read .* but not edit/);
+});
+
+it("appends supplied evidence once without changing old anchors, accepting bound boards or escalating permissions", async () => {
+	const board = await run(`
+  const {template}=await tools.regolith__strata__board__preflight({});
+  const {binding,...definition}=template.definition;
+  const coverage=definition.scope.window;
+  const frames=version=>({version,coverage,truncated:false,series:[],spans:[],events:[],logs:[{
+   id:version,at:coverage.from,service:'example',severity:'info',message:'synthetic '+version
+  }]});
+  const marks=id=>[{focus:{selection:{rows:[id]}}}];
+  const original=await tools.regolith__strata__board__publish({name:'Snapshots',publication:{definition,frames:frames('old'),marks:marks('old')}});
+  const {board}=original;
+  const {manifest}=await tools.regolith__strata__board__inspect({board});
+  const first=await tools.regolith__strata__board__inspect(original);
+  const anchor=first.rows[0].anchors[0];
+  const input={board,base:manifest.revision,frames:frames('new'),marks:marks('new'),request:'approved1'};
+  const reject=async change=>{
+   try {await tools.regolith__strata__board__supply({...input,...change});} catch {return;}
+   throw Error('Expected supply refusal');
+  };
+  const bound=await tools.regolith__strata__board__publish({name:'Template',template:template.definition});
+  await reject({board:bound.board});
+  if ((await tools.regolith__strata__board__inspect({board:bound.board})).manifest.latest) throw Error('Wrote to a bound board');
+  await reject({marks:marks('absent')});
+  await reject({frames:{...frames('bad'),coverage:{from:coverage.from,to:coverage.to+1}}});
+  const {id}=await tools.regolith__strata__board__supply(input);
+  if (!id || id===original.capture) throw Error('Not a new capture');
+  const latest=await tools.regolith__strata__board__inspect({board,capture:id});
+  const mark=await tools.regolith__strata__board__inspect({board,capture:id,anchor:latest.rows[0].anchors[0]});
+  if(mark.rows[0].anchor.author.kind!=='agent'||!mark.rows.some(r=>r.kind==='log'&&r.log.id==='new'))throw Error('Missing supplied mark');
+  const old=await tools.regolith__strata__board__inspect({...original,anchor});
+  if(!old.rows.some(r=>r.kind==='log'&&r.log.id==='old'))throw Error('Old evidence replaced');
+  const edit=await tools.regolith__strata__board__revise({board,base:input.base,definition});
+  if(!edit.applied)throw Error('Supply changed revision');
+  const retry=await tools.regolith__strata__board__supply(input);
+  if(retry.id!==id)throw Error('Identical retry did not return the same receipt');
+  await reject({request:'stale'});
+  await reject({base:edit.revision});
+  const {manifest:after}=await tools.regolith__strata__board__inspect({board});
+  if(after.latest!==id||after.captures.length!==2)throw Error('Unexpected extra capture');
+  return board;
+ `);
+	await role(board, "participant");
+	const denied = await run(`
+  const board='${board}';
+  const {manifest}=await tools.regolith__strata__board__inspect({board});
+  const frames={coverage:manifest.definition.scope.window,version:'deny',truncated:false,logs:[],series:[],spans:[],events:[]};
+  try {await tools.regolith__strata__board__supply({board,base:manifest.revision,frames,request:'new'});} catch(error){return String(error);}
+ `);
+	assert.match(denied, /may read .* but not edit/);
 });

@@ -34,6 +34,7 @@ import {
 	mayAnswer,
 	readCapture,
 	readReview,
+	supply,
 	rerun,
 	resolve,
 	revise,
@@ -55,6 +56,7 @@ import {
 	Reply,
 	Resolve,
 	Revise,
+	Supply,
 	Revision,
 } from "./contract.ts";
 import { Author, Capture, Manifest, Review } from "./model.ts";
@@ -120,6 +122,7 @@ export const Store = strataPlugin.local("store", {
 		resolve: method(obj({ board: BoardId, input: Resolve })),
 		pin: method(obj({ board: BoardId, input: Pin })),
 		revise: method(obj({ board: BoardId, input: Revise }), Revision),
+		supply: method(obj({ board: BoardId, input: Supply, author: nullable(Author) }), Receipt),
 		rerun: method(obj({ board: BoardId, base: int() }), Receipt),
 	},
 });
@@ -253,6 +256,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effec
 			resolve: ({ board, input }, ctx) => run(board, resolve(input), ctx),
 			pin: ({ board, input }, ctx) => run(board, pin(input), ctx),
 			revise: ({ board, input }, ctx) => run(board, revise(input), ctx),
+			supply: ({ board, input, author }, ctx) => run(board, supply(input, author), ctx),
 			rerun: ({ board, base }, ctx) => run(board, rerun(base), ctx),
 		};
 	});

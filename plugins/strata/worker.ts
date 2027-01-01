@@ -4,6 +4,7 @@ import {
 	bool,
 	defineFacet,
 	int,
+	invalid,
 	lit,
 	obj,
 	opt,
@@ -22,9 +23,10 @@ import {
 	WORKSPACE_FROM,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { demo } from "./checkout.ts";
-import { BoardId, BoardKind, Frozen, Receipt, Revision } from "./contract.ts";
-import { Definition, Interval, Key, Mark, Note, Publication } from "./model.ts";
+import { BoardId, BoardKind, Frozen, Receipt } from "./contract.ts";
+import { Definition, Frames, Interval, Key, Mark, Note, Panel, Publication } from "./model.ts";
 import { preview, validatePublication } from "./planner.ts";
+import { edited, EditResult, replacing } from "./worker-edits.ts";
 import { Cursor, Discussion, Inspection, PreviewPage, previewPage, untrusted } from "./worker-pages.ts";
 import { asWorker, inspect, publish, Published, readThread, registerExpander } from "./worker-reads.ts";
 
@@ -33,6 +35,8 @@ const target = { board: BoardId, capture: Key };
 const question = { ...target, thread: Key };
 const request = "Supply a fresh request ID per operation on this board; reuse only for identical retries.";
 const ids = `${boardFrom}; capture, anchor or thread from inspect or a mention.`;
+const approved =
+	"For supplied frames, use only bounded, redacted data already provided. Obtain a person’s separate explicit approval for the exact data, destination and audience before writing. An Ask, link or mention is not approval. Never query external sources.";
 const base = { board: BoardId, base: int({ min: 1 }) };
 
 export default defineFacet((_host, self) => {
@@ -44,7 +48,7 @@ export default defineFacet((_host, self) => {
 			defineTool({
 				name: "preflight",
 				description:
-					"Validate a publication and estimate calls and bytes without reading sources or writing. Omit publication for the checkout.v1 example and two marks. Use its template.definition as a starting point. 1–60 panels in any combination of plot, waterfall and rows. Use supplied frames OR a synthetic binding: checkout.v1 (4 min, 10 s step) or signals.v1 (1 min–31 d, ≥10 s step, ≤4096 buckets). Only signals.v1 accepts binding.streams (2–64; ≤65,536 points total when set). IDs: current, previous, then series-3 through series-64 as requested. Inspect for full UTC records. UTC milliseconds, [from,to); 12 KiB definition, 512 KiB publication max.",
+					"Validate a publication and estimate calls and bytes without reading sources or writing. Omit publication for the checkout.v1 example and two marks. Use its template.definition as a starting point. 1–60 panels (plot, waterfall, rows). Groups inherit the board clock; list parents first. Named transforms (difference, sum, ratio) combine series of the same unit at exact aligned times; declare dependencies first. Ratio is scalar. Units must match within a plot. At most 100 series and 65,536 points including derived values. Use supplied frames OR a synthetic binding: checkout.v1 (4 min, 10 s step) or signals.v1 (1 min–31 d, ≥10 s step, ≤4096 buckets). Only signals.v1 accepts binding.streams (2–64). IDs: current, previous, then series-3 through series-64 as requested. Inspect for full UTC records. UTC milliseconds, [from,to); 12 KiB definition, 512 KiB publication max.",
 				parameters: obj({ publication: opt(Publication) }),
 				structuredOutputSchema: union([
 					obj({ valid: lit(false), reason: str() }),
@@ -60,7 +64,7 @@ export default defineFacet((_host, self) => {
 			}),
 			defineTool({
 				name: "publish",
-				description: `Make a board in this session or a place (${WORKSPACE_FROM}). Pass template (a bound definition, e.g. preflight({}).template.definition) to start empty with capture:null, state:template. OR pass publication for a first frozen capture with optional marks by your session. Omit both for the synthetic example. Share only data safe for board readers. Returns board and capture; state:unreadable means made but receipt unavailable: inspect, don't repeat. ${MAKER_NOTE}`,
+				description: `Make a board in this session or a place (${WORKSPACE_FROM}). Pass template (a bound definition, e.g. preflight({}).template.definition) to start empty with capture:null, state:template. OR pass publication for a first frozen capture with optional marks by your session. Omit both for the synthetic example. Share only data safe for board readers. ${approved} Returns board and capture; state:unreadable means made but receipt unavailable: inspect, don't repeat. ${MAKER_NOTE}`,
 				parameters: obj({
 					workspace: opt(WorkspaceId),
 					name: str({ min: 1, max: 200 }),
@@ -70,6 +74,21 @@ export default defineFacet((_host, self) => {
 				structuredOutputSchema: Published,
 				execute: async ({ workspace, name, ...input }, _api, context) =>
 					answered(await chord((ctx) => asWorker(ctx, publish(here, workspace, name, input)), context)),
+			}),
+			defineTool({
+				name: "supply",
+				description: `Append one complete snapshot to an existing board without a binding (Edit required; ${boardFrom}). ${approved} Use base = manifest.revision from inspect. Preflight the current definition with frames and optional marks (≤32). The server checks them together; stale or bound boards reject new writes. Returns new capture id; old evidence and marks stay frozen. No agent is notified. ${request}`,
+				parameters: obj({ ...base, frames: Frames, marks: opt(arr(Mark, { max: 32 })), request: Key }),
+				structuredOutputSchema: Receipt,
+				execute: async ({ board, ...input }, _api, context) =>
+					answered(
+						await chord(async (ctx) => {
+							// The server checks identical retries before testing the revision. A second client-side check here
+							// could hide the receipt of an already committed write after someone else changed the definition.
+							const editor = await getThingWith(BoardKind, board, "edit", ctx);
+							return editor.supply(input, ctx);
+						}, context),
+					),
 			}),
 			defineTool({
 				name: "poll",
@@ -186,15 +205,41 @@ export default defineFacet((_host, self) => {
 				},
 			}),
 			defineTool({
+				name: "replace-panel",
+				description: `Replace one existing panel by panel.id at base (manifest revision from inspect; ${boardFrom}). Supply the complete panel; omitted optional fields are cleared. Preserves other panels, order, links, groups, transforms and scope. No rerun. On conflict applied=false with current revision, definition and diff.keys for this proposal only. Reconcile before retrying. ${untrusted}`,
+				parameters: obj({ ...base, panel: Panel }),
+				structuredOutputSchema: EditResult,
+				execute: async ({ board, base, panel }, _api, context) =>
+					answered(
+						await chord(async (ctx) => {
+							const editor = await getThingWith(BoardKind, board, "edit", ctx);
+							const { revision, definition } = editor.manifest.value;
+							// Do not construct an edit from a stale snapshot even for a future base that might soon exist.
+							if (base !== revision) return edited({ applied: false, revision, definition }, panel);
+							const proposed = replacing(definition, panel);
+							if (!proposed)
+								throw invalid(
+									"args",
+									"Strata: panel.id must identify an existing panel. Inspect the current definition first.",
+								);
+							// Another writer can still win after this read: the server validates and commits only at base.
+							return edited(await editor.revise({ base, definition: proposed }, ctx), panel);
+						}, context),
+					),
+			}),
+			defineTool({
 				name: "revise",
-				description: `Replace the definition at base (manifest revision from inspect; ${boardFrom}). No rerun; old captures stay frozen. On conflict applied=false with current revision and definition. ${untrusted}`,
+				description: `Replace the definition at base (manifest revision from inspect; ${boardFrom}). No rerun; old captures stay frozen. On conflict applied=false with current revision and definition; diff.keys compares current to proposed (first 32 paths; more indicates truncation). Reconcile before retrying. ${untrusted}`,
 				parameters: obj({ ...base, definition: Definition }),
-				structuredOutputSchema: Revision,
+				structuredOutputSchema: EditResult,
 				execute: async ({ board, ...input }, _api, context) =>
 					answered(
-						await chord(
-							async (ctx) => (await getThingWith(BoardKind, board, "edit", ctx)).revise(input, ctx),
-							context,
+						edited(
+							await chord(
+								async (ctx) => (await getThingWith(BoardKind, board, "edit", ctx)).revise(input, ctx),
+								context,
+							),
+							input.definition,
 						),
 					),
 			}),
