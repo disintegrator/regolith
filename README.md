@@ -53,7 +53,7 @@ npm run test:page   # component tests, in Chrome or Chromium
 ```
 
 A plugin's tests are in its `test/`. Component tests of a plugin that needs `shared/` or `effect` on its server are in
-`page-tests/<name>/`.
+`page-tests/<name>/`. Disposable Strata apps use a dedicated test entrypoint with the pilot disabled. The server suite runs at most eight files in parallel to keep whole-app browser starts from starving one another. Strata's disposable TLS fixture uses `openssl`; see [the local pilot checks](plugins/strata/source/README.md#verify-without-a-real-source) for the Linux operator tests.
 
 Pictures of channels, for a person to look at, are taken only when asked for:
 

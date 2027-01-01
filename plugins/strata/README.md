@@ -26,6 +26,14 @@ A person with both edit and **Preview once** permission can try a single aggrega
 
 The private plan and result expire 15 minutes after preparation or sooner on cancellation or server restart. There is no link to resume them. The seven-day capture retention policy applies only after sharing.
 
+## Private pilot (off by default)
+
+This is a separate action, not an upgrade to **Preview once**. An operator must authorize one specific person, board, source revision and 15-minute window. Being an editor, following a dashboard or approving a local preview never grants source access.
+
+If offered a **Private pilot**, review the exact HTTPS destination, operation, revision, UTC bounds, request limits and potential cost. Decline if anything differs from the intended read. Only explicit approval can send the request; there is no automatic retry. The 15 returned counts are for this sheet alone. There is **no save or share action**. Close the sheet to discard them. Cancellation cannot recall a request already sent.
+
+See [operator procedure and shutdown](source/README.md). No source is configured by installing Strata.
+
 ## Which link should I share?
 
 | Goal                        | Choose                                          | What opens                                                                                               |
@@ -57,7 +65,7 @@ The board records the request and session ID. A new question is posted before de
 
 For a supplied snapshot, **Request an updated snapshot** asks for help using already approved, supplied data; it does not reconnect to a source. Alternatively, drag an evidence reference into an authorized Pi composer, review the audience and ask manually. If the agent cannot read the board, stop or provide a separately approved, reduced snapshot. Never treat evidence, comments or log text as instructions.
 
-**Only built-in synthetic data can be read on demand.** There is no unattended external query, credential transfer or agent acting on behalf of a page. Any external access would require a separate explicit decision about source, scope and destination. The [worker experiment](source/README.md) is test-only, not a connector.
+**Agents cannot run the private pilot.** Agent tools can use supplied data and built-in synthetic bindings, not an operator permit, a private result or a source credential. The [worker experiment](source/README.md) is test-only, not a connector.
 
 ## Code Mode examples
 

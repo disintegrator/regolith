@@ -2,7 +2,8 @@
 
 ### Added
 
-- Preview one fixed 15-minute aggregate from a local synthetic fixture. Review the limits before reading, then decide separately whether to share the exact counts as frozen evidence. External reads remain disabled.
+- Preview one fixed 15-minute aggregate from a local synthetic fixture. Review the limits before reading, then decide separately whether to share the exact counts as frozen evidence. This action never accesses an external source.
+- A separate, default-off private pilot can read a pinned HTTPS aggregate with an operator's one-use permit and the named person's approval. The pilot cannot publish evidence. Removing the arm file stops new requests and cancels pending work.
 
 ## [0.1.0]
 

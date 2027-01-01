@@ -1,14 +1,49 @@
-# Preview once
+# Two distinct reads
 
-The only adapter is a deterministic local fixture. It has no address, credentials, source discovery, query language or configurable transport. The [fixed limits](limits.ts) describe one read; the [server adapter](aggregate.ts) enforces the transport and result bounds. Normal dashboard polling, replay, discussions and worker tools have no authority to run it. Do not substitute the worker experiment below for this adapter.
+**Preview once** reads a deterministic local fixture. It has no address or credentials. It can save a separately confirmed projection. **Private pilot** uses a different one-use ticket and one fixed HTTPS operation. It is off by default. Its result cannot be shared, frozen, cited, passed to an agent or replayed through Strata. Board Edit alone does not authorize the source. Neither path uses the worker experiment below.
 
-## Before a real pilot
+## Operator runbook: private pilot
 
-This increment grants **no** permission to connect. A separate implementation would need a reviewed, pinned, read-only source revision, server-only credentials, source-specific authorization checked at dispatch and delivery, and a hard off switch. Verify streaming bounds before buffering, cancellation, no retries or redirects, fixed safe errors, and absence of payloads in transport diagnostics. Test revocation and rollback with fixtures first. A board role is not a grant to a source.
+A real read requires a separate session with the owner and fresh, explicit approval of that exact request. Installation, a test run and a prior local approval are not consent. Never ask a person to put a credential in a conversation, board, environment variable, command argument or file. Do not use a shared terminal or agent shell for the operator step.
 
-In a separate session with the owner, review the exact operation, parameters, absolute window, cost and limits, private destination and expiry. Obtain fresh consent for that single read before dispatch. Stop on a mismatch or uncertain outcome. Never carry a fixture approval forward. Publishing would still require independent confirmation of exact redacted content, destination and audience.
+### Before arming
 
-To stop a pilot, disable dispatch first, revoke outstanding approvals and source access, cancel in-flight work and discard private results. Verify no new dispatch is possible. Roll back to the local-only build. Treat already shared evidence separately: disabling a source does not withdraw a capture or recall delivered copies.
+- Use a trusted Linux host, foreground operator terminal, Python 3.9+ with process file descriptors, and a local filesystem. The helper and server run under the same private OS account. Keep untrusted code, workers with arbitrary same-account shell access, debuggers, request instrumentation and terminal recorders outside this trust boundary. File permissions and peer PID checks do not isolate a compromised account. If this separation is unavailable, **leave the pilot off**.
+- The operator must verify the source, its read-only implementation, expected cost and revision out of band. Use a narrowly scoped, short-lived bearer restricted at the source to this operation. Require normal certificate and hostname verification and restrict outbound access to the reviewed destination. A revision echo is not proof that an untrusted endpoint is safe.
+- The [transport](transport.ts) accepts one canonical HTTPS origin without a path, trailing slash, query, user information or fragment. It sends `GET /v1/event-count?service=sample&region=all&from=FROM&to=TO` with `Authorization: Bearer …` and `X-Source-Revision`. No board or person IDs go to the source. It requires status 200, the exact revision echoed, `application/json` (optionally UTF-8), no compression or trailers, and an explicit body length or chunked encoding. Response headers are bounded to 4,096 bytes, body to 1,024 bytes before copying, with a two-second transport deadline. The body must be an array of 15 integer counts from 0 to 1,000,000 in chronological order. No retry, redirect, raw rows or alternate query is supported. An arbitrary metrics API will not work without a separately reviewed implementation of this protocol.
+
+### Authorize one attempt
+
+1. Start the server with `STRATA_PILOT_DIR` pointing to a **fresh**, private, absolute directory (mode `0700`, owned by the server user, no symlinks or untrusted writable ancestors). Keep the full `credential.sock` path within 107 bytes. Leave `armed` absent. The variable names a directory only; it contains no credentials. Without this explicit opt-in, the normal board remains local-only.
+2. In the operator terminal, create `grant.json` in that directory as an owner-only regular file (`0600`, single link, at most 4,096 bytes). Use compact JSON in exactly the [Permit](grant.ts) field order, optionally followed by one newline. The following **expired synthetic example is not an authorization**:
+
+<!-- prettier-ignore -->
+```json
+{"nonce":"00000000000000000000000000000001","person":"example-person","board":"example-board","home":"example-home","hold":"example-home","base":1,"window":{"from":0,"to":900000},"source":"https.v1","origin":"https://example.invalid","revision":"example.1","operation":"event-count.v1","service":"sample","region":"all","issuedAt":900000,"expiresAt":1200000,"handle":"00000000000000000000000000000002"}
+```
+
+Use fresh independent 32-character lowercase hexadecimal values for `nonce` and `handle`. Use the authenticated person ID, board ID, owning workspace (`home`), workspace through which the person opens it (`hold`), and current board revision (`base`), not display names. `window` is `[from,to)` in UTC epoch milliseconds, minute-aligned and exactly 900,000 ms long. `issuedAt` and `expiresAt` are epoch milliseconds; allow at most five minutes for the whole permit, including the review and private result. Do not change the fixed operation, service or region.
+
+3. In that trusted terminal, run `python3 -I -S scripts/strata-pilot.py --pid SERVER_PID --dir DIRECTORY` with the independently verified server process ID and exact directory. Check the displayed grant. Confirm only if every field matches. Enter the credential at the hidden prompt. The [one-use helper](../../../scripts/strata-pilot.py) checks the peer user and live process ID and compares the whole permit before releasing a single credential lease through its private socket.
+4. Only after **Ready.**, create the separate `armed` file (`0600`, single link) containing the exact nonce with at most one trailing newline. Open the board as the named person. Verify the destination, window, operation, revision and limits in **Private pilot**. Only the person's explicit approval may start the read. The server durably creates `spent` before requesting the lease. Failure, timeout and uncertain delivery still consume the attempt. Never delete the marker to retry. A new attempt requires a fresh directory, permit, lease and decision.
+
+### Stop and roll back
+
+Remove `armed` first. Stop the foreground helper if still running and revoke the bearer at the source. Remove `STRATA_PILOT_DIR` from the server launch environment and restart without it before any future pilot. Confirm that Private pilot is unavailable and local Preview once still works. Retire the directory; never reuse its grant. No board data migration or evidence cleanup is needed for pilot results.
+
+The server rechecks board access and authorization at dispatch and before delivery. The arm file and credential lease can interrupt work in flight. Closing the sheet cancels the request and clears the view. These controls cannot recall a request already sent, reverse its cost, or erase copies already delivered to a browser. Board access checks and file checks are not a single atomic transaction with the source.
+
+## Verify without a real source
+
+The test suite uses temporary directories, synthetic credentials and loopback peers. The HTTPS fixture needs an `openssl` CLI supporting `req -noenc`; the broker integration runs on Linux with Python 3.9+ and process file descriptors. From the repository root:
+
+```sh
+npm test
+npm run test:page
+timeout 60 python3 -I -S -B scripts/test_strata_pilot.py
+```
+
+The [integrated test](../test/pilot-path.test.ts) drives the board through the real server gate, helper socket and TLS adapter. The separate terminal tests exercise confirmation, prompt privacy, wrong peers and interruption. No real authorization or request is needed.
 
 ## What a worker can read without a model
 
