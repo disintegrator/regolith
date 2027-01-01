@@ -218,14 +218,14 @@ function Comparison({ original, capture }: { original: Capture; capture: Capture
 		<div className={styles.stack} data-strata-comparison="">
 			<p className={styles.secondary}>{t("originalHelp")}</p>
 			<div className={layout.compare}>
-				{[original, capture].map(({ frames }, i) => (
+				{[original, capture].map(({ frames, definition }, i) => (
 					<div key={i}>
 						<strong>{t(i ? "current" : "frozen")}</strong>
 						<p className={layout.note}>
 							{t(
 								"info",
 								frames.version,
-								frames.blocks?.length ?? frames.series.length,
+								(frames.blocks?.length ?? frames.series.length) + (definition.transforms?.length ?? 0),
 								frames.spans.length,
 								frames.logs.length,
 							)}
@@ -263,6 +263,7 @@ function Refresh({
 	root,
 	read,
 	known,
+	checked,
 	blocked,
 	input,
 	everyMs,
@@ -273,6 +274,7 @@ function Refresh({
 	root: RefObject<HTMLDivElement | null>;
 	read: Reader;
 	known: RefObject<string | undefined>;
+	checked: RefObject<number>;
 	blocked: RefObject<boolean>;
 	input: LiveInput;
 	everyMs?: number;
@@ -303,24 +305,33 @@ function Refresh({
 				setError(result.error);
 				return;
 			}
+			checked.current = Date.now();
 			setError(undefined);
 			if (result.value.snapshot) {
 				known.current = result.value.id;
 				setCapture(result.value.snapshot);
 			}
 		});
-	}, [root, read, known, blocked, overlap, input, everyMs, setCapture, setError, attempt]);
+	}, [root, read, known, checked, blocked, overlap, input, everyMs, setCapture, setError, attempt]);
 	return null;
 }
 
-function Age({ created }: { created: number }) {
+// A successful check can return an older cached version. Show its creation time separately; the
+// relative age is the time since this reader's last success, even on an unchanged response.
+function Age({ checked, created }: { checked: RefObject<number>; created: number }) {
 	const { t } = useMessages(liveMessages);
-	const [now, setNow] = useState(Date.now);
+	const [age, setAge] = useState(0);
 	useEffect(() => {
-		const id = setInterval(() => setNow(Date.now()), 1000);
+		const update = () => setAge(Math.max(0, Math.floor((Date.now() - checked.current) / 1000)));
+		update();
+		const id = setInterval(update, 1000);
 		return () => clearInterval(id);
-	}, []);
-	return <span>{t("age", Math.max(0, Math.floor((now - created) / 1000)))}</span>;
+	}, [checked, created]);
+	return (
+		<span>
+			{t("age", age)} · <time dateTime={new Date(created).toISOString()}>{instant(created)} UTC</time>
+		</span>
+	);
 }
 
 /** The outer key is the board, revision and original (if any). A held version never advances under a selection. */
@@ -345,6 +356,7 @@ export function Feed({ board, read, original, Content, engine }: FeedProps) {
 		pause(true);
 	}, []);
 	const known = useRef<string>(undefined);
+	const checked = useRef(0);
 	const fixed = !!(input.original || input.window);
 	const everyMs = fixed ? undefined : Math.min(60_000, definition.scope.stepMs);
 	const resume = () => {
@@ -425,7 +437,7 @@ export function Feed({ board, read, original, Content, engine }: FeedProps) {
 				{view.t("synthetic")} · {capture.frames.version}
 			</div>
 			<div className={styles.meta}>
-				<Age created={capture.createdAt} />
+				<Age checked={checked} created={capture.createdAt} />
 				<span>{t("step", capture.definition.scope.stepMs / 1000)}</span>
 				{everyMs && !paused && <span>{t("cadence", everyMs / 1000)}</span>}
 				<span>{view.t("coverage", period(capture.frames.coverage))}</span>
@@ -439,7 +451,9 @@ export function Feed({ board, read, original, Content, engine }: FeedProps) {
 	);
 	return (
 		<div className={layout.frame} ref={root} data-strata-feed="">
-			{!paused && <Refresh {...{ root, read, known, blocked, input, everyMs, setCapture, setError, attempt }} />}
+			{!paused && (
+				<Refresh {...{ root, read, known, checked, blocked, input, everyMs, setCapture, setError, attempt }} />
+			)}
 			{capture ? (
 				<Content
 					{...board}

@@ -31,6 +31,44 @@
 		grid-column: auto;
 	}
 }
+/* Each group measures its own track, not the board or the viewport. Grid keeps the board's width rules. */
+.group {
+	container-type: inline-size;
+	min-inline-size: 0;
+}
+.groupHeader {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-medium);
+	padding: var(--semantic-dimension-space-padding-medium);
+	border-inline-start: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-border-primary);
+	background: var(--semantic-color-background-surface);
+}
+.groupHeader strong {
+	font: var(--semantic-typography-ui-primary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+.group .group .groupHeader {
+	background: transparent;
+	border-inline-start-color: var(--semantic-color-border-secondary);
+}
+/* Give nested branches a gutter only when their parent has room, never at the expense of a phone layout. */
+@container (min-width: 34rem) {
+	.panels[data-layout]:not([data-layout="row"]) > .group[data-strata-group] {
+		margin-inline-start: var(--semantic-dimension-space-gap-medium);
+	}
+}
+.panels[data-layout="column"] {
+	grid-template-columns: minmax(0, 1fr);
+}
+.panels[data-layout="row"] {
+	grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+}
+.panels[data-layout="row"] > [data-width] {
+	grid-column: auto;
+}
 .controls {
 	display: flex;
 	flex-wrap: wrap;

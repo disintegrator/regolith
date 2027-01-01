@@ -15,7 +15,16 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { checkValue } from "@earendil-works/pi-roam/v1";
 import { useState } from "react";
-import { bindingFor, sourceLabel, changePanel, definitionOf, differences, type Draft, fields } from "./authoring.ts";
+import {
+	bindingFor,
+	sourceLabel,
+	changePanel,
+	definitionOf,
+	differences,
+	type Draft,
+	type Part,
+	fields,
+} from "./authoring.ts";
 import { authorMessages } from "./author-messages.ts";
 import styles from "./author.module.css";
 import type { BoardProps } from "./catalog.tsx";
@@ -122,7 +131,7 @@ function Editor({ edit, current }: Editing) {
 										? t("source")
 										: row.key === "scope" || row.key === "links"
 											? t(row.key)
-											: row.key.slice(6)}
+											: row.key}
 								</strong>
 								<div>
 									<b>{t("currentDefinition")}</b> <Summary item={row.current} />
@@ -252,13 +261,22 @@ function PanelEditor({
 }
 
 /** The review and the promotion preview show the same panel details. */
-export function Summary({ item }: { item: string | { panel: Panel; index: number } | undefined }) {
+export function Summary({ item }: { item: Part | undefined }) {
 	const { t } = useMessages(authorMessages);
 	if (!item || typeof item === "string") return item || "—";
+	if ("group" in item) {
+		const { title, layout, parent } = item.group;
+		return [`${item.index + 1}. ${title}`, t(layout), parent && t("parent", parent)].filter(Boolean).join(" · ");
+	}
+	if ("transform" in item) {
+		const { label, operation, left, right } = item.transform;
+		return `${item.index + 1}. ${label} · ${left} ${{ difference: "−", sum: "+", ratio: "÷" }[operation]} ${right}`;
+	}
 	const { panel, index } = item;
 	const parts = [
 		`${index + 1}. ${panel.title}`,
 		panel.description,
+		panel.group && t("group", panel.group),
 		t(panel.kind),
 		t(panel.width ?? "full"),
 		panel.collapsed ? t("collapse") : undefined,

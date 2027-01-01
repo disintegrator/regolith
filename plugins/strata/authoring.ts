@@ -1,8 +1,8 @@
 import { epochOf } from "@earendil-works/pi-roam/v1";
 import { CHECKOUT_LENGTH, CHECKOUT_STEP } from "./checkout.ts";
-import type { Definition, Panel } from "./model.ts";
+import type { Definition, Group, Panel, Transform } from "./model.ts";
 
-export type Layout = Pick<Definition, "panels" | "links">;
+export type Layout = Pick<Definition, "panels" | "links" | "groups" | "transforms">;
 type Change = "up" | "down" | "remove" | "duplicate" | ((panel: Panel) => Panel);
 
 /** Order is presentation, never identity. Removal also removes incident links. A copy starts unlinked. */
@@ -11,21 +11,25 @@ export function changePanel(layout: Layout, id: string, change: Change): Layout 
 	const index = panels.findIndex((p) => p.id === id);
 	const panel = panels[index];
 	if (!panel) return layout;
-	if (typeof change === "function") return { panels: panels.with(index, change(panel)), links };
+	if (typeof change === "function") return { ...layout, panels: panels.with(index, change(panel)) };
 	if (change === "remove")
 		return panels.length === 1
 			? layout
-			: { panels: panels.toSpliced(index, 1), links: links.filter((link) => link.from !== id && link.to !== id) };
+			: {
+					...layout,
+					panels: panels.toSpliced(index, 1),
+					links: links.filter((link) => link.from !== id && link.to !== id),
+				};
 	if (change === "duplicate") {
 		if (panels.length >= 60) return layout;
 		let n = 1;
 		const ids = new Set(panels.map((p) => p.id));
 		while (ids.has(`panel-${n}`)) n++;
-		return { panels: panels.toSpliced(index + 1, 0, { ...panel, id: `panel-${n}` }), links };
+		return { ...layout, panels: panels.toSpliced(index + 1, 0, { ...panel, id: `panel-${n}` }) };
 	}
 	const target = index + (change === "up" ? -1 : 1);
 	const other = panels[target];
-	return other ? { panels: panels.with(index, other).with(target, panel), links } : layout;
+	return other ? { ...layout, panels: panels.with(index, other).with(target, panel) } : layout;
 }
 
 type Binding = NonNullable<Definition["binding"]>;
@@ -43,7 +47,7 @@ export function sourceLabel(binding: Binding) {
 		: binding.template;
 }
 
-export function fields({ scope, binding, panels, links }: Definition) {
+export function fields({ scope, binding, ...layout }: Definition) {
 	return {
 		service: scope.service,
 		region: scope.region,
@@ -52,8 +56,7 @@ export function fields({ scope, binding, panels, links }: Definition) {
 		step: String(scope.stepMs),
 		template: binding?.template,
 		streams: binding?.streams,
-		panels,
-		links,
+		...layout,
 	};
 }
 export type Draft = ReturnType<typeof fields>;
@@ -74,8 +77,7 @@ export function definitionOf({
 	step,
 	template,
 	streams,
-	panels,
-	links,
+	...layout
 }: Draft): Definition | undefined {
 	const start = utc(from);
 	if (start === undefined) return;
@@ -90,8 +92,7 @@ export function definitionOf({
 			stepMs: fixed ? CHECKOUT_STEP : Number(step),
 		},
 		...(template ? { binding: bindingFor(template, streams) } : {}),
-		panels,
-		links,
+		...layout,
 	};
 }
 
@@ -103,13 +104,20 @@ export function differences(current: Definition, draft: Definition) {
 		.filter((key) => JSON.stringify(before.get(key)) !== JSON.stringify(after.get(key)))
 		.map((key) => ({ key, current: before.get(key), draft: after.get(key) }));
 }
-function parts({ scope, binding, panels, links }: Definition) {
-	const parts = new Map<string, string | { panel: Panel; index: number }>();
+export type Part =
+	| string
+	| { panel: Panel; index: number }
+	| { group: Group; index: number }
+	| { transform: Transform; index: number };
+function parts({ scope, binding, panels, links, groups, transforms }: Definition) {
+	const parts = new Map<string, Part>();
 	parts.set(
 		"scope",
 		`${scope.service} · ${scope.region} · ${new Date(scope.window.from).toISOString()} → ${new Date(scope.window.to).toISOString()} · ${scope.stepMs} ms`,
 	);
 	if (binding) parts.set("binding", sourceLabel(binding));
+	groups?.forEach((group, index) => parts.set(`group/${group.id}`, { group, index }));
+	transforms?.forEach((transform, index) => parts.set(`transform/${transform.id}`, { transform, index }));
 	panels.forEach((panel, index) => parts.set(`panel/${panel.id}`, { panel, index }));
 	parts.set("links", links.map((link) => `${link.from} → ${link.to} (${link.by})`).join(", "));
 	return parts;

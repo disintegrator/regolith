@@ -1,7 +1,8 @@
 // Only explicit tool calls see raw evidence, in small pages. A cursor is local to a capture and selection (or
 // thread); it is never an evidence ID. Keep immutable rows in order even as a discussion grows.
 import { arr, bool, EpochMs, int, lit, nullable, obj, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
-import { linesOf } from "./columns.ts";
+import { linesOf, seriesOf } from "./columns.ts";
+import { transformed } from "./transforms.ts";
 import type { Poll } from "./contract.ts";
 import {
 	Anchor,
@@ -100,7 +101,13 @@ function* records({ definition, frames }: Capture, review?: Review, anchor?: Anc
 	}
 	for (const event of frames.events) if (inside(event.at)) yield { kind: "event", ...event };
 	if (selected && !interval && !selected.series) return;
-	for (const { samples, ...series } of linesOf(frames, selected?.series)) {
+	// Keep selected raw-column inspection lazy even when the board also has derived layers.
+	const requested = selected?.series;
+	const lines =
+		definition.transforms && (!requested || definition.transforms.some((t) => t.id === requested))
+			? transformed(seriesOf(frames), definition.transforms).filter((line) => !requested || line.id === requested)
+			: linesOf(frames, requested);
+	for (const { samples, ...series } of lines) {
 		const values = interval ? samples.filter((s) => inside(s.at + series.offsetMs, series.stepMs)) : samples;
 		// Keep empty series distinguishable from missing series; concatenate repeated IDs for a long series.
 		for (let i = 0; i < Math.max(1, values.length); i += 64)

@@ -224,3 +224,59 @@ it("signals.v1 derives overlapping sample values from UTC and honors all valid r
 		assert.deepEqual(source.series[0].samples.slice(1), next.series[0].samples.slice(0, -1));
 	}
 });
+
+it("validates group and dependency order, unit flow, budgets and the IDs of derived marks before a read", () => {
+	const { definition } = demo();
+	definition.groups = [
+		{ id: "main", title: "Incident", layout: "column" },
+		{ id: "detail", parent: "main", title: "Details", layout: "row" },
+	];
+	const trend = definition.panels[0];
+	assert.equal(trend.kind, "plot");
+	trend.group = "main";
+	trend.series = ["current", "previous", "delta"];
+	definition.panels[1].group = "detail";
+	definition.panels[2].group = "detail";
+	definition.panels.push({
+		id: "factor",
+		group: "main",
+		title: "Factor",
+		kind: "plot",
+		input: "series",
+		series: ["relative"],
+	});
+	const delta = { id: "delta", operation: "difference", left: "current", right: "previous", label: "Delta" } as const;
+	const factor = {
+		id: "relative",
+		operation: "ratio",
+		left: "delta",
+		right: "previous",
+		label: "Relative change",
+	} as const;
+	definition.transforms = [delta, factor];
+	const focus = { panel: "factor", selection: { series: "relative" } };
+	const frames = checkout(definition, false);
+	const { binding: _, ...snapshot } = definition;
+	assert.equal(validatePublication({ definition, marks: [{ focus }] }), undefined);
+	assert.equal(validatePublication({ definition: snapshot, frames, marks: [{ focus }] }), undefined);
+	assert.equal(validateFocus(focus, definition, frames), undefined);
+	for (const patch of [
+		{ groups: definition.groups.toReversed() },
+		{ groups: definition.groups.slice(0, 1) },
+		{ groups: [...definition.groups, definition.groups[0]] },
+		{ transforms: [factor, delta] },
+		{ transforms: [delta, { ...factor, right: "absent" }] },
+		{ transforms: [delta, { ...factor, left: "relative" }] },
+		{ transforms: [{ ...delta, left: "relative" }, factor] },
+		{ transforms: [delta, factor, { ...delta, id: "current" }] },
+		{ transforms: [delta, factor, factor] },
+		{ transforms: [delta, factor, { ...delta, id: "badUnit", left: "relative" }] },
+		{ panels: [{ ...trend, series: ["relative"] }, ...definition.panels.slice(1)] },
+	]) {
+		assert.ok(validatePublication({ definition: { ...definition, ...patch } }), JSON.stringify(patch));
+		assert.ok(validatePublication({ definition: { ...snapshot, ...patch }, frames }), JSON.stringify(patch));
+	}
+	definition.binding = { source: "synthetic", template: "signals.v1", streams: 64 };
+	definition.scope.window.to = epochPlus(definition.scope.window.from, 1024 * definition.scope.stepMs);
+	assert.match(validateDefinition(definition)!, /65,536/);
+});

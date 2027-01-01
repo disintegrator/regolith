@@ -5,6 +5,7 @@ import { epochOf } from "@earendil-works/pi-roam/v1";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
 import { BoardKind, BoardView } from "../../plugins/strata/contract.ts";
+import { demo } from "../../plugins/strata/checkout.ts";
 import type { Publication, Series } from "../../plugins/strata/model.ts";
 import facet from "../../plugins/strata/web.tsx";
 
@@ -121,4 +122,26 @@ it("zooms inside a ten-second bucket while reading its original timestamp and ma
 	await page.user.keyboard("{Enter}");
 	assert.equal(find("from").value, "14:05:03.000");
 	assert.equal(find("to").value, "14:05:04.000");
+});
+
+it("opens a marked derived series on its original aligned clock without adding any source read", async () => {
+	const page = await componentPage({ facets: [{ name: "regolith.strata", facet }] });
+	const { definition } = demo();
+	definition.transforms = [
+		{ id: "change", left: "current", right: "previous", operation: "difference", label: "Hourly change" },
+	];
+	definition.panels = [{ kind: "plot", id: "change", series: ["change"], title: "Change", input: "series" }];
+	definition.links = [];
+	page.show(await page.make(BoardKind, { name: "Change", input: { publication: { definition } } }), BoardView);
+	const plot = await page.screen.findByRole("slider");
+	plot.focus();
+	await page.user.keyboard("{Home}{ArrowRight>12/}{Enter}");
+	await waitFor(() => assert.match(plot.ariaValueText ?? "", /2643 ms/));
+	await page.user.click(await page.screen.findByRole("button", { name: "Add evidence" }));
+	await waitFor(() => assert.ok(document.querySelector("[data-strata-comment]")));
+	await page.user.click(await page.screen.findByRole("button", { name: "Close review" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Open evidence 1" }));
+	await waitFor(() => assert.match(page.screen.getByRole("slider").ariaValueText ?? "", /2643 ms/));
+	assert.equal(document.querySelectorAll("[data-strata-series]").length, 1);
+	assert.equal(page.calls.log.filter((c) => c.method === "poll").length, 0);
 });

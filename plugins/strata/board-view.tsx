@@ -14,6 +14,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./board.module.css";
 import { seriesOf } from "./columns.ts";
+import { transformed } from "./transforms.ts";
 import { BoardActions } from "./catalog.tsx";
 import type { BoardKind } from "./contract.ts";
 import { type Engine, jsEngine, loadEngine } from "./engine.ts";
@@ -24,6 +25,7 @@ import { Feed, History, LiveLinks, type Preview, SavePreview } from "./live-view
 import { liveMessages } from "./live-messages.ts";
 import layout from "./layout.module.css";
 import { type PlotCursor, plotCursor } from "./plot.ts";
+import { PanelGroups } from "./panel-groups.tsx";
 import { LogPanel, Waterfall } from "./panels.tsx";
 import type { BoardSpot, CaptureSpot } from "./route.ts";
 import { Trend } from "./trend.tsx";
@@ -237,10 +239,13 @@ function Investigation(props: InvestigationProps) {
 	const { active, review, route, engine, preview } = props;
 	// Decode a compact frame once, never on a cursor move or discussion change.
 	const capture = useMemo(() => {
-		const { frames } = props.capture;
-		if (!frames.blocks) return props.capture;
+		const { frames, definition } = props.capture;
+		if (!frames.blocks && !definition.transforms) return props.capture;
 		const { blocks: _, ...metadata } = frames;
-		return { ...props.capture, frames: { ...metadata, series: seriesOf(frames) } };
+		return {
+			...props.capture,
+			frames: { ...metadata, series: transformed(seriesOf(frames), definition.transforms) },
+		};
 	}, [props.capture]);
 	const [cursor] = useState(plotCursor);
 	const [reveal, revealAgain] = useState(0);
@@ -322,9 +327,8 @@ function Investigation(props: InvestigationProps) {
 		>
 			<div className={styles.scroller} data-selectable="">
 				{preview ? preview.header : props.meta && <Header {...props} meta={props.meta} />}
-				<div className={layout.panels}>
-					{definition.panels.map((panel) => {
-						if (alone && panel.id !== alone) return null;
+				<PanelGroups definition={definition} alone={alone}>
+					{(panel) => {
 						const reviewing = !!active && panel.id === target;
 						const closed = !reviewing && !alone && folded.has(panel.id);
 						const toggle = () =>
@@ -371,8 +375,8 @@ function Investigation(props: InvestigationProps) {
 								)}
 							</section>
 						);
-					})}
-				</div>
+					}}
+				</PanelGroups>
 			</div>
 			<aside aria-label={t("evidence", review.anchors.length)} className={styles.tray} data-strata-evidence="">
 				{preview ? <SavePreview scene={scene} /> : <Tray scene={scene} />}

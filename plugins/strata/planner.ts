@@ -2,7 +2,7 @@
 // targets are known from the template. Supplied and bound frames pass the same record checks.
 import { checkValue } from "@earendil-works/pi-roam/v1";
 import { CHECKOUT_LENGTH, CHECKOUT_STEP, checkoutTargets, signalIds } from "./checkout.ts";
-import { Definition, Focus, Frames, type Interval, Publication } from "./model.ts";
+import { Definition, Focus, Frames, type Interval, type Unit, Publication } from "./model.ts";
 
 export const MAX_BYTES = 512 * 1024;
 const MAX_DURATION = 31 * 86_400_000;
@@ -15,6 +15,34 @@ const idsOf = (records: { id: string }[]) => records.map(({ id }) => id);
 const epoch = (at: number) => Number.isSafeInteger(at) && at >= 0 && at < Date.UTC(10_000, 0, 1);
 const contains = (window: Interval, at: number) => at >= window.from && at < window.to;
 const within = (window: Interval, { from, to }: Interval) => window.from <= from && from < to && to <= window.to;
+
+// Validate the graph without materializing any points. A derived column has the left input's clock,
+// including nulls, so its maximum allocation is known before a fixed template is allowed to run.
+type Column = { id: string; unit: Unit; count: number };
+function validateLayers({ panels, transforms = [] }: Definition, inputs: Column[]) {
+	const columns = new Map(inputs.map((column) => [column.id, column]));
+	if (inputs.length + transforms.length > 100) return "At most 100 source and derived series fit a board.";
+	let samples = inputs.reduce((n, line) => n + line.count, 0);
+	for (const { id, operation, left, right } of transforms) {
+		const a = columns.get(left),
+			b = columns.get(right);
+		if (!a || !b) return "Use a source series or earlier result as each transform input.";
+		if (columns.has(id)) return "A transform cannot replace an existing series.";
+		if (a.unit !== b.unit) return "Transform inputs must have the same unit.";
+		samples += a.count;
+		columns.set(id, { id, unit: operation === "ratio" ? "scalar" : a.unit, count: a.count });
+	}
+	if (samples > MAX_POINTS) return "At most 65,536 source and derived metric samples fit a board.";
+	for (const panel of panels) {
+		if (panel.kind !== "plot") continue;
+		const ids = panel.series ?? Array.from(columns.keys());
+		if (ids.some((id) => !columns.has(id))) return "Unknown series in plot.";
+		const scale = new Set(ids.map((id) => columns.get(id)?.unit));
+		if (panel.threshold) scale.add(panel.threshold.unit);
+		if (scale.size > 1) return "Cannot overlay incompatible units or thresholds.";
+	}
+	return undefined;
+}
 
 export function validateDefinition(definition: Definition): string | undefined {
 	const shape = checkValue(Definition, definition);
@@ -47,15 +75,31 @@ export function validateDefinition(definition: Definition): string | undefined {
 		(binding.template !== "signals.v1" || Math.ceil((to - from) / stepMs) * binding.streams > MAX_POINTS)
 	)
 		return "Only signals.v1 supports dense columns, up to 65,536 total samples.";
-	const known = signalIds(binding?.streams ?? 2);
+	const groups = new Set<string>();
+	for (const group of definition.groups ?? []) {
+		if (groups.has(group.id)) return "Group IDs must be unique.";
+		if (group.parent && !groups.has(group.parent)) return "Group parents must precede children.";
+		groups.add(group.id);
+	}
+	const derived = new Set(idsOf(definition.transforms ?? []));
+	for (const { id, left, right } of definition.transforms ?? []) {
+		if (derived.has(left) || derived.has(right) || !derived.delete(id))
+			return "Use unique, dependency-ordered transforms without cycles.";
+	}
 	const kinds = new Map(panels.map((panel) => [panel.id, panel.kind]));
 	if (kinds.size !== panels.length) return "Panel IDs must be unique.";
 	for (const panel of panels) {
-		if (panel.kind !== "plot") continue;
-		if (panel.series && !distinct(panel.series)) return "Each plot layer needs a distinct series.";
-		if (!binding) continue;
-		if (panel.series?.some((id) => !known.includes(id))) return "Series not in the template.";
-		if (panel.threshold && panel.threshold.unit !== "ms") return "The template produces milliseconds.";
+		if (panel.group && !groups.has(panel.group)) return "Unknown panel group.";
+		if (panel.kind === "plot" && panel.series && !distinct(panel.series))
+			return "Each plot layer needs a distinct series.";
+	}
+	if (binding) {
+		const count = Math.ceil((to - from) / stepMs);
+		const problem = validateLayers(
+			definition,
+			signalIds(binding.streams ?? 2).map((id) => ({ id, unit: "ms", count })),
+		);
+		if (problem) return problem;
 	}
 	// Only forward edges in plot → waterfall → rows (and plot → rows) are legal. This also rules out cycles.
 	const edges = new Set<string>();
@@ -85,20 +129,17 @@ export function validateFrames(definition: Definition, frames: Frames): string |
 	for (const records of [series, logs, events, spans]) {
 		if (!distinct(idsOf(records))) return "Record IDs must be unique within a signal.";
 	}
-	const units = new Map(series.map(({ id, unit }) => [id, unit]));
-	for (const panel of definition.panels) {
-		if (panel.kind !== "plot") continue;
-		const inputs = panel.series ?? Array.from(units.keys());
-		if (inputs.some((id) => !units.has(id))) return "Unknown series in plot.";
-		const scale = new Set(inputs.map((id) => units.get(id)));
-		if (panel.threshold) scale.add(panel.threshold.unit);
-		if (scale.size > 1) return "Cannot overlay incompatible units or thresholds.";
-	}
-	let points = 0;
+	const problem = validateLayers(
+		definition,
+		series.map((line) => ({
+			id: line.id,
+			unit: line.unit,
+			count: "values" in line ? line.values.length : line.samples.length,
+		})),
+	);
+	if (problem) return problem;
 	for (const line of series) {
 		if (line.stepMs !== definition.scope.stepMs) return "Series resolution differs from the board step.";
-		points += "values" in line ? line.values.length : line.samples.length;
-		if (points > MAX_POINTS) return "At most 65,536 metric samples fit a frame.";
 		if ("values" in line) {
 			const start = line.start + line.offsetMs;
 			if (
@@ -170,7 +211,8 @@ function checkTargets(focus: Focus, definition: Definition, targets: ReturnType<
 	if (!interval && !series && !span && !rows) return "Select an interval, series, span or log rows.";
 	if ((interval && !within(window, interval)) || (zoom && !within(window, zoom)))
 		return "Selection and zoom must be non-empty and within the window.";
-	if (series && !targets.series.includes(series)) return "Series not in this capture.";
+	if (series && !targets.series.includes(series) && !definition.transforms?.some((t) => t.id === series))
+		return "Series not in this capture.";
 	if (span && !targets.spans.includes(span)) return "Span not in this capture.";
 	if (rows && (!distinct(rows) || rows.some((id) => !targets.logs.includes(id))))
 		return "Choose distinct rows from this capture.";
@@ -183,7 +225,7 @@ export function validateFocus(focus: Focus, definition: Definition, frames: Fram
 	return checkValue(Focus, focus) ?? checkTargets(focus, definition, targetsOf(frames));
 }
 
-// Reserve the synthetic reply before dispatch. A UTC point needs at most 36 bytes (15 digits for time,
+// Reserve the synthetic reply before dispatch. Allow 40 bytes per point (15 digits for time,
 // 4 for the value, keys and punctuation), a compact value 5. Include column metadata and the fixed
 // trace/log/event envelope (including optional late data and the longest legal service ID).
 function replyBudget({ binding, scope: { window, stepMs } }: Definition) {

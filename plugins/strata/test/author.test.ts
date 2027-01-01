@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { changePanel, definitionOf, differences, fields } from "../authoring.ts";
 import { CHECKOUT_LENGTH, demo } from "../checkout.ts";
+import type { Definition } from "../model.ts";
 import { validateDefinition } from "../planner.ts";
 import { templateOf } from "../promotion-template.ts";
 
@@ -67,11 +68,11 @@ it("promotes only a synthetic template, replacing source identifiers, captions a
 	assert.deepEqual(Object.keys(template).sort(), ["binding", "links", "panels", "scope"]);
 	assert.doesNotMatch(JSON.stringify(template), /private-/);
 	assert.deepEqual(template.links[0], { from: "panel-1", to: "panel-2", by: "interval" });
-	const opted = templateOf(source, (p) => p.title)!;
+	const opted = templateOf(source, (p) => p.kind, true)!;
 	assert.equal(opted.panels[0]?.title, "private-caption");
 	assert.doesNotMatch(JSON.stringify(opted), /private-note/);
 	assert.equal(
-		templateOf({ scope: definition.scope, panels: [], links: [] }, (p) => p.title),
+		templateOf({ scope: definition.scope, panels: [], links: [] }, (p) => p.kind),
 		undefined,
 	);
 });
@@ -95,4 +96,87 @@ it("keeps the signal count through edits, review and promotion without carrying 
 	assert.deepEqual(template.binding, { source: "synthetic", template: "signals.v1", streams: 8 });
 	assert.deepEqual(template.scope, definition.scope);
 	assert.equal(validateDefinition(template), undefined);
+});
+
+function composed(): Definition {
+	const { definition } = demo();
+	return {
+		...definition,
+		binding: { source: "synthetic", template: "signals.v1", streams: 4 },
+		groups: [
+			{ id: "private-root", title: "Root caption", layout: "column" },
+			{ id: "private-leaf", title: "Leaf caption", layout: "grid", parent: "private-root" },
+		],
+		transforms: [
+			{ id: "private-delta", label: "Change caption", operation: "difference", left: "current", right: "previous" },
+			{ id: "private-total", label: "Total caption", operation: "sum", left: "private-delta", right: "series-3" },
+		],
+		panels: definition.panels.map((p) =>
+			p.kind === "plot"
+				? { ...p, series: ["current", "private-total"], group: "private-leaf" }
+				: { ...p, group: "private-root" },
+		),
+	};
+}
+
+it("keeps dependency order and IDs through edits and compares concurrent group, transform and panel changes", () => {
+	const source = composed();
+	const draft = fields(source);
+	assert.equal(validateDefinition(source), undefined);
+	assert.deepEqual(definitionOf(draft), source);
+	const edit = definitionOf({ ...draft, ...changePanel(draft, "trend", "down"), region: "other" })!;
+	assert.deepEqual(edit.groups, source.groups);
+	assert.deepEqual(edit.transforms, source.transforms);
+	assert.deepEqual(edit.panels[1], source.panels[0]);
+	const concurrent = composed();
+	concurrent.groups![1]!.layout = "row";
+	concurrent.transforms![1]!.right = "series-4";
+	concurrent.panels[0]!.group = "private-root";
+	assert.deepEqual(
+		differences(concurrent, source).map((row) => row.key),
+		["group/private-leaf", "transform/private-total", "panel/trend"],
+	);
+});
+
+it("remaps group parents, transform inputs and panel series while keeping only approved captions", () => {
+	const source = composed();
+	const template = templateOf(source, (p) => p.kind)!;
+	assert.equal(validateDefinition(template), undefined);
+	assert.doesNotMatch(JSON.stringify(template), /private-|caption/);
+	assert.deepEqual(template.groups, [
+		{ id: "group-1", title: "group-1", layout: "column" },
+		{ id: "group-2", title: "group-2", layout: "grid", parent: "group-1" },
+	]);
+	assert.equal(template.panels[0]?.group, "group-2");
+	const plot = template.panels[0]!;
+	assert.ok(plot.kind === "plot");
+	assert.deepEqual(plot.series, ["current", "transform-2"]);
+	assert.deepEqual(template.transforms, [
+		{ id: "transform-1", label: "transform-1", operation: "difference", left: "current", right: "previous" },
+		{ id: "transform-2", label: "transform-2", operation: "sum", left: "transform-1", right: "series-3" },
+	]);
+	const opted = templateOf(source, (p) => p.kind, true)!;
+	assert.equal(opted.groups?.[1]?.title, "Leaf caption");
+	assert.equal(opted.transforms?.[0]?.label, "Change caption");
+	assert.doesNotMatch(JSON.stringify(opted), /private-/);
+	assert.deepEqual(
+		templateOf(source, (p) => p.kind),
+		template,
+	);
+});
+
+it("refuses unknown or forward references instead of passing through private IDs", () => {
+	const source = composed();
+	assert.equal(
+		templateOf({ ...source, groups: source.groups!.toReversed() }, (p) => p.kind),
+		undefined,
+	);
+	assert.equal(
+		templateOf({ ...source, transforms: source.transforms!.toReversed() }, (p) => p.kind),
+		undefined,
+	);
+	assert.equal(
+		templateOf({ ...source, transforms: undefined }, (p) => p.kind, true),
+		undefined,
+	);
 });

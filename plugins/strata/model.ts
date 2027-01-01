@@ -32,6 +32,7 @@ const panel = {
 	id: Key,
 	title,
 	description: opt(str({ max: 400 })),
+	group: opt(Key),
 	width: opt(oneOf("half", "full")),
 	collapsed: opt(bool()),
 };
@@ -49,7 +50,20 @@ export const Panel = union([
 ]);
 export type Panel = Static<typeof Panel>;
 export const Link = obj({ from: Key, to: Key, by: oneOf("interval", "trace") });
+// Groups share the board's resolved clock and filters. Both lists use dependency-first order.
+export const Group = obj({ id: Key, title, layout: oneOf("row", "column", "grid"), parent: opt(Key) });
+export type Group = Static<typeof Group>;
+export const Transform = obj({
+	id: Key,
+	label: title,
+	operation: oneOf("difference", "sum", "ratio"),
+	left: Key,
+	right: Key,
+});
+export type Transform = Static<typeof Transform>;
 export const Definition = obj({
+	groups: opt(arr(Group, { min: 1, max: 24 })),
+	transforms: opt(arr(Transform, { min: 1, max: 16 })),
 	scope: obj({ window: Interval, stepMs: step, service: Key, region: Key }),
 	panels: arr(Panel, { min: 1, max: 60 }),
 	links: arr(Link, { max: 120 }),
@@ -68,7 +82,22 @@ const line = {
 	id: Key,
 	label: title,
 	unit: Unit,
-	aggregation: oneOf("p50", "p75", "p90", "p95", "p99", "avg", "min", "max", "sum", "count", "last", "rate"),
+	aggregation: oneOf(
+		"p50",
+		"p75",
+		"p90",
+		"p95",
+		"p99",
+		"avg",
+		"min",
+		"max",
+		"sum",
+		"count",
+		"last",
+		"rate",
+		"difference",
+		"ratio",
+	),
 	stepMs: step,
 	/** Add this to each source timestamp to align the series with the viewport. */
 	offsetMs: int({ min: 0, max: 86_400_000 }),

@@ -111,7 +111,7 @@ function Preview({
 	const people = usePeople(workspace);
 	const [captions, setCaptions] = useState(false);
 	const [name, setName] = useState("");
-	const template = templateOf(definition, (panel, i) => (captions ? panel.title : `${t(panel.kind)} ${i + 1}`));
+	const template = templateOf(definition, (panel, i) => `${t(panel.kind)} ${i + 1}`, captions);
 	if (hold.kind === "failed") return <ErrorLine text={hold.error} />;
 	if (people.kind === "failed") return <ErrorLine text={people.error} />;
 	if (hold.kind === "loading" || people.kind === "loading") return <Text>{t("loading")}</Text>;
@@ -141,6 +141,16 @@ function Preview({
 				/>
 			</RowList>
 			<div className={styles.diff}>
+				{template.groups?.map((group, index) => (
+					<div key={group.id}>
+						<strong>{group.id}</strong> · <Summary item={{ group, index }} />
+					</div>
+				))}
+				{template.transforms?.map((transform, index) => (
+					<div key={transform.id}>
+						<strong>{transform.id}</strong> · <Summary item={{ transform, index }} />
+					</div>
+				))}
 				{template.panels.map((panel, index) => (
 					<div key={panel.id}>
 						<Summary item={{ panel, index }} />
