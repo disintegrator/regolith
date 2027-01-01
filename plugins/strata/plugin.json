@@ -3,6 +3,6 @@
 	"name": "regolith.strata",
 	"version": "0.1.0",
 	"title": "Strata",
-	"requires": ["pi.harness", "pi.mentions"],
+	"requires": ["pi.harness", "pi.mentions", "pi.sessions"],
 	"description": "Investigate metrics, traces and logs together and discuss the evidence on a frozen board."
 }

@@ -9,6 +9,7 @@ import {
 	obj,
 	opt,
 	participant,
+	SessionId,
 	type Static,
 	str,
 	viewer,
@@ -21,7 +22,17 @@ export const BoardView = strataPlugin.view("board");
 export const OnCapture = obj({ capture: Key });
 export const AddMark = obj({ capture: Key, mark: Mark, request: Key });
 export const OpenThread = obj({ capture: Key, anchor: Key, text: Note, request: Key });
+export const Ask = obj({
+	capture: Key,
+	thread: Key,
+	comment: opt(Key),
+	session: SessionId,
+	request: Key,
+	refresh: opt(bool()),
+});
+export type Ask = Static<typeof Ask>;
 export const Reply = obj({
+	question: opt(Key),
 	capture: Key,
 	thread: Key,
 	text: Note,
@@ -69,6 +80,8 @@ export const BoardKind = strataPlugin.thing("board", {
 		review: method(OnCapture, nullable(Review)),
 		mark: method(AddMark, Receipt),
 		comment: method(OpenThread, Receipt),
+		// Register a request, not a send. Only a confirmed native submission can put it into a conversation.
+		ask: method(Ask, Receipt),
 		reply: method(Reply, Receipt),
 		resolve: method(Resolve),
 		pin: method(Pin),
@@ -77,6 +90,7 @@ export const BoardKind = strataPlugin.thing("board", {
 		rerun: method(obj({ base: int({ min: 1 }) }), Receipt),
 	},
 	ticks: {
+		askAgent: { label: messages.message("tickAsk"), for: "people", gives: ["ask"], atLeast: participant },
 		read: { label: messages.message("tickRead"), gives: ["manifest", "capture", "review", "poll"], atLeast: viewer },
 		discuss: {
 			label: messages.message("tickDiscuss"),

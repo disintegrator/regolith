@@ -8,6 +8,7 @@ import {
 	obj,
 	oneOf,
 	type Static,
+	type SessionId,
 	union,
 	type PiRoamPrincipal,
 	type WithTicks,
@@ -20,7 +21,7 @@ import * as Effect from "effect/Effect";
 import { fromRoam, refusal, type RoamError, runRoam } from "../../shared/roam.ts";
 import { demo } from "./checkout.ts";
 import { BoardId, BoardKind, type Make } from "./contract.ts";
-import { EvidenceMention, type EvidenceSubject } from "./mention.ts";
+import { EvidenceMention, type EvidenceSubject, selectionSummary } from "./mention.ts";
 import { Key } from "./model.ts";
 import { validatePublication } from "./planner.ts";
 import { inspectPage, threadPage, untrusted } from "./worker-pages.ts";
@@ -31,7 +32,8 @@ type Place = SessionObjects["here"];
 class Boards extends Context.Service<
 	Boards,
 	{
-		open: (id: BoardId) => Effect.Effect<Reader, RoamError>;
+		session: SessionId | undefined;
+		open: (id: BoardId, requested?: boolean) => Effect.Effect<Reader, RoamError>;
 		make: (
 			here: Place,
 			workspace: WorkspaceId | undefined,
@@ -43,7 +45,11 @@ class Boards extends Context.Service<
 
 export function asWorker<A>(ctx: Worker, program: Effect.Effect<A, RoamError, Boards>): Promise<A> {
 	const boards = Boards.of({
-		open: (id) => fromRoam(() => getThingWith(BoardKind, id, "read", ctx)),
+		session: ctx.principal?.kind === "worker" ? ctx.principal.session : undefined,
+		open: (id, requested) =>
+			requested
+				? fromRoam(() => getThingWith(BoardKind, id, "discuss", ctx))
+				: fromRoam(() => getThingWith(BoardKind, id, "read", ctx)),
 		make: (here, workspace, name, input) =>
 			fromRoam(() => makeAsAgents(here, workspace, BoardKind, { name, input }, ctx)),
 	});
@@ -97,18 +103,36 @@ export const inspect = Effect.fnUntraced(function* (
 	return inspectPage(data, review, cursor ?? 0, mark);
 });
 
-export const readThread = Effect.fnUntraced(function* (board: BoardId, capture: string, thread: string, cursor = 0) {
+export const readThread = Effect.fnUntraced(function* (
+	board: BoardId,
+	capture: string,
+	thread: string,
+	cursor = 0,
+	question?: string,
+) {
 	const boards = yield* Boards;
-	const reader = yield* boards.open(board);
+	const reader = yield* boards.open(board, !!question);
 	const review = yield* fromRoam((ctx) => reader.review({ capture }, ctx));
 	const discussion = review?.threads.find((t) => t.id === thread);
 	if (!discussion) return yield* unavailable();
-	return threadPage(discussion, cursor);
+	if (!question) return threadPage(discussion, cursor);
+	// A follow-up can arrive after the invitation. Never interpret a different comment as the requested question.
+	const invitation = review?.questions?.find(
+		(q) => q.id === question && q.thread === thread && q.session === boards.session,
+	);
+	const comment = discussion.comments.find((c) => c.id === invitation?.comment);
+	if (!invitation || !comment || cursor) return yield* unavailable();
+	return {
+		...threadPage({ ...discussion, comments: [comment] }, 0),
+		question: invitation.id,
+		refresh: !!invitation.refresh,
+		answered: !!invitation.answer,
+	};
 });
 
-const readable = Effect.fnUntraced(function* (board: BoardId) {
+const readable = Effect.fnUntraced(function* (board: BoardId, requested: boolean) {
 	const boards = yield* Boards;
-	return yield* boards.open(board).pipe(
+	return yield* boards.open(board, requested).pipe(
 		Effect.catchIf(
 			(error) => isChordError(error.cause, "forbidden"),
 			() => Effect.undefined,
@@ -116,31 +140,32 @@ const readable = Effect.fnUntraced(function* (board: BoardId) {
 	);
 });
 
-// No raw text from the board, including the question. Fetching a discussion and posting an answer are separate,
-// deliberate calls. Reject a thread paired with another anchor, even if both exist on this capture.
+// An invitation carries IDs but never the question itself. Reject mixed or forged references and enforce the
+// recipient again even if another session can read this same board. A forwarded chip cannot redirect a request.
 const expand = Effect.fnUntraced(function* (
-	{ board, capture, anchor, thread }: EvidenceSubject,
+	{ board, capture, anchor, thread, comment, question }: EvidenceSubject,
 	budget: Budget,
 ): Effect.fn.Return<Expanded, RoamError, Boards> {
-	const reader = yield* readable(board);
+	const reader = yield* readable(board, !!question);
 	if (!reader) return { kind: "unavailable" };
 	const review = yield* fromRoam((ctx) => reader.review({ capture }, ctx));
 	const mark = review?.anchors.find((a) => a.id === anchor);
-	const question = review?.threads.find((t) => t.id === thread && t.anchor === anchor);
-	if (!mark || (thread !== undefined && !question)) return { kind: "unavailable" };
-	const { interval, span, series, rows } = mark.focus.selection;
-	const summary = [
-		interval && `[${interval.from},${interval.to}) UTC ms`,
-		span && "one span",
-		series && "one series",
-		rows && `log rows: ${rows.length}`,
-		question && `${question.resolved ? "resolved" : "open"} thread, comments: ${question.comments.length}`,
-	]
-		.filter(Boolean)
-		.join(", ");
+	const discussion = review?.threads.find((t) => t.id === thread && t.anchor === anchor);
+	if (!mark || (thread && !discussion) || (comment && !discussion?.comments.some((c) => c.id === comment)))
+		return { kind: "unavailable" };
+	let detail = "";
+	if (question) {
+		const { session } = yield* Boards;
+		const q = review?.questions?.find(
+			(q) =>
+				q.id === question && q.thread === thread && q.session === session && (!comment || q.comment === comment),
+		);
+		if (!q || !discussion || discussion.resolved || q.answer) return { kind: "unavailable" };
+		detail = q.refresh ? " Requested snapshot refresh; no source access." : " Requested answer.";
+	}
 	const text =
-		`Frozen Strata evidence ${summary}. ${agentTool(BoardKind.name, "inspect")} reads the selection.` +
-		(question ? ` Read this question with ${agentTool(BoardKind.name, "thread")}; use reply only if asked.` : "") +
+		`Frozen Strata evidence: ${selectionSummary(mark.focus.selection)}.${detail} ${agentTool(BoardKind.name, "inspect")} reads the selection.` +
+		(discussion ? ` ${agentTool(BoardKind.name, "thread")} reads the discussion.` : "") +
 		` ${untrusted}`;
 	if (budget.lines < 1 || new TextEncoder().encode(text).length > budget.bytes)
 		return { kind: "expanded", attributes: [], content: [], cut: "Use Strata inspect for evidence." };
@@ -149,14 +174,16 @@ const expand = Effect.fnUntraced(function* (
 
 export function registerExpander(self: FacetSelf): void {
 	mentionExpander(self, EvidenceMention, {
-		ids: ({ board, capture, anchor, thread }) => [
+		ids: ({ board, capture, anchor, thread, comment, question }) => [
 			["board", board],
 			["capture", capture],
 			["anchor", anchor],
-			...(thread === undefined ? [] : [["thread", thread] as const]),
+			...(thread ? [["thread", thread] as const] : []),
+			...(comment ? [["comment", comment] as const] : []),
+			...(question ? [["question", question] as const] : []),
 		],
-		available: async ({ board }, _at, ctx) =>
-			(await asWorker(ctx, readable(board))) ? { kind: "readable" } : { kind: "unavailable" },
+		available: async ({ board, question }, _at, ctx) =>
+			(await asWorker(ctx, readable(board, !!question))) ? { kind: "readable" } : { kind: "unavailable" },
 		expand: (subject, _at, budget, ctx) => asWorker(ctx, expand(subject, budget)),
 	});
 }

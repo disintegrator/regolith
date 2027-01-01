@@ -54,11 +54,17 @@ export const Definition = obj({
 	panels: arr(Panel, { min: 1, max: 60 }),
 	links: arr(Link, { max: 120 }),
 	// Absent on a supplied snapshot. No URL, query text, grant, tool name or executable binding.
-	binding: opt(obj({ source: lit("synthetic"), template: oneOf("checkout.v1", "signals.v1") })),
+	binding: opt(
+		obj({
+			source: lit("synthetic"),
+			template: oneOf("checkout.v1", "signals.v1"),
+			streams: opt(int({ min: 2, max: 64 })),
+		}),
+	),
 });
 export type Definition = Static<typeof Definition>;
 
-export const Series = obj({
+const line = {
 	id: Key,
 	label: title,
 	unit: Unit,
@@ -66,6 +72,11 @@ export const Series = obj({
 	stepMs: step,
 	/** Add this to each source timestamp to align the series with the viewport. */
 	offsetMs: int({ min: 0, max: 86_400_000 }),
+};
+export const Block = obj({ ...line, start: EpochMs, values: arr(nullable(magnitude), { min: 1, max: 4096 }) });
+export type Block = Static<typeof Block>;
+export const Series = obj({
+	...line,
 	samples: arr(obj({ at: EpochMs, value: nullable(magnitude) }), { max: 4_096 }),
 });
 export type Series = Static<typeof Series>;
@@ -93,6 +104,8 @@ export const Frames = obj({
 	coverage: Interval,
 	truncated: bool(),
 	series: arr(Series, { max: 100 }),
+	// Alternative compact layout for regular UTC buckets. Never combine with non-empty series.
+	blocks: opt(arr(Block, { min: 1, max: 100 })),
 	spans: arr(Span, { max: 2_000 }),
 	logs: arr(LogRow, { max: 2_000 }),
 	events: arr(obj({ id: Key, at: EpochMs, label: title }), { max: 64 }),
@@ -131,10 +144,19 @@ export const Capture = obj({
 export type Capture = Static<typeof Capture>;
 /** Only small metadata is watched. The evidence and its mutable discussion are separate reads. */
 export const Manifest = obj({
+	dashboard: opt(bool()),
 	revision: int({ min: 1 }),
 	definition: Definition,
 	latest: nullable(Key),
-	captures: arr(obj({ id: Key, expiresAt: nullable(EpochMs), reviewVersion: int({ min: 0 }) })),
+	captures: arr(
+		obj({
+			id: Key,
+			createdAt: EpochMs,
+			revision: int({ min: 1 }),
+			expiresAt: nullable(EpochMs),
+			reviewVersion: int({ min: 0 }),
+		}),
+	),
 });
 export type Manifest = Static<typeof Manifest>;
 export const Author = union([
@@ -150,5 +172,15 @@ export const Comment = obj({ ...authored, text: Note, citations: arr(Key, { max:
 export type Comment = Static<typeof Comment>;
 export const Thread = obj({ id: Key, anchor: Key, resolved: bool(), comments: arr(Comment, { min: 1 }) });
 export type Thread = Static<typeof Thread>;
-export const Review = obj({ anchors: arr(Anchor), threads: arr(Thread) });
+/** A person chose this recipient for this comment. Delivery uses the person's own session permissions. */
+export const Question = obj({
+	...authored,
+	thread: Key,
+	comment: Key,
+	session: SessionId,
+	refresh: opt(bool()),
+	answer: opt(Key),
+});
+export type Question = Static<typeof Question>;
+export const Review = obj({ anchors: arr(Anchor), threads: arr(Thread), questions: opt(arr(Question, { max: 128 })) });
 export type Review = Static<typeof Review>;

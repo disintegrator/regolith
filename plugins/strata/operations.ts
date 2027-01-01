@@ -4,10 +4,10 @@ import { type CallerKey, callerKeyOf, epochOf, type Static, uuidv7 } from "@eare
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import { refusal, RoamError } from "../../shared/roam.ts";
+import { denial, refusal, RoamError } from "../../shared/roam.ts";
 import { demo } from "./checkout.ts";
 import { execute } from "./previews.ts";
-import type { AddMark, Freeze, Make, LiveInput, OpenThread, Pin, Reply, Resolve, Revise } from "./contract.ts";
+import type { AddMark, Ask, Freeze, Make, LiveInput, OpenThread, Pin, Reply, Resolve, Revise } from "./contract.ts";
 import { messages } from "./messages.ts";
 import type { Author, Capture, Manifest, Publication, Review } from "./model.ts";
 import { validateDefinition, validateFocus, validatePublication } from "./planner.ts";
@@ -75,11 +75,20 @@ export const readReview = Effect.fnUntraced(function* (id: string) {
 function fits(review: Review) {
 	return (
 		review.anchors.length <= 128 &&
+		(review.questions?.length ?? 0) <= 128 &&
 		review.threads.length <= 128 &&
 		review.threads.reduce((sum, t) => sum + t.comments.length, 0) <= 512 &&
 		// Reopening a thread (true → false) must still fit.
 		Buffer.byteLength(JSON.stringify(review)) + review.threads.filter((t) => t.resolved).length <= 1024 * 1024
 	);
+}
+
+/** Only the history row is watched; its time and revision are always the frozen version's. */
+function insert(board: Board["Service"], manifest: Manifest, capture: Capture, review: Review) {
+	const { id, createdAt, revision } = capture;
+	const entry = { id, createdAt, revision, expiresAt: expiry(createdAt), reviewVersion: 0 };
+	board.insert(capture, review);
+	board.save({ ...manifest, latest: id, captures: [...manifest.captures, entry] });
 }
 
 const publish = Effect.fnUntraced(function* (
@@ -108,12 +117,7 @@ const publish = Effect.fnUntraced(function* (
 		threads: [],
 	};
 	if (!fits(review)) return yield* fail("fullReview");
-	board.insert({ id, createdAt, definition, revision: manifest.revision, frames }, review);
-	board.save({
-		...manifest,
-		latest: id,
-		captures: [...manifest.captures, { id, expiresAt: expiry(createdAt), reviewVersion: 0 }],
-	});
+	insert(board, manifest, { id, createdAt, definition, revision: manifest.revision, frames }, review);
 	return { id };
 });
 
@@ -122,7 +126,7 @@ export const make = Effect.fnUntraced(function* ({ template, publication: input 
 		if (input) return yield* fail("invalidBoard", "Choose a template or a publication, not both.");
 		yield* check(validatePublication({ definition: template }));
 		const board = yield* Board;
-		board.save({ definition: template, revision: 1, latest: null, captures: [] });
+		board.save({ dashboard: true, definition: template, revision: 1, latest: null, captures: [] });
 		return null;
 	}
 	const publication = input ?? demo();
@@ -181,7 +185,7 @@ const digest = (input: Post | Freeze) =>
 	createHash("sha256")
 		.update(JSON.stringify(sorted(input)))
 		.digest("hex");
-type Post = Static<typeof AddMark> | Static<typeof OpenThread> | Static<typeof Reply>;
+type Post = Ask | Static<typeof AddMark> | Static<typeof OpenThread> | Static<typeof Reply>;
 const discussion = Effect.fnUntraced(function* (id: string) {
 	const board = yield* Board;
 	const current = yield* live;
@@ -228,13 +232,44 @@ export const post = Effect.fnUntraced(function* (input: Post, author: Author | n
 			...review,
 			threads: [...review.threads, { id, anchor: input.anchor, resolved: false, comments: [first] }],
 		};
+	} else if ("session" in input) {
+		if (author.kind !== "person")
+			return yield* denial("strata: only people may ask", { message: messages.message("cannotAsk") });
+		const thread = review.threads.find((t) => t.id === input.thread);
+		const comment = input.comment ?? thread?.comments.at(-1)?.id;
+		if (!thread || !comment || !thread.comments.some((c) => c.id === comment)) return yield* fail("noTarget");
+		if (thread.resolved) return yield* fail("closedThread");
+		const question = {
+			id,
+			author,
+			at,
+			session: input.session,
+			thread: thread.id,
+			comment,
+			...(input.refresh ? { refresh: true } : {}),
+		};
+		next = { ...review, questions: [...(review.questions ?? []), question] };
 	} else {
 		const thread = review.threads.find((t) => t.id === input.thread);
 		const citations = input.citations ?? [];
 		if (!thread || !citations.every(hasAnchor)) return yield* fail("noTarget");
 		const comment = { id, author, at, text: input.text, citations };
+		let updated = review;
+		if (input.question !== undefined) {
+			const question = review.questions?.find((q) => q.id === input.question);
+			if (
+				!question ||
+				question.thread !== thread.id ||
+				question.answer !== undefined ||
+				author.kind !== "agent" ||
+				author.session !== question.session
+			)
+				return yield* denial("strata: cannot answer this question", { message: messages.message("cannotAnswer") });
+			if (thread.resolved) return yield* fail("closedThread");
+			updated = { ...review, questions: review.questions!.map((q) => (q === question ? { ...q, answer: id } : q)) };
+		}
 		next = {
-			...review,
+			...updated,
 			threads: review.threads.map((t) => (t === thread ? { ...t, comments: [...t.comments, comment] } : t)),
 		};
 	}
@@ -323,12 +358,7 @@ export const freeze = Effect.fnUntraced(function* (input: Freeze, author: Author
 	}
 	if (!existing) {
 		if (!fits(fresh)) return yield* fail("fullReview");
-		board.insert(snapshot, fresh);
-		board.save({
-			...current,
-			latest: id,
-			captures: [...current.captures, { id, expiresAt: expiry(snapshot.createdAt), reviewVersion: 0 }],
-		});
+		insert(board, current, snapshot, fresh);
 	}
 	board.remember({ actor, request, capture: id, id: anchor ?? id, payload });
 	return anchor ? { id, anchor } : { id };

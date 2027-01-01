@@ -12,10 +12,11 @@ import {
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+import { Mentions } from "@earendil-works/pi-roam/v1/mentions";
 import { Expansion } from "@earendil-works/pi-roam/v1/worker/mentions";
 import * as Schema from "effect/Schema";
 import { pluginRepository } from "../../../shared/testing.ts";
-import type { BoardId } from "../contract.ts";
+import { type BoardId, BoardKind } from "../contract.ts";
 import { evidenceMention } from "../mention.ts";
 
 const folder = await pluginRepository("strata");
@@ -57,6 +58,23 @@ async function role(board: string, role: "viewer" | "none") {
 	);
 }
 
+function expandMention({ type, subject, label }: ReturnType<typeof evidenceMention>) {
+	return h.host.root(async (ctx) => {
+		const text = `@${label}`;
+		const expansion = await ctx.get(Expansion, {});
+		const { mentions } = await expansion.expand(
+			{
+				conversation: "1" as ConversationKey,
+				text,
+				deadline: epochPlus(epochNow(), 2000),
+				mentions: [{ at: 0, end: text.length, label, type, subject }],
+			},
+			ctx,
+		);
+		return mentions[0];
+	}, context);
+}
+
 const receipt = Schema.fromJsonString(
 	Schema.Struct({ board: Schema.String, capture: Schema.String, anchor: Schema.String, thread: Schema.String }),
 );
@@ -88,34 +106,7 @@ it("an acting worker freezes evidence, quotes a separate mark, and checks grants
 	`);
 	const ref = Schema.decodeSync(receipt)(result);
 	const expand = (thread: string) =>
-		h.host.root(async (ctx) => {
-			const { label, type, subject } = evidenceMention({
-				workspace: h.workspace,
-				...ref,
-				board: ref.board as BoardId,
-				thread,
-			});
-			const text = `@${label}`;
-			const expansion = await ctx.get(Expansion, {});
-			const { mentions } = await expansion.expand(
-				{
-					conversation: "1" as ConversationKey,
-					text,
-					deadline: epochPlus(epochNow(), 2000),
-					mentions: [
-						{
-							at: 0,
-							end: text.length,
-							label,
-							type,
-							subject,
-						},
-					],
-				},
-				ctx,
-			);
-			return mentions[0];
-		}, context);
+		expandMention(evidenceMention({ workspace: h.workspace, ...ref, board: ref.board as BoardId, thread }));
 	const expanded = await expand(ref.thread);
 	assert.equal(expanded.mention.outcome, "expanded");
 	const content = JSON.stringify(expanded.content);
@@ -198,4 +189,79 @@ it("polls a single page without persisting, freezes the exact preview once and r
 		`try { await tools.regolith__strata__board__poll({board:"${board}",base:1}) } catch(error) { return String(error) }`,
 	);
 	assert.match(hidden, /you can reach/);
+});
+
+it("checks an invitation as its receiving agent at send time, binds the exact comment, and posts only one deliberate answer", async () => {
+	const made = await run(`
+ const {board}=await tools.regolith__strata__board__publish({name:'Restricted example'});
+ return board;
+ `);
+	const board = made as BoardId;
+	const workspace = h.workspace;
+	const principal = await owner(server, context);
+	const point = await server.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(BoardKind.contract, { workspace, thing: board });
+			const capture = ref.manifest!.value.latest!;
+			const anchor = (await ref.review!({ capture }, ctx))!.anchors[1].id;
+			const { id: thread } = await ref.comment!(
+				{ capture, anchor, text: "Private first question", request: "first" },
+				ctx,
+			);
+			const comment = (await ref.review!({ capture }, ctx))!.threads[0].comments[0].id;
+			const { id: question } = await ref.ask!(
+				{ session: h.session, capture, thread, comment, request: "invite" },
+				ctx,
+			);
+			await ref.reply!({ capture, thread, text: "Later comment", request: "later" }, ctx);
+			const { id: second } = await ref.ask!({ session: h.session, capture, thread, request: "follow-up" }, ctx);
+			return { capture, anchor, thread, comment, question, second };
+		},
+		context,
+		{ principal },
+	);
+	const chip = evidenceMention({ workspace, board, ...point });
+	assert.equal(chip.label, "Strata question");
+	assert.ok(!("second" in chip.subject));
+	const expanded = await expandMention(chip);
+	assert.equal(expanded.mention.outcome, "expanded");
+	assert.match(JSON.stringify(expanded.content), new RegExp(point.question));
+	assert.doesNotMatch(JSON.stringify(expanded.content), /Private|Later|Payment|retry/);
+	const input = { board, capture: point.capture, thread: point.thread, question: point.question };
+	const answer = await run(`
+ const input=${JSON.stringify(input)};
+ const prompt=await tools.regolith__strata__board__thread(input);
+ if (prompt.rows.length!==1 || prompt.rows[0].text!=='Private first question' || prompt.answered) throw Error('Wrong invitation');
+ const reply={...input,text:'Bounded answer',request:'answer',citations:[prompt.anchor]};
+ const {id}=await tools.regolith__strata__board__reply(reply);
+ const retry=await tools.regolith__strata__board__reply(reply);
+ const after=await tools.regolith__strata__board__thread(input);
+ if (!after.answered || retry.id!==id) throw Error('Not deduplicated');
+ return 'one answer';
+ `);
+	assert.equal(answer, "one answer");
+	assert.equal((await expandMention(chip)).mention.outcome, "unavailable");
+	const followUp = evidenceMention({
+		workspace,
+		board,
+		capture: point.capture,
+		anchor: point.anchor,
+		thread: point.thread,
+		question: point.second,
+	});
+	const check = () =>
+		h.host.root(
+			async (ctx) => {
+				const checker = await ctx.get(Mentions, { session: h.session, conversation: "1" as ConversationKey });
+				return checker.check!({ mentions: [{ type: followUp.type, subject: followUp.subject }] }, ctx);
+			},
+			context,
+			{ principal },
+		);
+	assert.deepEqual(await check(), ["readable"]);
+	await role(board, "none");
+	assert.deepEqual(await check(), ["unavailable"]);
+	const refused = await expandMention(followUp);
+	assert.equal(refused.mention.outcome, "unavailable");
+	assert.doesNotMatch(JSON.stringify(refused.content), /Frozen Strata|Private|Later|Payment|retry/);
 });

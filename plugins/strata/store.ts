@@ -35,6 +35,7 @@ import {
 	revise,
 } from "./operations.ts";
 import {
+	Ask,
 	BoardId,
 	Freeze,
 	Frozen,
@@ -92,7 +93,7 @@ export const Store = strataPlugin.local("store", {
 		capture: method(obj({ board: BoardId, input: OnCapture }), nullable(Capture)),
 		review: method(obj({ board: BoardId, input: OnCapture }), nullable(Review)),
 		post: method(
-			obj({ board: BoardId, input: union([AddMark, OpenThread, Reply]), author: nullable(Author) }),
+			obj({ board: BoardId, input: union([AddMark, OpenThread, Reply, Ask]), author: nullable(Author) }),
 			Receipt,
 		),
 		resolve: method(obj({ board: BoardId, input: Resolve })),

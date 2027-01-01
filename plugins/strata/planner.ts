@@ -1,12 +1,13 @@
 // Shared by publication preview and the server. A plan never reads the source: all costs and possible synthetic
 // targets are known from the template. Supplied and bound frames pass the same record checks.
 import { checkValue } from "@earendil-works/pi-roam/v1";
-import { CHECKOUT_LENGTH, CHECKOUT_STEP, checkoutTargets } from "./checkout.ts";
+import { CHECKOUT_LENGTH, CHECKOUT_STEP, checkoutTargets, signalIds } from "./checkout.ts";
 import { Definition, Focus, Frames, type Interval, Publication } from "./model.ts";
 
 export const MAX_BYTES = 512 * 1024;
 const MAX_DURATION = 31 * 86_400_000;
 const MAX_BUCKETS = 4_096;
+const MAX_POINTS = 65_536;
 const bytes = (value: Publication | Frames | Definition) => new TextEncoder().encode(JSON.stringify(value)).length;
 const distinct = (ids: string[]) => new Set(ids).size === ids.length;
 const idsOf = (records: { id: string }[]) => records.map(({ id }) => id);
@@ -41,13 +42,19 @@ export function validateDefinition(definition: Definition): string | undefined {
 		(stepMs !== CHECKOUT_STEP || to - from !== CHECKOUT_LENGTH || from < 3_600_000)
 	)
 		return "checkout.v1 needs four minutes at a 10-second step and a preceding hour.";
+	if (
+		binding?.streams &&
+		(binding.template !== "signals.v1" || Math.ceil((to - from) / stepMs) * binding.streams > MAX_POINTS)
+	)
+		return "Only signals.v1 supports dense columns, up to 65,536 total samples.";
+	const known = signalIds(binding?.streams ?? 2);
 	const kinds = new Map(panels.map((panel) => [panel.id, panel.kind]));
 	if (kinds.size !== panels.length) return "Panel IDs must be unique.";
 	for (const panel of panels) {
 		if (panel.kind !== "plot") continue;
 		if (panel.series && !distinct(panel.series)) return "Each plot layer needs a distinct series.";
 		if (!binding) continue;
-		if (panel.series?.some((id) => !checkoutTargets.series.includes(id))) return "Series not in the template.";
+		if (panel.series?.some((id) => !known.includes(id))) return "Series not in the template.";
 		if (panel.threshold && panel.threshold.unit !== "ms") return "The template produces milliseconds.";
 	}
 	// Only forward edges in plot → waterfall → rows (and plot → rows) are legal. This also rules out cycles.
@@ -71,7 +78,9 @@ export function validateFrames(definition: Definition, frames: Frames): string |
 	const shape = checkValue(Frames, frames);
 	if (shape !== undefined) return shape;
 	if (bytes(frames) > MAX_BYTES) return "Frames exceed the 512 KiB budget.";
-	const { coverage, series, logs, events, spans } = frames;
+	const { coverage, logs, events, spans } = frames;
+	if (frames.blocks && frames.series.length) return "Choose dense blocks or series, not both.";
+	const series = frames.blocks ?? frames.series;
 	if (!within(definition.scope.window, coverage)) return "Coverage must lie within the requested window.";
 	for (const records of [series, logs, events, spans]) {
 		if (!distinct(idsOf(records))) return "Record IDs must be unique within a signal.";
@@ -85,8 +94,23 @@ export function validateFrames(definition: Definition, frames: Frames): string |
 		if (panel.threshold) scale.add(panel.threshold.unit);
 		if (scale.size > 1) return "Cannot overlay incompatible units or thresholds.";
 	}
+	let points = 0;
 	for (const line of series) {
 		if (line.stepMs !== definition.scope.stepMs) return "Series resolution differs from the board step.";
+		points += "values" in line ? line.values.length : line.samples.length;
+		if (points > MAX_POINTS) return "At most 65,536 metric samples fit a frame.";
+		if ("values" in line) {
+			const start = line.start + line.offsetMs;
+			if (
+				!epoch(line.start) ||
+				!contains(coverage, start) ||
+				!contains(coverage, start + (line.values.length - 1) * line.stepMs)
+			)
+				return "Column outside coverage after alignment.";
+			if (line.unit === "ms" && line.values.some((value) => value !== null && (value < 0 || value > MAX_DURATION)))
+				return "Duration is outside the supported millisecond range.";
+			continue;
+		}
 		let next: number | undefined;
 		for (const { at, value } of line.samples) {
 			const aligned = at + line.offsetMs;
@@ -124,8 +148,8 @@ export function validateFrames(definition: Definition, frames: Frames): string |
 	return undefined;
 }
 
-function targetsOf({ series, spans, logs }: Frames) {
-	return { series: idsOf(series), spans: idsOf(spans), logs: idsOf(logs) };
+function targetsOf({ blocks, series, spans, logs }: Frames) {
+	return { series: idsOf(blocks ?? series), spans: idsOf(spans), logs: idsOf(logs) };
 }
 
 function checkTargets(focus: Focus, definition: Definition, targets: ReturnType<typeof targetsOf>): string | undefined {
@@ -169,7 +193,9 @@ export function validatePublication(publication: Publication): string | undefine
 		const badFrames = validateFrames(definition, frames);
 		if (badFrames !== undefined) return badFrames;
 	}
-	const targets = frames ? targetsOf(frames) : checkoutTargets;
+	const targets = frames
+		? targetsOf(frames)
+		: { ...checkoutTargets, series: signalIds(definition.binding?.streams ?? 2) };
 	for (const { focus } of marks ?? []) {
 		const reason = checkTargets(focus, definition, targets);
 		if (reason !== undefined) return reason;

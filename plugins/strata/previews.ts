@@ -2,6 +2,7 @@
 // answer can therefore be shared by admitted readers. A version can only be saved by someone who read it.
 import { createHash } from "node:crypto";
 import { epochOf, uuidv7 } from "@earendil-works/pi-roam/v1";
+import * as Predicate from "effect/Predicate";
 import { refusal } from "../../shared/roam.ts";
 import { checkout } from "./checkout.ts";
 import { messages } from "./messages.ts";
@@ -47,6 +48,14 @@ export function execute(definition: Definition, late: boolean) {
 	const bad = validateFrames(definition, frames);
 	if (bad !== undefined) return invalid(bad);
 	return frames;
+}
+
+// Local callers can share references, unlike remote pages. Lock the validated JSON tree once rather than
+// cloning the same sample arrays for every reader.
+function lock(value: unknown): void {
+	if (!Predicate.isObjectOrArray(value)) return;
+	Object.freeze(value);
+	for (const child of Object.values(value)) lock(child);
 }
 
 export class Previews {
@@ -114,14 +123,16 @@ export class Previews {
 				this.#starts.push({ board, at: now });
 				// The local source is synchronous. Defer to allow identical callers to join; a departing reader never
 				// cancels another reader's answer, and a batch abandoned before dispatch runs no source at all.
+				const resolved = structuredClone(definition);
 				const readers = [signal];
 				const answer = Promise.resolve()
 					.then(() => {
 						if (this.#pending.get(key) !== flight || readers.every((s) => s?.aborted))
 							throw new DOMException("Preview cancelled", "AbortError");
 						this.#calls++;
-						const frames = execute(definition, original !== undefined);
-						const snapshot = { id: uuidv7(), revision, definition, frames, createdAt: epochOf(now) };
+						const frames = execute(resolved, original !== undefined);
+						const snapshot = { id: uuidv7(), revision, definition: resolved, frames, createdAt: epochOf(now) };
+						lock(snapshot);
 						const bytes = Buffer.byteLength(JSON.stringify(snapshot));
 						if (bytes > MAX_BYTES) return busy();
 						while (this.#entries.size >= 256 || this.#bytes + bytes > MAX_BYTES) {

@@ -1,6 +1,7 @@
 // A deterministic, read-only source. It has no access to MCP, a clock or the network.
 import { epochOf, epochPlus } from "@earendil-works/pi-roam/v1";
-import type { Definition, Frames, Publication, Series } from "./model.ts";
+import { unpack } from "./columns.ts";
+import type { Block, Definition, Frames, Publication, Series } from "./model.ts";
 
 export const CHECKOUT_STEP = 10_000;
 export const CHECKOUT_LENGTH = 24 * CHECKOUT_STEP;
@@ -13,6 +14,10 @@ export const checkoutTargets = {
 	spans: ["checkout", "payment"],
 	logs: ["deploy", "retry-1", "retry-2"],
 };
+
+export function signalIds(streams: number): string[] {
+	return Array.from({ length: streams }, (_, i) => checkoutTargets.series[i] ?? `series-${i + 1}`);
+}
 
 export function demo(): Publication {
 	return {
@@ -76,23 +81,45 @@ export function checkout(definition: Definition, late: boolean): Frames {
 	});
 	// Index the signal by absolute time: overlapping reads agree even as the viewport advances.
 	const phase = Array.from(service + region).reduce((seed, char) => seed + char.charCodeAt(0), 0);
-	function signal(id: string, label: string, offsetMs: number): Series {
+	function signal(id: string, label: string, offsetMs: number, shift = 0): Block {
 		const origin = Math.ceil(window.from / stepMs) * stepMs;
-		const samples: Series["samples"] = [];
+		const values: Block["values"] = [];
 		for (let time = origin; time < window.to; time += stepMs) {
-			const at = epochPlus(window.from, time - window.from - offsetMs);
-			const bucket = Math.floor(at / stepMs) + phase;
+			const bucket = Math.floor((time - offsetMs) / stepMs) + phase + shift;
 			const peak = bucket % 61 === 0 ? 2100 : 0;
-			samples.push({ at, value: Math.round(460 + 60 * Math.sin(bucket / 5)) + peak });
+			values.push(Math.round(460 + 60 * Math.sin(bucket / 5)) + peak);
 		}
-		return { id, label, offsetMs, stepMs, unit: "ms", aggregation: "p95", samples };
+		return {
+			id,
+			label,
+			offsetMs,
+			stepMs,
+			unit: "ms",
+			aggregation: "p95",
+			start: epochPlus(window.from, origin - window.from - offsetMs),
+			values,
+		};
 	}
+	const streams = definition.binding?.streams;
+	const blocks = moving
+		? signalIds(streams ?? 2).map((id, i) =>
+				signal(
+					id,
+					i === 0 ? "Current" : i === 1 ? "Previous hour" : `Series ${i + 1}`,
+					i === 1 ? HOUR : 0,
+					i < 2 ? 0 : i,
+				),
+			)
+		: [];
 	const frames: Frames = {
 		version: moving ? `signals-${window.to}-${late ? 2 : 1}` : late ? "checkout-v2" : "checkout-v1",
 		coverage: { ...window },
 		truncated: false,
+		...(streams ? { blocks } : {}),
 		series: moving
-			? [signal("current", "Current", 0), signal("previous", "Previous hour", HOUR)]
+			? streams
+				? []
+				: blocks.map(unpack)
 			: [
 					line(
 						"current",

@@ -1,6 +1,7 @@
 // Only explicit tool calls see raw evidence, in small pages. A cursor is local to a capture and selection (or
 // thread); it is never an evidence ID. Keep immutable rows in order even as a discussion grows.
 import { arr, bool, EpochMs, int, lit, nullable, obj, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
+import { linesOf } from "./columns.ts";
 import type { Poll } from "./contract.ts";
 import {
 	Anchor,
@@ -47,7 +48,16 @@ export const Inspection = union([
 	obj({ kind: lit("capture"), capture: Key, ...evidence, next: opt(Cursor) }),
 ]);
 export const PreviewPage = obj({ id: Key, snapshot: nullable(obj({ ...evidence, more: bool() })) });
-export const Discussion = obj({ warning, anchor: Key, resolved: bool(), rows: arr(Comment), next: opt(Cursor) });
+export const Discussion = obj({
+	warning,
+	anchor: Key,
+	resolved: bool(),
+	rows: arr(Comment),
+	next: opt(Cursor),
+	question: opt(Key),
+	refresh: opt(bool()),
+	answered: opt(bool()),
+});
 
 /** Bound even pages of heavily escaped messages. A single larger record (a mark with 200 long IDs and a note)
  * travels alone. The board contract bounds each ID, note and selection; keep only a short author label too. */
@@ -89,9 +99,8 @@ function* records({ definition, frames }: Capture, review?: Review, anchor?: Anc
 			yield { kind: "span", span };
 	}
 	for (const event of frames.events) if (inside(event.at)) yield { kind: "event", ...event };
-	for (const { samples, ...series } of frames.series) {
-		if (selected?.series && selected.series !== series.id) continue;
-		if (selected && !interval && !selected.series) continue;
+	if (selected && !interval && !selected.series) return;
+	for (const { samples, ...series } of linesOf(frames, selected?.series)) {
 		const values = interval ? samples.filter((s) => inside(s.at + series.offsetMs, series.stepMs)) : samples;
 		// Keep empty series distinguishable from missing series; concatenate repeated IDs for a long series.
 		for (let i = 0; i < Math.max(1, values.length); i += 64)

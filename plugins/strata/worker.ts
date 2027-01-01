@@ -44,7 +44,7 @@ export default defineFacet((_host, self) => {
 			defineTool({
 				name: "preflight",
 				description:
-					"Validate a publication and estimate calls and bytes without reading sources or writing. Omit publication for the checkout.v1 example and two marks. Use its template.definition as a starting point. 1–60 panels in any combination of plot, waterfall and rows. Use supplied frames OR a synthetic binding: checkout.v1 (4 min, 10 s step) or signals.v1 (1 min–31 d, ≥10 s step, ≤4096 buckets). UTC milliseconds, [from,to); 12 KiB definition, 512 KiB publication max.",
+					"Validate a publication and estimate calls and bytes without reading sources or writing. Omit publication for the checkout.v1 example and two marks. Use its template.definition as a starting point. 1–60 panels in any combination of plot, waterfall and rows. Use supplied frames OR a synthetic binding: checkout.v1 (4 min, 10 s step) or signals.v1 (1 min–31 d, ≥10 s step, ≤4096 buckets). Only signals.v1 accepts binding.streams (2–64; ≤65,536 points total when set). IDs: current, previous, then series-3 through series-64 as requested. Inspect for full UTC records. UTC milliseconds, [from,to); 12 KiB definition, 512 KiB publication max.",
 				parameters: obj({ publication: opt(Publication) }),
 				structuredOutputSchema: union([
 					obj({ valid: lit(false), reason: str() }),
@@ -131,7 +131,7 @@ export default defineFacet((_host, self) => {
 			}),
 			defineTool({
 				name: "comment",
-				description: `Start a discussion on a mark. Returns thread id (question ID). Sends nothing to another agent. ${ids} ${request}`,
+				description: `Start a discussion on a mark. Returns thread id, not a request to an agent. Sends nothing to another agent. ${ids} ${request}`,
 				parameters: obj({ ...target, anchor: Key, text: Note, request: Key }),
 				structuredOutputSchema: Receipt,
 				execute: async ({ board, ...input }, _api, context) =>
@@ -144,17 +144,25 @@ export default defineFacet((_host, self) => {
 			}),
 			defineTool({
 				name: "thread",
-				description: `Read a question and its answers, oldest first. Pass next as cursor. ${ids} ${untrusted}`,
-				parameters: obj({ ...question, cursor: opt(Cursor) }),
+				description: `Read comments oldest first. Pass next as cursor. For a Strata invitation include question from the mention instead of cursor to read just the requested comment and answer status. ${ids} ${untrusted}`,
+				parameters: obj({ ...question, cursor: opt(Cursor), question: opt(Key) }),
 				structuredOutputSchema: Discussion,
 				replay: "safe",
-				execute: async ({ board, capture, thread, cursor }, _api, context) =>
-					answered(await chord((ctx) => asWorker(ctx, readThread(board, capture, thread, cursor)), context)),
+				execute: async ({ board, capture, thread, cursor, question }, _api, context) =>
+					answered(
+						await chord((ctx) => asWorker(ctx, readThread(board, capture, thread, cursor, question)), context),
+					),
 			}),
 			defineTool({
 				name: "reply",
-				description: `Post an answer by thread ID only when asked. Read thread first. Supply citations separately as anchor IDs from this same capture (inspect or mark). Returns comment id. ${ids} ${request}`,
-				parameters: obj({ ...question, text: Note, citations: opt(arr(Key, { max: 12 })), request: Key }),
+				description: `Read thread first. For a requested answer include question from the invitation. Post only the answer, not the chat, and never reply to an answered or resolved question. Omit question only for ordinary replies. Supply citations separately as anchor IDs from this same capture (inspect or mark). Returns comment id. ${ids} ${request}`,
+				parameters: obj({
+					...question,
+					question: opt(Key),
+					text: Note,
+					citations: opt(arr(Key, { max: 12 })),
+					request: Key,
+				}),
 				structuredOutputSchema: Receipt,
 				execute: async ({ board, ...input }, _api, context) =>
 					answered(

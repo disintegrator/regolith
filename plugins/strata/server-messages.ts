@@ -1,4 +1,9 @@
 export const en = {
+	tickAsk: "Request an answer from a session",
+	cannotAsk: "You need permission to send to that session, and its agent needs discussion access to this board.",
+	cannotAnswer: "Only the requested session can answer an open question once.",
+	closedThread: "Reopen the thread before requesting or posting an answer.",
+
 	previewGone: "This preview is no longer available. Refresh and review it before saving.",
 	busy: "Too many previews. Try again in a few seconds.",
 	invalidBoard: "Check the board definition, data and selections.",
@@ -12,6 +17,11 @@ export const en = {
 	noAuthor: "Only people and session agents can add to a discussion.",
 };
 export const de = {
+	tickAsk: "Eine Sitzung um eine Antwort bitten",
+	cannotAsk: "Du musst an die Sitzung senden dürfen und ihr Agent muss auf diesem Board diskutieren dürfen.",
+	cannotAnswer: "Nur die angefragte Sitzung kann eine offene Frage einmal beantworten.",
+	closedThread: "Öffne die Diskussion erneut, um eine Antwort anzufordern oder zu geben.",
+
 	previewGone: "Diese Vorschau ist nicht mehr verfügbar. Aktualisiere und prüfe sie vor dem Speichern.",
 	busy: "Zu viele Vorschauen. Versuche es in einigen Sekunden erneut.",
 	invalidBoard: "Prüfe die Board-Definition, die Daten und die Auswahl.",

@@ -31,6 +31,7 @@ it("limits each rung to its board ticks and persists the default investigation a
 		assert.ok(manifest.latest);
 		const capture = manifest.latest;
 		assert.equal(manifest.captures.length, 1);
+		assert.equal(manifest.dashboard, undefined);
 		assert.ok(!JSON.stringify(manifest).includes("samples"));
 		assert.equal((await ref.review!({ capture }, ctx))?.anchors[0]?.author.kind, "example");
 		assert.equal(await ref.capture!({ capture: "gone" }, ctx), null);
@@ -233,7 +234,14 @@ it("starts templates empty, follows complete steps and freezes exactly the versi
 	const board = await k.thingIn(k.pi, "Template", { template });
 	const request = "save";
 	const saved = await k.holding(ann, k.pi, board, async (ref, ctx) => {
-		assert.deepEqual(ref.manifest!.value, { definition: template, revision: 1, captures: [], latest: null });
+		const initial = ref.manifest!.value;
+		assert.deepEqual(initial, {
+			dashboard: true,
+			definition: template,
+			revision: 1,
+			captures: [],
+			latest: null,
+		});
 		const end = now;
 		now += 8000;
 		const input = { base: 1, service: "search", region: "central" };
@@ -267,6 +275,9 @@ it("starts templates empty, follows complete steps and freezes exactly the versi
 		await until(ref.manifest!, (m) => m.latest === id, within("saved preview", ctx));
 		assert.equal(ref.manifest!.value.captures.length, 1);
 		assert.deepEqual(ref.manifest!.value.definition, template);
+		assert.equal(ref.manifest!.value.dashboard, true);
+		assert.equal(ref.manifest!.value.captures[0]?.createdAt, snapshot.createdAt);
+		assert.equal(ref.manifest!.value.captures[0]?.revision, snapshot.revision);
 		return { args, receipt, newer: newer.id };
 	});
 	await k.reload();

@@ -1,7 +1,17 @@
-import { contribute, defineFacet, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
-import { callerOf, callerKey, Http, People, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { callerKeyOf, until, contribute, defineFacet, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import {
+	callerOf,
+	callerKey,
+	Http,
+	People,
+	SessionAccess,
+	Things,
+	thingServer,
+} from "@earendil-works/pi-roam/v1/server";
 import * as Clock from "effect/Clock";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
+import { denial, fromRoam, runRoam } from "../../shared/roam.ts";
+import { messages } from "./messages.ts";
 import { BoardKind } from "./contract.ts";
 import type { Author } from "./model.ts";
 import { strataPlugin } from "./plugin.ts";
@@ -39,8 +49,9 @@ export function server(clock: Effect.Effect<number>) {
 			deleted: async (board, ctx) => {
 				await (await ctx.get(Store, {})).clear({ board }, ctx);
 			},
-			implement: ({ thing: board, self }) => {
+			implement: ({ thing: board, workspace, self }) => {
 				const store = self.get(Store, {});
+				const things = self.get(Things, {});
 				return {
 					manifest: () =>
 						self.derive([self.liveQuery(store.manifests.one, { board }, { first: 1 })], ([{ rows }]) => rows[0]!),
@@ -49,6 +60,35 @@ export function server(clock: Effect.Effect<number>) {
 					freeze: (input, ctx) => store.freeze({ board, input, author: authorOf(ctx.principal) }, ctx),
 					capture: (input, ctx) => store.capture({ board, input }, ctx),
 					review: (input, ctx) => store.review({ board, input }, ctx),
+					// This method records the question only. The person's native submission checks their
+					// Send permission again; neither a comment nor an answer can send anything.
+					ask: (input, ctx) =>
+						runRoam(
+							Effect.gen(function* () {
+								const author = authorOf(ctx.principal);
+								const denied = denial("strata: cannot ask this session", {
+									message: messages.message("cannotAsk"),
+								});
+								if (author?.kind !== "person") return yield* denied;
+								const { session } = input;
+								const allowed = yield* fromRoam(async (call) => {
+									const { answer } = await ctx.get(SessionAccess, { session, callerKey: callerKeyOf(author) });
+									const destination = await until(answer, (value) => value !== undefined, call);
+									if (!destination?.ticks.includes("send")) return false;
+									const recipient = await things.answerOf(
+										{ workspace, thing: board, callerKey: callerKeyOf({ kind: "agent", session }) },
+										call,
+									);
+									return recipient?.ticks.includes("discuss") === true;
+								}).pipe(
+									Effect.timeout(2000),
+									Effect.orElseSucceed(() => false),
+								);
+								if (!allowed) return yield* denied;
+								return yield* fromRoam((call) => store.post({ board, input, author }, call));
+							}),
+							ctx,
+						),
 					mark: (input, ctx) => store.post({ board, input, author: authorOf(ctx.principal) }, ctx),
 					comment: (input, ctx) => store.post({ board, input, author: authorOf(ctx.principal) }, ctx),
 					reply: (input, ctx) => store.post({ board, input, author: authorOf(ctx.principal) }, ctx),

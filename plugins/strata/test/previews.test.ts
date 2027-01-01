@@ -14,6 +14,9 @@ it("shares only identical reads on one board and does not authorize a cancelled 
 	abort.abort();
 	await assert.rejects(first, { name: "AbortError" });
 	const data = await joined;
+	assert.ok(Object.isFrozen(data.frames.series[0]?.samples[0]));
+	assert.ok(Object.isFrozen(data.definition.scope));
+	assert.ok(!Object.isFrozen(plan.definition));
 	assert.equal(cache.stats().calls, 1);
 	assert.equal(cache.stats().joins, 1);
 	assert.equal(cache.lookup(plan.board, plan.actor, data.id, now), undefined);
