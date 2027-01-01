@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { epochOf } from "@earendil-works/pi-roam/v1";
 import { bloodEngine, jsEngine } from "../engine-core.ts";
-import type { Series } from "../model.ts";
-import { channels, columns, measurement, path, plotCursor, sampleAt, scale } from "../plot.ts";
+import type { Block, Series } from "../model.ts";
+import { channels, columns, measurement, path, plotCursor, sampleAt, scale, sourceSample } from "../plot.ts";
 
 const window = { from: epochOf(100), to: epochOf(150) };
 const stream: Series = {
@@ -165,5 +165,39 @@ it("reuses a board writer for long and short SVG paths without changing numeric 
 			}
 			assert.equal(path(jsEngine, all, width, full, domain, points, writer), expected);
 		}
+	}
+});
+
+it("reads compact values like expanded buckets and shares only identical aligned grids within the frame", () => {
+	const { samples, ...metadata } = stream;
+	const previous: Block = { ...metadata, start: epochOf(0), values: samples.map((s) => s.value) };
+	const current: Block = { ...previous, id: "b", start: epochOf(100), offsetMs: 0, values: [1, 2, 3, null, 5] };
+	const shifted: Block = { ...current, id: "c", start: epochOf(101) };
+	const shorter: Block = { ...current, id: "d", values: [1, 2] };
+	const blocks = [previous, current, shifted, shorter];
+	const { buffers } = plotCursor();
+	const [a, b, c, d] = blocks.map((item) => columns(item, jsEngine, window, buffers, blocks));
+	assert.ok(a.times === b.times && b.times !== c.times && b.times !== d.times);
+	assert.ok(a.values !== b.values);
+	assert.deepEqual(sampleAt(a, 120), { at: epochOf(20), value: null });
+	assert.deepEqual(sampleAt(b, 120), { at: epochOf(120), value: 3 });
+	assert.equal(sampleAt(c, 120), undefined);
+	assert.deepEqual(
+		samples.map((_, i) => sourceSample(previous, i)),
+		samples,
+	);
+	const fresh = { ...current };
+	assert.ok(columns(fresh, jsEngine, window, buffers, [fresh]).times !== b.times);
+	for (const view of [window, { from: epochOf(117), to: epochOf(132) }, { from: epochOf(121), to: epochOf(126) }]) {
+		const compact = columns(previous, jsEngine, view, buffers, blocks);
+		const expanded = columns(stream, jsEngine, view, buffers);
+		assert.deepEqual(compact.latest, expanded.latest);
+		assert.deepEqual(compact.times, expanded.times);
+		assert.deepEqual(compact.values, expanded.values);
+		for (const points of [true, false])
+			assert.equal(
+				path(jsEngine, compact, 127, view, scale([compact]), points),
+				path(jsEngine, expanded, 127, view, scale([expanded]), points),
+			);
 	}
 });

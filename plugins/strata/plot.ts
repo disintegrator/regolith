@@ -1,5 +1,8 @@
+import { epochPlus } from "@earendil-works/pi-roam/v1";
 import type { Engine } from "./engine-core.ts";
-import type { Interval, Series, Unit } from "./model.ts";
+import type { Block, Interval, Series, Unit } from "./model.ts";
+
+type Stream = Series | Block;
 
 /** A board-local, aligned timestamp. A temporary hover doesn't erase a keyboard position. */
 export function plotCursor() {
@@ -14,7 +17,7 @@ export function plotCursor() {
 		if (before !== read()) for (const listener of listeners) listener();
 	}
 	return {
-		buffers: new WeakMap<Series, Buffers>(),
+		buffers: { byStream: new WeakMap<Stream, Buffers>(), clocks: new WeakMap<Block[], Map<string, Float64Array>>() },
 		writer: pathWriter(),
 		read,
 		move,
@@ -28,7 +31,7 @@ export function plotCursor() {
 }
 export type PlotCursor = ReturnType<typeof plotCursor>;
 
-export function channels(streams: readonly Series[], ids?: readonly string[]) {
+export function channels(streams: readonly Stream[], ids?: readonly string[]) {
 	if (!ids) return streams;
 	const byId = new Map(streams.map((line) => [line.id, line]));
 	return ids.flatMap((id) => byId.get(id) ?? []);
@@ -37,23 +40,59 @@ export function channels(streams: readonly Series[], ids?: readonly string[]) {
 /** Capture series are immutable. Reuse their two numeric buffers across panels and zooms,
  * never across a fresh series with the same id. Dropping a capture releases its buffers. */
 type Buffers = { times: Float64Array; values: Float64Array; projections: Projection[] };
-function buffersFor(series: Series, buffers: WeakMap<Series, Buffers>) {
-	const existing = buffers.get(series);
+// Blocks aligned to the same grid can share one immutable clock, even when their
+// source offsets differ. Each frame owns only the grids it actually uses.
+function clockFor(series: Block, buffers: PlotCursor["buffers"], blocks?: Block[]) {
+	const aligned = series.start + series.offsetMs;
+	const size = series.values.length;
+	const key = `${aligned}/${series.stepMs}/${size}`;
+	const grids = blocks && buffers.clocks.get(blocks);
+	const stored = grids?.get(key);
+	if (stored) return stored;
+	const times = new Float64Array(size);
+	for (let i = 0; i < size; i++) times[i] = aligned + i * series.stepMs;
+	if (grids) grids.set(key, times);
+	else if (blocks) buffers.clocks.set(blocks, new Map([[key, times]]));
+	return times;
+}
+function buffersFor(series: Stream, buffers: PlotCursor["buffers"], blocks?: Block[]) {
+	const existing = buffers.byStream.get(series);
 	if (existing) return existing;
-	const { samples, offsetMs } = series;
-	const times = new Float64Array(samples.length);
-	const values = new Float64Array(samples.length);
-	for (let i = 0; i < samples.length; i++) {
-		times[i] = samples[i].at + offsetMs;
-		values[i] = samples[i].value ?? NaN;
+	const size = "samples" in series ? series.samples.length : series.values.length;
+	let times: Float64Array;
+	const values = new Float64Array(size);
+	if ("samples" in series) {
+		times = new Float64Array(size);
+		for (let i = 0; i < size; i++) {
+			times[i] = series.samples[i].at + series.offsetMs;
+			values[i] = series.samples[i].value ?? NaN;
+		}
+	} else {
+		times = clockFor(series, buffers, blocks);
+		for (let i = 0; i < size; i++) {
+			values[i] = series.values[i] ?? NaN;
+		}
 	}
 	const result: Buffers = { times, values, projections: [] };
-	buffers.set(series, result);
+	buffers.byStream.set(series, result);
 	return result;
 }
 
-export function columns(series: Series, engine: Engine, { from, to }: Interval, buffers: WeakMap<Series, Buffers>) {
-	const { times, values, projections } = buffersFor(series, buffers);
+/** Only materialize a compact bucket when the inspector or table asks for it. */
+export function sourceSample(series: Stream, index: number) {
+	return "samples" in series
+		? series.samples[index]
+		: { at: epochPlus(series.start, index * series.stepMs), value: series.values[index] };
+}
+
+export function columns(
+	series: Stream,
+	engine: Engine,
+	{ from, to }: Interval,
+	buffers: PlotCursor["buffers"],
+	blocks?: Block[],
+) {
+	const { times, values, projections } = buffersFor(series, buffers, blocks);
 	// Aligned half-open buckets overlap iff start < to and start + step > from.
 	// Keep the original timestamp even when the viewport cuts through a bucket.
 	const [start, end] = engine.range(times, from - series.stepMs + 1, to);
@@ -77,7 +116,7 @@ export function columns(series: Series, engine: Engine, { from, to }: Interval, 
 		first,
 		min: first === undefined ? undefined : low,
 		max: first === undefined ? undefined : high,
-		latest: end > start ? series.samples[end - 1] : undefined,
+		latest: end > start ? sourceSample(series, end - 1) : undefined,
 	};
 }
 export type Line = ReturnType<typeof columns>;
@@ -85,7 +124,9 @@ export type Line = ReturnType<typeof columns>;
 /** Buckets are regular, including explicit null gaps. Lookups never copy columns into a kernel on hover. */
 export function sampleAt(line: Line, at: number) {
 	const index = (at - line.times[0]) / line.series.stepMs;
-	return Number.isInteger(index) && index >= line.start && index < line.end ? line.series.samples[index] : undefined;
+	return Number.isInteger(index) && index >= line.start && index < line.end
+		? sourceSample(line.series, index)
+		: undefined;
 }
 
 export function measurement(value: number, unit: Unit) {

@@ -94,7 +94,7 @@ function summary({ frames }: Capture, selection: Selection) {
 	const { series, span, rows, interval } = selection;
 	const trace = frames.spans.find((item) => item.id === span);
 	return [
-		series && frames.series.find((item) => item.id === series)?.label,
+		series && (frames.blocks ?? frames.series).find((item) => item.id === series)?.label,
 		interval && period(interval),
 		trace && `${trace.name} · ${duration(trace.durationMs)}`,
 		rows?.join(", "),

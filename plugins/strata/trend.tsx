@@ -13,7 +13,7 @@ import {
 } from "react";
 import type { Scene } from "./board-view.tsx";
 import styles from "./board.module.css";
-import { channels, columns, type Line, measurement, path, ratio, sampleAt, scale } from "./plot.ts";
+import { channels, columns, type Line, measurement, path, ratio, sampleAt, scale, sourceSample } from "./plot.ts";
 import { plotMessages } from "./plot-messages.ts";
 import { Markers } from "./evidence.tsx";
 import { boundedInterval, clock, duration, instant, period, typedInterval } from "./inspection.ts";
@@ -30,12 +30,15 @@ function tick(at: number, ms: number) {
 export function Trend({ scene, panel }: { scene: Scene; panel: Extract<Panel, { kind: "plot" }> }) {
 	const { t } = useMessages(viewMessages);
 	const { engine, focus, update, capture } = scene;
-	const { series: streams } = capture.frames;
+	const { blocks, series } = capture.frames;
 	const window = focus.zoom ?? capture.definition.scope.window;
 	const { t: label } = useMessages(plotMessages);
 	const lines = useMemo(
-		() => channels(streams, panel.series).map((series) => columns(series, engine, window, scene.cursor.buffers)),
-		[streams, panel.series, engine, window, scene.cursor.buffers],
+		() =>
+			channels(blocks ?? series, panel.series).map((stream) =>
+				columns(stream, engine, window, scene.cursor.buffers, blocks),
+			),
+		[blocks, series, panel.series, engine, window, scene.cursor.buffers],
 	);
 	const active =
 		lines.find(({ series }) => series.id === focus.selection.series) ?? lines.find((line) => line.latest) ?? lines[0];
@@ -562,12 +565,15 @@ function Values({ line }: { line: Line }) {
 								</Table.Row>
 							</Table.Head>
 							<Table.Body>
-								{line.series.samples.slice(line.start, Math.min(line.end, line.start + count)).map((item) => (
-									<Table.Row key={item.at}>
-										<Table.Cell>{instant(item.at)}</Table.Cell>
-										<Table.Cell align="end">{item.value ?? t("missingValue")}</Table.Cell>
-									</Table.Row>
-								))}
+								{Array.from({ length: Math.min(line.end - line.start, count) }, (_, i) => {
+									const item = sourceSample(line.series, line.start + i);
+									return (
+										<Table.Row key={item.at}>
+											<Table.Cell>{instant(item.at)}</Table.Cell>
+											<Table.Cell align="end">{item.value ?? t("missingValue")}</Table.Cell>
+										</Table.Row>
+									);
+								})}
 							</Table.Body>
 						</Table.Root>
 					</Table.Container>

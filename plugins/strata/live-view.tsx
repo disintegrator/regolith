@@ -682,7 +682,7 @@ function ConfirmFreeze({ scene, draft, close }: { scene: Scene; draft: Freeze; c
 				{t(
 					"info",
 					capture.frames.version,
-					capture.frames.series.length,
+					capture.frames.blocks?.length ?? capture.frames.series.length,
 					capture.frames.spans.length,
 					capture.frames.logs.length,
 				)}

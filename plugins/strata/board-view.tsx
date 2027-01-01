@@ -204,10 +204,10 @@ export type Scene = InvestigationProps & {
 
 function Investigation(props: InvestigationProps) {
 	const { active, review, route, engine, preview } = props;
-	// Decode a compact frame once, never on a cursor move or discussion change.
+	// Only transforms need expanded series. Plain plots read compact blocks directly.
 	const capture = useMemo(() => {
 		const { frames, definition } = props.capture;
-		if (!frames.blocks && !definition.transforms) return props.capture;
+		if (!definition.transforms) return props.capture;
 		const { blocks: _, ...metadata } = frames;
 		return {
 			...props.capture,
