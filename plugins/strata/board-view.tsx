@@ -1,0 +1,512 @@
+// Only an explicit live or comparison route can read a source. Frozen visits watch discussion revisions.
+import { IconButton, Button, SkeletonText } from "@earendil-works/elanor-react";
+import { useRead } from "./use-read.ts";
+import {
+	ChevronRightIcon,
+	ExpandMoreIcon,
+	ConfirmPopover,
+	ErrorLine,
+	type ThingViewProps,
+	TitleRow,
+	useAction,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
+import { useEffect, useMemo, useRef, useState } from "react";
+import styles from "./board.module.css";
+import { seriesOf } from "./columns.ts";
+import { transformed } from "./transforms.ts";
+import { BoardActions } from "./catalog.tsx";
+import type { BoardKind } from "./contract.ts";
+import { type Engine, jsEngine, loadEngine } from "./engine.ts";
+import { EvidenceLink, ReviewPanel, Tray } from "./evidence.tsx";
+import { expansion, highlights, indexFrames, instant, period, sceneTarget } from "./inspection.ts";
+import type { Anchor, Capture, Focus, Manifest, Review } from "./model.ts";
+import { Feed, History, LiveLinks, type Preview, SavePreview } from "./live-view.tsx";
+import { liveMessages } from "./live-messages.ts";
+import layout from "./layout.module.css";
+import { type PlotCursor, plotCursor } from "./plot.ts";
+import { PanelGroups } from "./panel-groups.tsx";
+import { LogPanel, Waterfall } from "./panels.tsx";
+import type { BoardSpot, CaptureSpot } from "./route.ts";
+import { Trend } from "./trend.tsx";
+import { viewMessages } from "./view-messages.ts";
+
+export const BOARD_READ = ["manifest"] as const;
+export type Props = ThingViewProps<typeof BoardKind, typeof BOARD_READ, BoardSpot>;
+export type Reader = NonNullable<Props["held"]["can"]["read"]>;
+type Metadata = Manifest["captures"][number];
+
+export function Board(props: Props) {
+	const { t } = useMessages(viewMessages);
+	const { held, route } = props;
+	const { manifest } = held.data;
+	const spot = route.value;
+	const { latest, definition, revision } = manifest;
+	const automatic = definition.binding && (manifest.dashboard || !latest);
+	// Resolve only the empty piece. A new shared capture can never displace a selected one.
+	useEffect(() => {
+		if (spot.kind !== "latest") return;
+		if (automatic) route.replace({ kind: "live" });
+		else if (latest) route.replace({ kind: "capture", capture: latest });
+	}, [automatic, latest, route, spot.kind]);
+	const read = held.can.read;
+	const engine = useEngine();
+	if (!read || spot.kind === "invalid") return <Unavailable {...props} />;
+	if (spot.kind === "latest" && !latest && !automatic)
+		return (
+			<div className={styles.empty}>
+				<p>{t("noCapture")}</p>
+				<BoardActions {...props} />
+			</div>
+		);
+	const dashboard = (original?: Capture) => (
+		<Feed
+			key={`${props.thing}:${revision}:${original?.id ?? "live"}`}
+			board={props}
+			read={read}
+			original={original}
+			Content={Investigation}
+			engine={engine}
+		/>
+	);
+	if (spot.kind === "live" || (spot.kind === "latest" && automatic))
+		return definition.binding ? dashboard() : <Unavailable {...props} />;
+	const id = spot.kind === "capture" || spot.kind === "window" ? spot.capture : latest;
+	const meta = manifest.captures.find((item) => item.id === id);
+	if (!meta) return <Unavailable {...props} />;
+	if (spot.kind === "window") return <Repeat key={meta.id} {...props} meta={meta} read={read} dashboard={dashboard} />;
+	return <Load key={meta.id} {...props} read={read} meta={meta} engine={engine} />;
+}
+
+/** The original on a window route supplies a comparison, not permission to requery a missing source. */
+function Repeat({
+	meta,
+	read,
+	dashboard,
+	...props
+}: Props & { meta: Metadata; read: Reader; dashboard: (original: Capture) => React.ReactNode }) {
+	const { t } = useMessages(viewMessages);
+	const { value, error, retry } = useRead(read, meta.id, read.capture);
+	const expired = useExpired(meta.expiresAt);
+	if (error)
+		return (
+			<div className={styles.line}>
+				<ErrorLine text={error} />
+				<Button onClick={retry}>{t("retry")}</Button>
+			</div>
+		);
+	if (value === undefined) return <p role="status">{t("loading")}</p>;
+	if (!value?.definition.binding || value.id !== meta.id || expired) return <Unavailable {...props} />;
+	return dashboard(value);
+}
+
+function useEngine() {
+	const [engine, setEngine] = useState(jsEngine);
+	useEffect(() => {
+		const controller = new AbortController();
+		void loadEngine(controller.signal).then((next) => {
+			if (!controller.signal.aborted) setEngine(next);
+		});
+		return () => controller.abort();
+	}, []);
+	return engine;
+}
+
+function Unavailable(props: Props) {
+	const { t } = useMessages(viewMessages);
+	return (
+		<div data-strata-unavailable="" className={styles.empty}>
+			<p role="status">{t("missing")}</p>
+			<BoardActions {...props} />
+		</div>
+	);
+}
+
+function useExpired(expiresAt: Metadata["expiresAt"]) {
+	const [expired, setExpired] = useState<number | undefined>(() =>
+		expiresAt !== null && expiresAt <= Date.now() ? expiresAt : undefined,
+	);
+	useEffect(() => {
+		if (expiresAt === null) return;
+		const timer = setTimeout(() => setExpired(expiresAt), Math.max(0, expiresAt - Date.now()));
+		return () => clearTimeout(timer);
+	}, [expiresAt]);
+	return expiresAt === expired;
+}
+
+function Load({ read, meta, engine, ...props }: Props & { read: Reader; meta: Metadata; engine: Engine }) {
+	const { t } = useMessages(viewMessages);
+	const { id, expiresAt, reviewVersion } = meta;
+	const expired = useExpired(expiresAt);
+	const data = useRead(read, id, read.capture);
+	const discussion = useRead(read, id, read.review, reviewVersion);
+	const { value: capture } = data;
+	const { value: review } = discussion;
+	const spot = props.route.value;
+	if (expired || capture === null || review === null || (capture && capture.id !== id))
+		return <Unavailable {...props} />;
+	const loading = (
+		<div className={styles.empty} role="status">
+			{t("loading")}
+			<SkeletonText lines={5} />
+		</div>
+	);
+	const failed = data.error ? data : discussion.error ? discussion : undefined;
+	const failure = failed && (
+		<div className={styles.line}>
+			<ErrorLine text={failed.error} />
+			<Button onClick={failed.retry}>{t("retry")}</Button>
+		</div>
+	);
+	if (!capture || !review) return failure ?? loading;
+	const { anchor, thread, comment } = spot.kind === "capture" ? spot : {};
+	const active = review.anchors.find((mark) => mark.id === anchor);
+	if (
+		(anchor && !active) ||
+		(thread &&
+			!review.threads.some(
+				(item) =>
+					item.id === thread &&
+					item.anchor === anchor &&
+					(!comment || item.comments.some((c) => c.id === comment)),
+			))
+	) {
+		return failure ?? (discussion.version === reviewVersion ? <Unavailable {...props} /> : loading);
+	}
+	return (
+		<>
+			{failure}
+			<Investigation {...props} {...{ meta, capture, review, active, engine }} />
+		</>
+	);
+}
+
+export type InvestigationProps = Props & {
+	meta?: Metadata;
+	preview?: Preview;
+	capture: Capture;
+	review: Review;
+	active?: Anchor;
+	engine: Engine;
+};
+export type Scene = InvestigationProps & {
+	/** Reset unfinished gestures and local searches on explicit restore/resume, never on discussion updates. */
+	reveal: number;
+	cursor: PlotCursor;
+	lookup: ReturnType<typeof indexFrames>;
+	hold?: () => void;
+	focus: Focus;
+	update: (focus: Focus) => void;
+	open: (id: string, thread?: string) => void;
+	close: () => void;
+	lights: ReturnType<typeof highlights>;
+};
+
+function Investigation(props: InvestigationProps) {
+	const { active, review, route, engine, preview } = props;
+	// Only transforms need expanded series. Plain plots read compact blocks directly.
+	const capture = useMemo(() => {
+		const { frames, definition } = props.capture;
+		if (!definition.transforms) return props.capture;
+		const { blocks: _, ...metadata } = frames;
+		return {
+			...props.capture,
+			frames: { ...metadata, series: transformed(seriesOf(frames), definition.transforms) },
+		};
+	}, [props.capture]);
+	const [cursor] = useState(plotCursor);
+	const [reveal, revealAgain] = useState(0);
+	const { t: label } = useMessages(liveMessages);
+	const { frames, definition } = capture;
+	const { t } = useMessages(viewMessages);
+	const [focus, update] = useState<Focus>(() =>
+		active?.focus.selection.span
+			? { ...active.focus, expanded: expansion(active.focus, frames.spans) }
+			: (active?.focus ?? { selection: {} }),
+	);
+	const spot = route.value;
+	const thread = spot.kind === "capture" ? spot.thread : undefined;
+	const comment = spot.kind === "capture" ? spot.comment : undefined;
+	const destination = `${active?.id ?? ""}/${thread ?? ""}/${comment ?? ""}/${preview?.generation ?? 0}`;
+	const [folded, fold] = useState(() => new Set(definition.panels.filter((p) => p.collapsed).map((p) => p.id)));
+	const [alone, isolate] = useState<string>();
+	const target = active && sceneTarget(definition, active.focus);
+	const [shown, setShown] = useState(destination);
+	const origin = useRef<HTMLElement | null>(null);
+	const root = useRef<HTMLDivElement>(null);
+	const jump = (anchor: Anchor) => {
+		revealAgain((value) => value + 1);
+		const next = anchor.focus;
+		update(next.selection.span ? { ...next, expanded: expansion(next, frames.spans) } : next);
+	};
+	// A review update keeps the current zoom and selection. Only an actual navigation restores a mark.
+	if (shown !== destination) {
+		setShown(destination);
+		if (active) {
+			jump(active);
+			isolate(undefined);
+		} else if (preview) {
+			revealAgain((value) => value + 1);
+			update({ selection: {} });
+		}
+	}
+	useEffect(() => {
+		cursor.move();
+	}, [cursor, destination, reveal]);
+	const open = (anchor: string, target?: string) => {
+		isolate(undefined);
+		const element = document.activeElement;
+		if (element instanceof HTMLElement && root.current?.contains(element) && !element.closest("[data-strata-review]"))
+			origin.current = element;
+		if (active && active.id === anchor && target === thread) {
+			jump(active);
+			root.current?.querySelector<HTMLElement>("[data-strata-review]")?.focus();
+		} else route.go({ kind: "capture", capture: capture.id, anchor, thread: target });
+	};
+	const close = () => {
+		route.go({ kind: "capture", capture: capture.id });
+		if (origin.current?.isConnected) origin.current.focus();
+		else root.current?.focus();
+	};
+	const lookup = useMemo(() => indexFrames(frames), [frames]);
+	const lights = useMemo(() => highlights(engine, capture, focus.selection), [engine, capture, focus.selection]);
+	const scene: Scene = {
+		...props,
+		reveal,
+		capture,
+		lookup,
+		cursor,
+		focus,
+		lights,
+		open,
+		close,
+		update,
+		hold: preview?.hold,
+	};
+	return (
+		<div
+			ref={root}
+			className={styles.board}
+			tabIndex={-1}
+			data-strata-engine={engine.kind}
+			data-strata-capture={preview ? undefined : capture.id}
+			data-strata-preview={preview ? capture.id : undefined}
+		>
+			<div className={styles.scroller} data-selectable="">
+				{preview ? preview.header : props.meta && <Header {...props} meta={props.meta} />}
+				<PanelGroups definition={definition} alone={alone}>
+					{(panel) => {
+						const reviewing = !!active && panel.id === target;
+						const closed = !reviewing && !alone && folded.has(panel.id);
+						const toggle = () =>
+							fold((current) => {
+								const next = new Set(current);
+								if (closed) next.delete(panel.id);
+								else next.add(panel.id);
+								return next;
+							});
+						return (
+							<section
+								key={panel.id}
+								data-strata-panel={panel.id}
+								aria-label={panel.title}
+								className={styles.panel}
+								data-width={alone ? "full" : (panel.width ?? "full")}
+							>
+								<div className={layout.controls}>
+									{closed && <strong>{panel.title}</strong>}
+									{definition.panels.length > 1 && (
+										<Button
+											hierarchy="tertiary"
+											aria-label={alone ? label("restore") : label("focus", panel.title)}
+											data-strata-focus={panel.id}
+											onClick={() => isolate(alone ? undefined : panel.id)}
+										>
+											{alone ? label("restore") : label("focusHere")}
+										</Button>
+									)}
+									{!alone && !reviewing && (
+										<IconButton
+											hierarchy="tertiary"
+											aria-expanded={!closed}
+											aria-label={label(closed ? "expand" : "fold", panel.title)}
+											onClick={toggle}
+										>
+											{closed ? <ChevronRightIcon /> : <ExpandMoreIcon />}
+										</IconButton>
+									)}
+								</div>
+								{!closed && <Display scene={scene} panel={panel} />}
+								{active && reviewing && (
+									<ReviewPanel key={destination} {...{ scene, active, thread, comment }} />
+								)}
+							</section>
+						);
+					}}
+				</PanelGroups>
+			</div>
+			<aside aria-label={t("evidence", review.anchors.length)} className={styles.tray} data-strata-evidence="">
+				{preview ? <SavePreview scene={scene} /> : <Tray scene={scene} />}
+			</aside>
+		</div>
+	);
+}
+
+function Display({ scene, panel }: { scene: Scene; panel: Capture["definition"]["panels"][number] }) {
+	const { engine, capture, focus, hold } = scene;
+	const lights = useMemo(
+		() => highlights(engine, capture, focus.selection, panel.id, focus.panel),
+		[engine, capture, focus.selection, panel.id, focus.panel],
+	);
+	const here: Scene = {
+		...scene,
+		lights,
+		update(next) {
+			hold?.();
+			scene.update({ ...next, panel: panel.id });
+		},
+	};
+	if (panel.kind === "plot") return <Trend scene={here} panel={panel} />;
+	return panel.kind === "waterfall" ? (
+		<Waterfall scene={here} panel={panel} />
+	) : (
+		<LogPanel scene={here} panel={panel} />
+	);
+}
+
+function Header(props: InvestigationProps & { meta: Metadata }) {
+	const { capture, meta, held, route } = props;
+	const { definition, frames } = capture;
+	const { service, region, window } = definition.scope;
+	const { manifest } = held.data;
+	const { t } = useMessages(viewMessages);
+	const previous = manifest.captures[manifest.captures.findIndex((item) => item.id === capture.id) - 1];
+	const pin = useAction(held);
+	const edit = held.can.edit;
+	const picked: CaptureSpot = { kind: "capture", capture: capture.id };
+	const expiry = meta.expiresAt;
+	const covered = frames.coverage.from === window.from && frames.coverage.to === window.to;
+	return (
+		<header className={styles.header}>
+			<TitleRow
+				level={2}
+				name={`${service} · ${region}`}
+				actions={
+					<div className={styles.line}>
+						<strong>{t("frozen")}</strong>
+						<EvidenceLink board={props} spot={picked} />
+					</div>
+				}
+			/>
+			<div className={styles.line}>
+				<span className={styles.time}>{period(window)}</span>
+				<span>
+					{t(definition.binding ? "synthetic" : "supplied")} · {frames.version}
+				</span>
+			</div>
+			<div className={styles.meta}>
+				<span>{t("captured", `${instant(capture.createdAt)} UTC`)}</span>
+				<span>{expiry ? t("expires", `${instant(expiry)} UTC`) : t("pinned")}</span>
+				<span>
+					{t("readers")}
+					{!held.can.discuss && ` · ${t("readOnly")}`}
+				</span>
+			</div>
+			{!covered && <p className={styles.warning}>{t("coverage", period(frames.coverage))}</p>}
+			{frames.truncated && <p className={styles.warning}>{t("truncated")}</p>}
+			<div className={styles.line}>
+				{edit &&
+					(expiry === null ? (
+						<ConfirmPopover
+							trigger={
+								<Button hierarchy="tertiary" data-strata-pin="">
+									{t("unpin")}
+								</Button>
+							}
+							title={t("unpin")}
+							text={t("expireNow")}
+							act={t("unpin")}
+							onConfirm={async (ctx) => {
+								await edit.pin({ capture: capture.id, pinned: false }, ctx);
+							}}
+						/>
+					) : (
+						<Button
+							data-strata-pin=""
+							hierarchy="tertiary"
+							pending={pin.pending}
+							onClick={() => pin.run((ctx) => edit.pin({ capture: capture.id, pinned: true }, ctx))}
+						>
+							{t("pin")}
+						</Button>
+					))}
+				{previous && (
+					<Button
+						hierarchy="tertiary"
+						data-strata-previous=""
+						onClick={() => route.go({ kind: "capture", capture: previous.id })}
+					>
+						{t("previous")}
+					</Button>
+				)}
+				{manifest.latest && manifest.latest !== meta.id && (
+					<Button hierarchy="secondary" onClick={() => route.go({ kind: "capture", capture: manifest.latest! })}>
+						{t("openLatest")}
+					</Button>
+				)}
+				<LiveLinks board={props} capture={capture} />
+				<History board={props} />
+				<Rerun {...props} />
+				<BoardActions {...props} />
+			</div>
+			<ErrorLine text={pin.error} />
+		</header>
+	);
+}
+
+function Rerun({ held, route, capture }: InvestigationProps) {
+	const { revision } = capture;
+	const { t } = useMessages(viewMessages);
+	const { manifest } = held.data;
+	const edit = held.can.edit;
+	const action = useAction(edit);
+	const here = useRef(false);
+	useEffect(() => {
+		here.current = true;
+		return () => {
+			here.current = false;
+		};
+	}, []);
+	// Rerun accepts *only* the saved defaults. A frozen live override needs its original recipe (Compare).
+	const saved = manifest.definition.scope;
+	const scope = capture.definition.scope;
+	if (
+		!edit ||
+		!manifest.definition.binding ||
+		revision !== manifest.revision ||
+		saved.window.from !== scope.window.from ||
+		saved.window.to !== scope.window.to ||
+		saved.service !== scope.service ||
+		saved.region !== scope.region ||
+		saved.stepMs !== scope.stepMs
+	)
+		return null;
+	const run = async () => {
+		const result = await action.run((ctx) => edit.rerun({ base: revision }, ctx));
+		if (result.kind === "done" && here.current) route.go({ kind: "capture", capture: result.value.id });
+	};
+	return (
+		<>
+			<Button
+				data-strata-rerun=""
+				hierarchy="secondary"
+				pending={action.pending}
+				onClick={run}
+				title={t("rerunHelp")}
+			>
+				{t("rerun")}
+			</Button>
+			<ErrorLine text={action.error} />
+		</>
+	);
+}

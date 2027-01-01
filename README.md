@@ -17,6 +17,9 @@ and tuck it in as it grows from seedling to bloom.
 [Regolith theme](plugins/theme/README.md) gives Pi Roam Paseo’s light and pure-black palettes. It follows the existing
 System, Light or Dark choice in Preferences.
 
+[Strata](plugins/strata/README.md) brings metrics, traces and logs together on a shared investigation board. Explore a
+local synthetic dashboard or a supplied snapshot, then mark frozen evidence and discuss it with people and agents.
+
 [Worktrees](plugins/worktrees/README.md) starts project sessions on new Git branches in separate checkouts, with
 optional setup and teardown scripts per project. Permanent session deletion cleans up the worktree.
 

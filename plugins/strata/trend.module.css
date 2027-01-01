@@ -1,0 +1,238 @@
+.headline {
+	font: var(--semantic-typography-code-primary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+.frame {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-xx-large) var(--semantic-dimension-space-padding-medium)
+		var(--semantic-dimension-space-padding-x-small) 0;
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+	color: var(--semantic-color-text-secondary);
+	direction: ltr;
+}
+
+.chart {
+	position: relative;
+	block-size: calc(5 * var(--semantic-dimension-size-large));
+	touch-action: pan-y;
+	cursor: crosshair;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.chart:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
+	outline-offset: var(--semantic-dimension-space-gap-x-small);
+}
+
+.chart svg {
+	overflow: visible;
+	display: block;
+	inline-size: 100%;
+	block-size: 100%;
+}
+
+.chart :is(line, path, rect) {
+	stroke-width: var(--semantic-dimension-border-width-small);
+	vector-effect: non-scaling-stroke;
+}
+
+.grid {
+	stroke: var(--semantic-color-border-secondary);
+}
+
+.curve {
+	stroke: var(--semantic-color-text-link);
+	fill: none;
+	stroke-linejoin: round;
+	stroke-linecap: round;
+}
+
+.chart .curve[data-current] {
+	stroke-width: var(--semantic-dimension-border-width-medium);
+}
+
+.curve[data-offset] {
+	stroke: var(--semantic-color-text-secondary);
+	stroke-dasharray: 5 4;
+}
+
+.key {
+	display: inline-block;
+	inline-size: var(--semantic-dimension-size-x-small);
+	border-block-start: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-text-link);
+}
+
+.key[data-offset] {
+	border-block-start-color: var(--semantic-color-text-secondary);
+	border-block-start-style: dashed;
+}
+
+.threshold,
+.event {
+	stroke: var(--semantic-color-text-warning);
+}
+
+.threshold {
+	stroke-dasharray: 2 4;
+}
+
+.flag {
+	position: absolute;
+	inset-block-end: 100%;
+	translate: -50% 0;
+	color: var(--semantic-color-text-warning);
+	max-inline-size: 35%;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	overflow: hidden;
+}
+
+.cursor {
+	border-inline-start: var(--semantic-dimension-border-width-small) dashed var(--semantic-color-border-primary);
+}
+
+.dot {
+	position: absolute;
+	translate: -50% -50%;
+	inline-size: var(--semantic-dimension-space-gap-small);
+	aspect-ratio: 1;
+	border-radius: var(--semantic-dimension-radius-full);
+	border: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-text-primary);
+	background: var(--semantic-color-background-canvas);
+}
+
+.band {
+	fill: var(--semantic-color-text-link);
+	fill-opacity: 0.09;
+	stroke: var(--semantic-color-text-link);
+	stroke-dasharray: 2 4;
+}
+
+.selected {
+	fill: var(--semantic-color-text-link);
+	fill-opacity: 0.15;
+	stroke: var(--semantic-color-text-link);
+}
+
+.axis,
+.y,
+.readout,
+.form {
+	display: flex;
+	justify-content: space-between;
+}
+
+.axis {
+	overflow: hidden;
+	grid-column: 2;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.y {
+	flex-direction: column;
+	text-align: end;
+	margin-block: -0.5lh;
+}
+
+.readout,
+.form {
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.readout {
+	font: var(--semantic-typography-code-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.form {
+	justify-content: flex-start;
+	align-items: end;
+}
+
+.form label {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	flex: 1 1 16ch;
+	min-inline-size: min(16ch, 100%);
+	max-inline-size: calc(6 * var(--semantic-dimension-size-large));
+}
+
+.form input {
+	font: var(--semantic-typography-code-secondary);
+}
+
+@container (width < 30rem) {
+	.chart {
+		block-size: calc(4 * var(--semantic-dimension-size-large));
+	}
+}
+
+.preview {
+	background: var(--semantic-color-text-link);
+	opacity: 0.15;
+}
+.preview,
+.cursor {
+	position: absolute;
+	inset-block: 0;
+	pointer-events: none;
+}
+.frame[data-display="value"] .chart {
+	block-size: calc(3 * var(--semantic-dimension-size-large));
+}
+.frame[data-display="points"] .curve {
+	stroke-width: var(--semantic-dimension-space-gap-x-small);
+	stroke-dasharray: none;
+}
+.frame[data-display="points"] .curve[data-current] {
+	stroke-width: var(--semantic-dimension-space-gap-small);
+}
+.curve[data-color="1"] {
+	stroke: var(--semantic-color-text-secondary);
+}
+.key[data-color="1"] {
+	border-block-start-color: var(--semantic-color-text-secondary);
+}
+.curve[data-color="2"] {
+	stroke: var(--semantic-color-text-positive);
+}
+.key[data-color="2"] {
+	border-block-start-color: var(--semantic-color-text-positive);
+}
+.curve[data-color="3"] {
+	stroke: var(--semantic-color-text-primary);
+}
+.key[data-color="3"] {
+	border-block-start-color: var(--semantic-color-text-primary);
+}
+.readout {
+	overflow-wrap: anywhere;
+}
+
+@media (forced-colors: active) {
+	.preview {
+		opacity: 1;
+		border: var(--semantic-dimension-border-width-small) solid Highlight;
+		background: none;
+	}
+	.curve[data-color],
+	.event,
+	.threshold,
+	.curve[data-offset] {
+		stroke: CanvasText;
+	}
+	.band,
+	.selected {
+		stroke: Highlight;
+		fill: none;
+	}
+}

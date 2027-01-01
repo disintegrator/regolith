@@ -1,0 +1,100 @@
+namespace strata
+
+/// First timestamp >= target. Called for both ends of a half-open range.
+@export("bound")
+pub fn bound(times: [f64], target: f64) -> u32 {
+    times.partition_point { t => t < target }.to_u32()
+}
+
+@export("nearest")
+pub fn nearest(times: [f64], target: f64) -> i32 {
+    if times.is_empty() { return -1 }
+    let i = bound(times, target).to_u64()
+    if i == 0 { return 0 }
+    if i == times.len() || target - times[i - 1] <= times[i] - target {
+        return (i - 1).to_i32()
+    }
+    i.to_i32()
+}
+
+/// Return original span indices, including instant events starting in the window.
+@export("intervals")
+pub fn intervals(starts: [f64], ends: [f64], left: f64, right: f64, mut out: [i32]) -> u32 {
+    let n: u64 = 0
+    for i in 0..starts.len() {
+        if starts[i] < right && (ends[i] > left || starts[i] >= left) {
+            out[n] = i.to_i32()
+            n += 1
+        }
+    }
+    n.to_u32()
+}
+
+test "time boundaries" {
+    let times: Vec<f64> = [5.0, 10.0, 10.0, 20.0]
+    assert bound(times, 10.0) == 1
+    assert nearest(times, 7.5) == 0
+    assert nearest(times, 100.0) == 3
+    let ends: Vec<f64> = [10.0, 10.0, 30.0, 25.0]
+    let out: Vec<i32> = Vec.filled(4, 0)
+    assert intervals(times, ends, 10.0, 20.0, mut out) == 2
+    assert out[0] == 1 && out[1] == 2
+}
+
+/// Reduce each uninterrupted pixel bucket to its endpoints and extrema.
+/// Every output consumes a distinct input index, even the gap markers.
+@export("extrema")
+pub fn extrema(times: [f64], values: [f64], left: f64, right: f64, width: f64, mut out: [i32]) -> u32 {
+    let i = bound(times, left).to_u64()
+    let stop = bound(times, right).to_u64()
+    let n: u64 = 0
+    let gap = false
+    while i < stop {
+        if !values[i].is_finite() {
+            gap = n > 0
+            i += 1
+            continue
+        }
+        if gap {
+            out[n] = -1
+            n += 1
+            gap = false
+        }
+        let first = i
+        let low = i
+        let high = i
+        let pixel = ((times[i] - left) / (right - left) * width).floor()
+        i += 1
+        while i < stop && values[i].is_finite() && ((times[i] - left) / (right - left) * width).floor() == pixel {
+            if values[i] < values[low] { low = i }
+            if values[i] > values[high] { high = i }
+            i += 1
+        }
+        out[n] = first.to_i32()
+        n += 1
+        let a = std.num.min(low, high)
+        let b = std.num.max(low, high)
+        if a > first {
+            out[n] = a.to_i32()
+            n += 1
+        }
+        if b > a {
+            out[n] = b.to_i32()
+            n += 1
+        }
+        if i - 1 > b {
+            out[n] = (i - 1).to_i32()
+            n += 1
+        }
+    }
+    n.to_u32()
+}
+
+test "gap between extrema" {
+    let times: Vec<f64> = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let values: Vec<f64> = [2.0, 8.0, 3.0, 1.0, 2.0, std.f64.NAN, 2.0]
+    let out: Vec<i32> = Vec.filled(7, 0)
+    assert extrema(times, values, 0.0, 7.0, 1.0, mut out) == 6
+    assert out[0] == 0 && out[1] == 1 && out[2] == 3 && out[3] == 4
+    assert out[4] == -1 && out[5] == 6
+}

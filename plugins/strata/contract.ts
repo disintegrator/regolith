@@ -1,0 +1,133 @@
+import {
+	arr,
+	bool,
+	editor,
+	type IdOf,
+	int,
+	method,
+	nullable,
+	obj,
+	opt,
+	participant,
+	SessionId,
+	type Static,
+	str,
+	viewer,
+} from "@earendil-works/pi-roam/v1";
+import { messages } from "./messages.ts";
+import {
+	Capture,
+	Definition,
+	Frames,
+	Interval,
+	Key,
+	Manifest,
+	Mark,
+	Note,
+	Publication,
+	Review,
+	SupplyGeneration,
+} from "./model.ts";
+import { strataPlugin } from "./plugin.ts";
+
+export const BoardView = strataPlugin.view("board");
+export const OnCapture = obj({ capture: Key });
+export const AddMark = obj({ capture: Key, mark: Mark, request: Key });
+export const OpenThread = obj({ capture: Key, anchor: Key, text: Note, request: Key });
+export const Ask = obj({
+	capture: Key,
+	thread: Key,
+	comment: opt(Key),
+	session: SessionId,
+	request: Key,
+	refresh: opt(bool()),
+});
+export type Ask = Static<typeof Ask>;
+export const MayAnswer = obj({ capture: Key, anchor: Key, thread: Key, comment: opt(Key), question: Key });
+export type MayAnswer = Static<typeof MayAnswer>;
+export const Reply = obj({
+	question: opt(Key),
+	capture: Key,
+	thread: Key,
+	text: Note,
+	request: Key,
+	citations: opt(arr(Key, { max: 12 })),
+});
+export const Resolve = obj({ capture: Key, thread: Key, resolved: bool() });
+export const Pin = obj({ capture: Key, pinned: bool() });
+export const Revise = obj({ base: int({ min: 1 }), definition: Definition });
+export const Revision = obj({ applied: bool(), revision: int({ min: 1 }), definition: Definition });
+export const Receipt = obj({ id: Key });
+export const Supply = obj({
+	base: int({ min: 1 }),
+	supplyGeneration: SupplyGeneration,
+	frames: Frames,
+	marks: opt(arr(Mark, { max: 32 })),
+	request: Key,
+});
+export type Supply = Static<typeof Supply>;
+
+// A template starts with no evidence or notes. Omitting both opens the built-in example.
+export const Make = obj({ publication: opt(Publication), template: opt(Definition) });
+export type Make = Static<typeof Make>;
+/** base always guards the current board. original instead of overrides repeats an exact frozen recipe. */
+export const LiveInput = obj({
+	base: int({ min: 1 }),
+	service: opt(Key),
+	region: opt(Key),
+	known: opt(Key),
+	window: opt(Interval),
+	original: opt(Key),
+});
+export type LiveInput = Static<typeof LiveInput>;
+/** Temporary version only. Null means the reader already has this exact version. */
+export const Poll = obj({ id: Key, snapshot: nullable(Capture) });
+export type Poll = Static<typeof Poll>;
+export const Freeze = obj({ id: Key, mark: opt(Mark), request: Key });
+export type Freeze = Static<typeof Freeze>;
+export const Frozen = obj({ id: Key, anchor: opt(Key) });
+export type Frozen = Static<typeof Frozen>;
+
+/** A board is content in any workspace. Access to evidence comes from the board, never a source grant or a link. */
+export const BoardKind = strataPlugin.thing("board", {
+	version: 1,
+	make: { atLeast: editor },
+	// + New opens an explicitly synthetic example. A worker can instead supply its own bounded publication.
+	input: Make,
+	state: { manifest: Manifest },
+	methods: {
+		poll: method(LiveInput, Poll),
+		freeze: method(Freeze, Frozen),
+		capture: method(OnCapture, nullable(Capture)),
+		review: method(OnCapture, nullable(Review)),
+		mark: method(AddMark, Receipt),
+		comment: method(OpenThread, Receipt),
+		// Register a request, not a send. Only a confirmed native submission can put it into a conversation.
+		ask: method(Ask, Receipt),
+		mayAnswer: method(MayAnswer, bool()),
+		reply: method(Reply, Receipt),
+		resolve: method(Resolve),
+		pin: method(Pin),
+		revise: method(Revise, Revision),
+		/** Append supplied evidence against the current unbound definition. Never executes a source. */
+		supply: method(Supply, Receipt),
+		/** Explicitly re-run the current fixed template, into a new capture. Never run on an evidence read. */
+		rerun: method(obj({ base: int({ min: 1 }) }), Receipt),
+	},
+	ticks: {
+		askAgent: { label: messages.message("tickAsk"), for: "people", gives: ["discuss", "ask"], atLeast: participant },
+		read: { label: messages.message("tickRead"), gives: ["manifest", "capture", "review", "poll"], atLeast: viewer },
+		discuss: {
+			label: messages.message("tickDiscuss"),
+			gives: ["read", "freeze", "mark", "comment", "mayAnswer", "reply", "resolve"],
+			atLeast: participant,
+		},
+		edit: {
+			label: messages.message("tickEdit"),
+			gives: ["discuss", "pin", "revise", "rerun", "supply"],
+			atLeast: editor,
+		},
+	},
+});
+export type BoardId = IdOf<typeof BoardKind>;
+export const BoardId = str<BoardId>();
