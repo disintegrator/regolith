@@ -50,10 +50,11 @@ interface Listing {
 	pending: Writable<string | null>;
 	live: () => boolean;
 }
+type Answer = Values | "tool" | "reply" | null;
 interface Dispatch {
 	stage: "queued" | "claimed" | "validated" | "finished";
 	verify: Effect.Effect<number, RoamError>;
-	answer: PromiseWithResolvers<Values | null>;
+	answer: PromiseWithResolvers<Answer>;
 }
 interface Ticket {
 	listing: Listing;
@@ -224,6 +225,23 @@ export function serveMcp(
 				dispatch.stage = next;
 				return { ticket, dispatch };
 			});
+			async function finish(id: string, values: Answer, incarnation: string) {
+				const ticket = tickets.get(id);
+				const dispatch = ticket?.dispatch;
+				if (
+					!ticket ||
+					!dispatch ||
+					ticket.listing !== reported ||
+					ticket.listing.incarnation !== incarnation ||
+					!present(incarnation) ||
+					dispatch.stage === "finished" ||
+					(values && dispatch.stage !== "validated")
+				)
+					throw mcpUnavailable().cause;
+				dispatch.stage = "finished";
+				dispatch.answer.resolve(Array.isArray(values) ? [...values] : values);
+				return null;
+			}
 			return {
 				allowed: constant(allowed ? mcpSelector(allowed, session) : null),
 				missing: self.derive([missing], ([v]) => v),
@@ -265,26 +283,12 @@ export function serveMcp(
 						),
 						ctx,
 					),
-				finish: async ({ id, values }, ctx) => {
-					const ticket = tickets.get(id);
-					const dispatch = ticket?.dispatch;
-					if (
-						!ticket ||
-						!dispatch ||
-						ticket.listing !== reported ||
-						ticket.listing.incarnation !== ctx.incarnation ||
-						!present(ctx.incarnation) ||
-						dispatch.stage === "finished" ||
-						(values && dispatch.stage !== "validated")
-					)
-						throw mcpUnavailable().cause;
-					dispatch.stage = "finished";
-					dispatch.answer.resolve(values && [...values]);
-					return null;
-				},
+				finish: ({ id, values }, ctx) => finish(id, values, ctx.incarnation),
+				fail: ({ id, reason }, ctx) => finish(id, reason, ctx.incarnation),
 			};
 		},
 		{
+			accepts: { 1: {} },
 			admit: ({ session }, principal) =>
 				constant(
 					principal.kind === "worker" && principal.session === session ? allow({}) : deny("strata: worker only"),
@@ -384,18 +388,22 @@ export function serveMcp(
 			yield* check;
 			const { pending } = ticket.listing;
 			if (pending.value !== null) return yield* mcpUnavailable();
-			const answer = Promise.withResolvers<Values | null>();
+			const answer = Promise.withResolvers<Answer>();
 			ticket.dispatch = { stage: "queued", verify: check, answer };
 			pending.set(ticket.plan.id);
 			const values = yield* Effect.promise(() => answer.promise);
-			if (!values || !values.some((v) => v !== null)) return yield* mcpUnavailable();
+			if (!values) return yield* mcpUnavailable();
+			// A reason can also reveal something about the source. Recheck before returning it.
 			const now = yield* check;
+			if (typeof values === "string" || !values.some((v) => v !== null)) {
+				const key = values === "tool" ? "mcpTool" : values === "reply" ? "mcpReply" : "mcpNoData";
+				return yield* refusal("strata: session preview failed", { message: messages.message(key) });
+			}
 			ticket.stage = "delivered";
 			end(ticket);
 			return { snapshot: snapshot(ticket.plan, values, now) };
 		}).pipe(
-			Effect.timeout(mcpLimits.timeoutMs),
-			Effect.mapError(mcpUnavailable),
+			Effect.timeoutOrElse({ duration: mcpLimits.timeoutMs, orElse: mcpUnavailable }),
 			Effect.onError(() => Effect.sync(() => remove(ticket))),
 		);
 	});

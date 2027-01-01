@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
 	BACKGROUND_CONTEXT as context,
 	type Context,
+	isChordError,
 	type Reference,
 	type ThingId,
 	until,
@@ -32,7 +33,7 @@ import {
 import { pluginRepository } from "../../../shared/testing.ts";
 import { BoardKind, type BoardId } from "../contract.ts";
 import { McpChannel } from "../source/mcp-channel.ts";
-import { database, counts, fixture, now, response, tool } from "./mcp-fixture.ts";
+import { database, counts, fixture, now, response, rpcFailure, tool } from "./mcp-fixture.ts";
 
 const repository = await pluginRepository("strata");
 const dir = await mkdtemp(join(tmpdir(), "strata-mcp-"));
@@ -217,6 +218,39 @@ it("sends exactly one fixed call through the worker only after approval; the pro
 		assert.deepEqual(ref.manifest!.value, initial);
 		assert.equal(worker.sections().size, 0);
 	});
+});
+
+it("accepts top-level MCP _meta but never returns or saves it, even on replay", async () => {
+	const count = local.calls.length;
+	const { reply } = local.behavior;
+	try {
+		local.behavior.reply = async () => ({
+			...response(),
+			_meta: { "fixture.invalid/private": { note: "private-marker" } },
+		});
+		await onBoard(async (ref, ctx) => {
+			const initial = ref.manifest!.value;
+			const plan = await prepare(ref, ctx);
+			const approve = () => ref.approveMcp!({ plan }, ctx);
+			const result = await approve();
+			assert.deepEqual(Object.keys(result), ["snapshot"]);
+			assert.deepEqual(
+				result.snapshot.frames.series[0]!.samples.map((sample) => sample.value),
+				counts,
+			);
+			assert.doesNotMatch(
+				JSON.stringify(result),
+				/_meta|fixture\.invalid|private-marker|metrics_explorer_url|JSON_DATA/,
+			);
+			await assert.rejects(approve());
+			await assert.rejects(ref.freeze!({ id: result.snapshot.id, request: "private-meta" }, ctx));
+			assert.equal(await ref.capture!({ capture: result.snapshot.id }, ctx), null);
+			assert.deepEqual(ref.manifest!.value, initial);
+		});
+	} finally {
+		local.behavior.reply = reply;
+	}
+	assert.equal(local.calls.length, count + 1);
 });
 
 it("rejects another person, denied, expired, edited and stale approvals without dispatch", async () => {
@@ -416,30 +450,40 @@ it("invalidates approval across reconnection and incompatible tool listings", as
 	assert.equal(local.calls.length, count);
 });
 
-it("rejects an error envelope without forwarding the private response or retrying", async () => {
-	const count = local.calls.length;
-	const { reply } = local.behavior;
-	try {
-		local.behavior.reply = async () => ({
-			isError: true,
-			content: [{ type: "text", text: "private fixture diagnostic" }],
-		});
-		await onBoard(async (ref, ctx) => {
-			await ready(ref, ctx);
-			const plan = await prepare(ref, ctx);
-			await assert.rejects(ref.approveMcp!({ plan }, ctx), (error) => {
-				assert.doesNotMatch(String(error), /private fixture diagnostic/);
-				assert.match(String(error), /session preview unavailable|mcpUnavailable/);
-				return true;
+for (const [label, key, payload] of [
+	["tool error", "mcpTool", { isError: true, content: [{ type: "text", text: "private fixture diagnostic" }] }],
+	["RPC rejection", "mcpTool", rpcFailure],
+	["malformed response", "mcpReply", { content: [{ type: "text", text: "private fixture diagnostic" }] }],
+	["no data", "mcpNoData", response(counts.map(() => null))],
+] as const) {
+	it(`reports only the fixed ${label} reason, without replay`, async () => {
+		const count = local.calls.length;
+		const { reply } = local.behavior;
+		try {
+			local.behavior.reply = async () => payload;
+			await onBoard(async (ref, ctx) => {
+				await ready(ref, ctx);
+				const before = ref.manifest!.value;
+				const plan = await prepare(ref, ctx);
+				await assert.rejects(ref.approveMcp!({ plan }, ctx), (error) => {
+					assert.ok(isChordError(error, "invalid"));
+					assert.doesNotMatch(
+						`${String(error)} ${JSON.stringify(error)}`,
+						/private fixture diagnostic|metrics_explorer_url|fixture-project|JSON_DATA/,
+					);
+					assert.deepEqual(error.details, { message: { namespace: "regolith.strata", key, params: [] } });
+					return true;
+				});
+				await assert.rejects(ref.approveMcp!({ plan }, ctx));
+				assert.equal(await ref.mcpCurrent!({ id: plan.id }, ctx), false);
+				assert.deepEqual(ref.manifest!.value, before);
 			});
-			await assert.rejects(ref.approveMcp!({ plan }, ctx));
-			assert.equal(await ref.mcpCurrent!({ id: plan.id }, ctx), false);
-		});
-		assert.equal(local.calls.length, count + 1);
-	} finally {
-		local.behavior.reply = reply;
-	}
-});
+			assert.equal(local.calls.length, count + 1);
+		} finally {
+			local.behavior.reply = reply;
+		}
+	});
+}
 
 it("does not wake an offline worker, dispatch a pending plan or prompt a model", async () => {
 	const count = local.calls.length;

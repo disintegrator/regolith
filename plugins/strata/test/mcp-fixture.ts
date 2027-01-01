@@ -34,10 +34,11 @@ const rpc = Schema.decodeUnknownSync(
 		params: Schema.optionalKey(Schema.Unknown),
 	}),
 );
-export function response() {
+export const rpcFailure = Symbol("RPC failure");
+export function response(samples = counts) {
 	const metric = {
 		expression: datadogQuery(database),
-		values: counts.map(String).join(","),
+		values: samples.map(String).join(","),
 		start_time: new Date(now - 900000).toISOString(),
 		interval_ms: 60000,
 		point_count: 15,
@@ -83,7 +84,16 @@ export async function fixture() {
 					if (id === undefined) throw new Error("Missing request ID");
 					pending.set(id, cancelled.resolve);
 					try {
-						return void answer(await behavior.reply(cancelled.promise));
+						const result = await behavior.reply(cancelled.promise);
+						if (result === rpcFailure)
+							return void res.writeHead(200, { "content-type": "application/json" }).end(
+								JSON.stringify({
+									jsonrpc: "2.0",
+									id,
+									error: { code: -32000, message: "private fixture diagnostic" },
+								}),
+							);
+						return void answer(result);
 					} finally {
 						pending.delete(id);
 					}

@@ -1,9 +1,10 @@
 // Only the board's session can offer this preview. The page never opens a worker or holds an MCP server.
 import { Button, Stack } from "@earendil-works/elanor-react";
-import { sessionOf, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import { isChordError, sessionOf, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	locatedThing,
+	messageOf,
 	type Owned,
 	PageConnection,
 	SheetFrame,
@@ -17,6 +18,7 @@ import {
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { Props } from "./board-view.tsx";
 import type { McpPlan } from "./contract.ts";
+import { messages } from "./messages.ts";
 import { mcpMessages } from "./mcp-messages.ts";
 import { ChooseSource, type Details, QueryReview, type Source } from "./mcp-sheet.tsx";
 import type { Capture } from "./model.ts";
@@ -35,7 +37,15 @@ type Launch = {
 	hold?: () => void;
 };
 type Place = { home: string; sessionPath: string; boardName: string };
-type Notice = "disabled" | "empty" | "cancelled" | "unavailable" | "lost" | "expired" | "failed";
+// Never render a remote error or its parameters. Only recognize these private refusal keys.
+function recognized(key: string) {
+	return key === "mcpReply" || key === "mcpTool" || key === "mcpNoData";
+}
+function failure(error: unknown) {
+	const message = isChordError(error, "invalid") ? messageOf(error) : undefined;
+	return message?.namespace === messages.namespace && recognized(message.key) ? message.key : "failed";
+}
+type Notice = ReturnType<typeof failure> | "disabled" | "empty" | "cancelled" | "unavailable" | "lost" | "expired";
 type Step =
 	| Details
 	| { kind: "choose"; sources: Source[] }
@@ -122,6 +132,7 @@ function Launcher(props: Launch & Place) {
 	const { access, hold, sessionPath, boardName, base } = props;
 	const { t } = useMessages(mcpMessages);
 	const common = useMessages(onceMessages);
+	const server = useMessages(messages);
 	const connection = useRegistry(PageConnection);
 	const online = connection === undefined || connection === "connected";
 	const sheet = useSheet();
@@ -219,10 +230,17 @@ function Launcher(props: Launch & Place) {
 		const { signal } = visit.controller;
 		body.current?.focus();
 		setStep({ kind: "pending", text: "reading" });
-		const reply = await call((ctx) => access.approveMcp({ plan }, withAbortSignal(signal, ctx)));
+		const reply = await call(async (ctx) => {
+			try {
+				return await access.approveMcp({ plan }, withAbortSignal(signal, ctx));
+			} catch (error) {
+				return failure(error);
+			}
+		});
 		if (signal.aborted) return;
 		if (Date.now() >= plan.expiresAt) return finish("expired");
 		if (reply.kind === "failed") return finish("failed");
+		if (typeof reply.value === "string") return finish(reply.value);
 		const { snapshot } = reply.value;
 		const samples = readings(plan, snapshot);
 		if (!samples) return finish("failed");
@@ -238,7 +256,7 @@ function Launcher(props: Launch & Place) {
 					<Stack ref={body} tabIndex={-1} className={styles.sheet} gap="medium">
 						{step.kind === "pending" || step.kind === "ended" ? (
 							<>
-								<p role="status">{t(step.text)}</p>
+								<p role="status">{recognized(step.text) ? server.t(step.text) : t(step.text)}</p>
 								{step.text === "reading" ? (
 									<Button onClick={() => finish("cancelled")}>{common.t("cancel")}</Button>
 								) : (

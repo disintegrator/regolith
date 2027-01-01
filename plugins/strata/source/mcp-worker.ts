@@ -17,6 +17,7 @@ import { WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import { getThingWith, HeldThings, type HeldThing, type Holding } from "@earendil-works/pi-roam/v1/worker/harness";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { fromRoam, refusal, runRoam } from "../../../shared/roam.ts";
 import { valuesOf } from "../../../shared/watching.ts";
@@ -124,6 +125,7 @@ function request(plan: McpPlan) {
 	return { tool: datadogTool, arguments: args };
 }
 
+const toolError = Schema.is(Schema.Struct({ isError: Schema.Literal(true) }));
 const read = Effect.fnUntraced(function* (
 	bridge: Bridge,
 	ctx: Ctx<PiRoamPrincipal>,
@@ -160,17 +162,19 @@ const read = Effect.fnUntraced(function* (
 		const reply = yield* fromRoam((call) => {
 			if (!live()) throw unavailable().cause;
 			return entry.source.call(args, call);
-		});
+		}).pipe(Effect.result);
 		if (!live()) return yield* unavailable();
-		// Chord has already received the entire MCP result. Bound and validate the
-		// whole envelope before allowing only its decoded values back to the server.
+		// Only send a fixed reason, never a remote diagnostic or the rejected body.
+		if (reply._tag === "Failure" || toolError(reply.success))
+			return yield* fromRoam((call) => channel.fail({ id, reason: "tool" }, call));
+		// Chord has already buffered the envelope. Validate it before forwarding any values.
 		const values = yield* Effect.try({
-			try: () => parseDatadogResponse(reply, plan.window, plan.database),
+			try: () => parseDatadogResponse(reply.success, plan.window, plan.database),
 			catch: unavailable,
-		});
+		}).pipe(Effect.orElseSucceed(() => null));
 		yield* fromRoam((call) => {
 			if (!live()) throw unavailable().cause;
-			return channel.finish({ id, values }, call);
+			return values ? channel.finish({ id, values }, call) : channel.fail({ id, reason: "reply" }, call);
 		});
 	});
 	const withdrawn = (watch: NativeWatchable<unknown>) =>

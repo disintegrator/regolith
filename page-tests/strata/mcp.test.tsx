@@ -1,7 +1,7 @@
 // roam-test: server page-tests/strata/server.ts
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { epochOf, sessionOf, type SessionId } from "@earendil-works/pi-roam/v1";
+import { epochOf, invalid, sessionOf, type SessionId } from "@earendil-works/pi-roam/v1";
 import { Mentions } from "@earendil-works/pi-roam/v1/mentions";
 import { AgentConversation, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { componentPage, type ComponentPage } from "@earendil-works/pi-roam/v1/testing/component";
@@ -10,6 +10,7 @@ import { waitFor, within } from "@testing-library/dom";
 import { BOARD_READ } from "../../plugins/strata/board-view.tsx";
 import { type BoardId, BoardKind, BoardView, type McpPlan } from "../../plugins/strata/contract.ts";
 import { type McpCalls, McpPreview } from "../../plugins/strata/mcp-view.tsx";
+import { messages } from "../../plugins/strata/messages.ts";
 import type { Capture } from "../../plugins/strata/model.ts";
 import { strataPlugin } from "../../plugins/strata/plugin.ts";
 import facet from "../../plugins/strata/web.tsx";
@@ -373,17 +374,64 @@ it("never offers an expired plan", async () => {
 	assert.ok(!page.screen.queryByRole("checkbox"));
 });
 
-it("never presents an error payload or suggests repeating an uncertain call", async () => {
-	const { page, state } = await fixture();
-	state.answer = async () => {
-		throw new Error("fixture-error-not-for-display");
-	};
-	await page.user.click(await consent(page));
-	await page.screen.findByText(/No verified result.*Strata won’t repeat/);
-	assert.ok(!document.body.textContent!.includes("fixture-error-not-for-display"));
-	assert.ok(!page.screen.queryByRole("button", { name: /retry|run once/i }));
-	assert.equal(state.approved.length, 1);
-});
+const diagnostic = "fixture-error-not-for-display";
+const unknownFailure = {
+	en: "No verified result. The query may already have run. Strata won’t repeat it.",
+	de: "Kein bestätigtes Ergebnis. Die Abfrage wurde möglicherweise ausgeführt. Strata wiederholt sie nicht.",
+};
+for (const { reason, error, en, de } of [
+	{
+		reason: "an invalid reply",
+		error: invalid("args", diagnostic, { message: messages.message("mcpReply") }),
+		en: "The reply did not match the expected format or time window.",
+		de: "Die Antwort entsprach nicht dem erwarteten Format oder Zeitfenster.",
+	},
+	{
+		reason: "a failed tool call",
+		error: invalid("args", diagnostic, { message: messages.message("mcpTool") }),
+		en: "The Datadog tool call failed.",
+		de: "Der Datadog-Toolaufruf ist fehlgeschlagen.",
+	},
+	{
+		reason: "a window with no counts",
+		error: invalid("args", diagnostic, { message: messages.message("mcpNoData") }),
+		en: "Datadog returned no counts for this time window.",
+		de: "Datadog hat für dieses Zeitfenster keine Zählwerte geliefert.",
+	},
+	{ reason: "a raw error", error: new Error(diagnostic), ...unknownFailure },
+	{
+		reason: "an unrelated Strata refusal",
+		error: invalid("args", diagnostic, { message: messages.message("busy") }),
+		...unknownFailure,
+	},
+	{
+		reason: "a matching key from another catalog",
+		error: invalid("args", diagnostic, { message: { ...messages.message("mcpTool"), namespace: "other" } }),
+		...unknownFailure,
+	},
+]) {
+	it(`shows only the safe localized notice for ${reason}, without retrying`, async () => {
+		const { page, state, plan } = await fixture();
+		state.answer = async () => {
+			throw error;
+		};
+		await page.user.click(await consent(page));
+		const expectNotice = async (text: string) => {
+			await page.screen.findByText(text, { selector: '[role="status"]' });
+			assert.ok(!document.body.textContent!.includes(diagnostic));
+			assert.ok(!document.body.textContent!.includes(database));
+			assert.ok(!page.screen.queryByRole("table"));
+			assert.ok(!page.screen.queryByRole("button", { name: /retry|run once|wiederholen|einmal über/i }));
+		};
+		await expectNotice(en);
+		page.setLanguage("de");
+		await expectNotice(de);
+		await press(page, "Vorschau schließen");
+		await page.loaded();
+		assert.deepEqual(state.revoked, [plan.id]);
+		assert.deepEqual(state.approved, [plan]);
+	});
+}
 
 it("wraps the exact source, query and counts in a German phone review", async () => {
 	const { page } = await fixture("phone");

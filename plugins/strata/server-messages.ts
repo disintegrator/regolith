@@ -1,4 +1,7 @@
 export const en = {
+	mcpReply: "The reply did not match the expected format or time window.",
+	mcpTool: "The Datadog tool call failed.",
+	mcpNoData: "Datadog returned no counts for this time window.",
 	mcpUnavailable:
 		"The private session preview is unavailable. Check the session, source and permissions before starting a new preview.",
 	tickPilot:
@@ -25,6 +28,9 @@ export const en = {
 	noAuthor: "Only people and session agents can add to a discussion.",
 };
 export const de = {
+	mcpReply: "Die Antwort entsprach nicht dem erwarteten Format oder Zeitfenster.",
+	mcpTool: "Der Datadog-Toolaufruf ist fehlgeschlagen.",
+	mcpNoData: "Datadog hat für dieses Zeitfenster keine Zählwerte geliefert.",
 	mcpUnavailable:
 		"Die private Sitzungsvorschau ist nicht verfügbar. Prüfe Sitzung, Quelle und Berechtigungen vor einem neuen Versuch.",
 	tickPilot: "Synthetische Zählwerte ansehen und bestätigt teilen oder eine separat autorisierte Quelle privat prüfen",

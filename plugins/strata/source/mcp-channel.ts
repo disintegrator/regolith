@@ -1,6 +1,6 @@
 // The running worker holds this server object. No server or page ever opens the worker.
 import { createHash } from "node:crypto";
-import { arr, bool, int, method, nullable, obj, Server, SessionId } from "@earendil-works/pi-roam/v1";
+import { arr, bool, evolve, oneOf, int, method, nullable, obj, Server, SessionId } from "@earendil-works/pi-roam/v1";
 import { McpPlan, Receipt } from "../contract.ts";
 import { Key } from "../model.ts";
 import { strataPlugin } from "../plugin.ts";
@@ -16,7 +16,7 @@ const values = arr(nullable(int({ min: 0, max: Number.MAX_SAFE_INTEGER })), {
 	min: mcpLimits.buckets,
 	max: mcpLimits.buckets,
 });
-export const McpChannel = strataPlugin.remote("mcp-channel", {
+export const McpChannelV1 = strataPlugin.remote("mcp-channel", {
 	version: 1,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
@@ -29,3 +29,6 @@ export const McpChannel = strataPlugin.remote("mcp-channel", {
 		finish: method(obj({ id: Key, values: nullable(values) })),
 	},
 });
+export const McpChannel = evolve(McpChannelV1, (e) =>
+	e.addMembers({ methods: { fail: method(obj({ id: Key, reason: oneOf("reply", "tool") })) } }),
+);
