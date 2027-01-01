@@ -115,6 +115,23 @@ for (const role of ["viewer", "none"] as const) {
 	);
 }
 
+it("refuses a send before contacting a worker if the retry ID cannot be persisted", async () => {
+	const { page, field, send } = await open();
+	const setItem = Storage.prototype.setItem;
+	try {
+		Storage.prototype.setItem = function (key, value) {
+			if (key.includes("regolith.strata.pending-ask")) throw new DOMException("Storage denied", "SecurityError");
+			return setItem.call(this, key, value);
+		};
+		await page.user.click(send);
+		await page.screen.findByText(/Can’t save the retry ID/);
+		assert.equal(field.value, "Private detail");
+		assert.ok(!page.calls.log.some((c) => ["check", "comment", "ask", "submit"].includes(c.method)));
+	} finally {
+		Storage.prototype.setItem = setItem;
+	}
+});
+
 it("previews and retries a native delivery with stable IDs and no raw evidence in the transcript", async () => {
 	const { page, send, button, field } = await open("refresh");
 	const first = page.calls.hold(AgentConversation, "submit");
@@ -131,6 +148,8 @@ it("previews and retries a native delivery with stable IDs and no raw evidence i
 	await page.user.click(document.querySelector<HTMLElement>('[data-strata-ask=""]')!);
 	await page.user.click(await page.screen.findByText("Choose a session"));
 	await page.user.click(await page.screen.findByText(/Question desk/));
+	// The saved refresh ID does not apply to the default answer-only request.
+	await page.screen.findByRole("button", { name: "Send request" });
 	await page.user.click(await page.screen.findByText("Request an updated snapshot"));
 	const retry = await page.screen.findByRole("button", { name: "Retry same request" });
 	assert.ok(retry.hasAttribute("disabled") || retry.getAttribute("aria-disabled") === "true");
@@ -172,4 +191,33 @@ it("targets an existing comment without posting it again and removes Ask when re
 	await page.user.click(document.querySelector<HTMLElement>("[data-strata-resolve]")!);
 	await page.screen.findByRole("button", { name: "Reopen" });
 	assert.ok(!document.querySelector("[data-strata-thread] [data-strata-ask]"));
+});
+
+it("does not reuse a draft invitation or its confirmation for another recipient", async () => {
+	const { page, send } = await open();
+	page.calls.refuse(AgentConversation, "submit", new Error("Unconfirmed delivery"));
+	await page.user.click(send);
+	await page.screen.findByText(/Delivery not confirmed/);
+	const second = await page.things.makeWorkspace({
+		workspace: page.team,
+		kind: SessionWorkspace.name,
+		name: "Another recipient",
+		by: { kind: "person", person: page.person },
+		input: { model: null, location: null },
+	});
+	await page.user.click(document.querySelector<HTMLElement>("[data-strata-ask-destination]")!);
+	await page.user.click(await page.screen.findByText(/Another recipient/));
+	const next = await page.screen.findByRole("button", { name: "Send request" });
+	assert.ok(next.hasAttribute("disabled") || next.getAttribute("aria-disabled") === "true");
+	await page.user.click(await page.screen.findByText("I checked the session, audience and evidence."));
+	page.calls.refuse(AgentConversation, "submit", new Error("Second failure"));
+	await page.user.click(next);
+	await page.screen.findByText(/Second failure/);
+	const asks = page.calls.log
+		.filter((c) => c.method === "ask")
+		.map((c) => c.args[0] as { request: string; thread: string; session: string });
+	assert.equal(asks.length, 2);
+	assert.equal(asks[0].thread, asks[1].thread);
+	assert.equal(asks[1].session, second);
+	assert.notEqual(asks[0].request, asks[1].request);
 });

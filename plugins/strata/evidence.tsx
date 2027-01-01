@@ -21,7 +21,7 @@ import { AskAgent } from "./ask-agent.tsx";
 import type { Scene } from "./board-view.tsx";
 import styles from "./board.module.css";
 import { BoardView } from "./contract.ts";
-import { duration, instant, period, sceneTarget } from "./inspection.ts";
+import { compactFocus, duration, instant, period, sceneTarget } from "./inspection.ts";
 import { evidenceMention } from "./mention.ts";
 import { type Anchor, type Author, type Capture, Key, type Panel, type Selection, type Thread } from "./model.ts";
 import { strataPlugin } from "./plugin.ts";
@@ -190,7 +190,8 @@ const notes = plugin(strataPlugin.name).pageSlot<string>("notes", {
 
 export function Tray({ scene }: { scene: Scene }) {
 	const { t } = useMessages(viewMessages);
-	const { capture, review, focus, held, active } = scene;
+	const { capture, review, held, active } = scene;
+	const focus = compactFocus(scene.focus, capture.frames.spans);
 	const [expanded, setExpanded] = useState(false);
 	const phone = useNarrowViewport();
 	const sheet = useSheet();
@@ -223,13 +224,11 @@ export function Tray({ scene }: { scene: Scene }) {
 	}, [received, scene]);
 	const save = async (includeNote: boolean) => {
 		if (!discuss || !selected || oversized || (includeNote && !note.trim())) return;
-		const evidence = includeNote ? { focus, note: note.trim() } : { focus };
+		const evidence = { capture: capture.id, mark: includeNote ? { focus, note: note.trim() } : { focus } };
 		const key = JSON.stringify(evidence);
 		if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
 		const attempt = request.current.id;
-		const result = await mark.run((ctx) =>
-			discuss.mark({ capture: capture.id, mark: evidence, request: attempt }, ctx),
-		);
+		const result = await mark.run((ctx) => discuss.mark({ ...evidence, request: attempt }, ctx));
 		if (result.kind === "done") {
 			if (includeNote && noteSlot.read() === note) noteSlot.remove();
 			if (sheet.isOpen("evidence")) sheet.close();
@@ -412,6 +411,7 @@ function Discussion({
 	const { capture, review, held } = scene;
 	const discuss = held.can.discuss;
 	const resolve = useAction(discuss);
+	const original = slotOf(useHost(), drafts, `${scene.thing}/${capture.id}/${anchor.id}/`);
 	return (
 		<article
 			className={styles.entry}
@@ -421,7 +421,9 @@ function Discussion({
 		>
 			<div className={styles.line}>
 				{item.resolved && <strong>{t("resolved")}</strong>}
-				{discuss && !item.resolved && <AskAgent scene={scene} anchor={anchor} thread={item} />}
+				{discuss && !item.resolved && (
+					<AskAgent scene={scene} anchor={anchor} thread={item} currentDraft={() => draftRef(original)} />
+				)}
 				{discuss && (
 					<Button
 						hierarchy="tertiary"
@@ -485,6 +487,15 @@ const drafts = plugin(strataPlugin.name).pageSlot<Static<typeof Draft>>("drafts"
 	initial: { text: "", citations: [], request: "" },
 	stored: { schema: Draft, version: 1, evict: "last" },
 });
+
+function draftRef(slot: { read: () => { request: string }; remove: () => void }, request = slot.read().request) {
+	return {
+		request,
+		clear: () => {
+			if (slot.read().request === request) slot.remove();
+		},
+	};
+}
 
 function Editor({ scene, anchor, thread }: { scene: Scene; anchor: Anchor; thread?: string }) {
 	const { t } = useMessages(viewMessages);
@@ -563,17 +574,7 @@ function Editor({ scene, anchor, thread }: { scene: Scene; anchor: Anchor; threa
 					{t(thread ? "reply" : "comment")}
 				</Button>
 				{!thread && (
-					<AskAgent
-						scene={scene}
-						anchor={anchor}
-						draft={{
-							text: draft.text,
-							request: draft.request,
-							clear: () => {
-								if (slot.read().request === draft.request) slot.remove();
-							},
-						}}
-					/>
+					<AskAgent scene={scene} anchor={anchor} draft={{ text: draft.text, ...draftRef(slot, draft.request) }} />
 				)}
 				<ErrorLine text={post.error} />
 			</div>

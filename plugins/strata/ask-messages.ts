@@ -7,6 +7,7 @@ export const askMessages = strataPlugin.messages(
 			destination: "Session",
 			choose: "Choose a session",
 			loading: "Checking access…",
+			storage: "Can’t save the retry ID on this device. No prompt was sent. Allow browser storage before retrying.",
 			none: "No sessions available here.",
 			unavailable: "Can’t confirm the audience or your permission to send there.",
 			denied: "The request is no longer open or the session’s agent can’t access this evidence. No prompt was sent.",
@@ -34,6 +35,8 @@ export const askMessages = strataPlugin.messages(
 			destination: "Sitzung",
 			choose: "Sitzung wählen",
 			loading: "Zugriff wird geprüft…",
+			storage:
+				"Die Anfrage-ID konnte nicht gespeichert werden. Es wurde keine Nachricht gesendet. Bitte erlaube dem Browser das Speichern und versuche es erneut.",
 			none: "Hier sind keine Sitzungen verfügbar.",
 			unavailable: "Empfängerkreis oder Senderecht konnte nicht geprüft werden.",
 			denied:

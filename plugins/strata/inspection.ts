@@ -86,6 +86,18 @@ export function expansion(focus: Focus, spans: Frames["spans"]): string[] {
 	return [...ids];
 }
 
+/** Only compact oversized writes. A restored selection always reveals its ancestors; independent folds still matter. */
+export function compactFocus(focus: Focus, spans: Frames["spans"]): Focus {
+	if (!focus.expanded || focus.expanded.length <= 100) return focus;
+	const { expanded, ...base } = focus;
+	const path = new Set(expansion({ selection: focus.selection, expanded: [] }, spans));
+	const independent = expanded.filter((id) => !path.has(id));
+	const defaults = new Set(openRoots(spans).filter((id) => !path.has(id)));
+	if (independent.length === defaults.size && independent.every((id) => defaults.has(id))) return base;
+	// [] deliberately closes other roots. Never truncate a list that still exceeds the write limit.
+	return { ...base, expanded: independent };
+}
+
 /** Build once per capture; repeated panels use the same lookup. No feed state crosses capture boundaries. */
 export function indexFrames(frames: Frames) {
 	const logs = new LogTail();

@@ -1,7 +1,15 @@
 // Only the signed-in page can submit to a conversation. Nothing in this view runs an agent on a render, a
 // comment, a receipt or a new reply. Choosing a session makes no grant and never changes the board's audience.
 import { Button, Stack, Text } from "@earendil-works/elanor-react";
-import { idOf, PI_WORKSPACE, type SessionId, sessionOf, withAbortSignal, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+	idOf,
+	PI_WORKSPACE,
+	type SessionId,
+	sessionOf,
+	str,
+	withAbortSignal,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { Mentions, type MentionPart } from "@earendil-works/pi-roam/v1/mentions";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
@@ -33,13 +41,14 @@ import { askInstruction, discussProbe, evidenceMention, questionLabel, selection
 import { strataPlugin } from "./plugin.ts";
 import type { Anchor, Thread } from "./model.ts";
 
-type Draft = { text: string; request: string; clear: () => void };
-type Props = { scene: Scene; anchor: Anchor; thread?: Thread; draft?: Draft };
-type Target = { text: string; thread: string; comment: string } | { text: string; draft: Draft };
+type DraftRef = { request: string; clear: () => void };
+type Draft = DraftRef & { text: string };
+type Props = { scene: Scene; anchor: Anchor; thread?: Thread; draft?: Draft; currentDraft?: () => DraftRef };
+type Target = { text: string; thread: string; comment: string; origin?: DraftRef } | { text: string; draft: Draft };
 type Preview = Pick<Props, "scene" | "anchor"> & { target: Target; session: SessionId; path: string };
 
 /** Pin the exact draft or follow-up shown when opening the sheet, not whichever comment is newest at delivery. */
-export function AskAgent({ scene, anchor, thread, draft }: Props) {
+export function AskAgent({ scene, anchor, thread, draft, currentDraft }: Props) {
 	const { t } = useMessages(askMessages);
 	const sheet = useSheet();
 	const [target, setTarget] = useState<Target>();
@@ -47,7 +56,8 @@ export function AskAgent({ scene, anchor, thread, draft }: Props) {
 	if (!scene.meta || !scene.held.can.askAgent || !scene.held.can.discuss || thread?.resolved) return null;
 	const latest = thread?.comments.at(-1);
 	const open = () => {
-		if (thread && latest) setTarget({ thread: thread.id, comment: latest.id, text: latest.text });
+		if (thread && latest)
+			setTarget({ thread: thread.id, comment: latest.id, text: latest.text, origin: currentDraft?.() });
 		else if (draft?.text.trim()) setTarget({ draft, text: draft.text });
 		else return;
 		setSent(false);
@@ -72,15 +82,7 @@ export function AskAgent({ scene, anchor, thread, draft }: Props) {
 							<Button onClick={sheet.close}>{t("close")}</Button>
 						</Stack>
 					) : (
-						<Destination
-							scene={scene}
-							anchor={anchor}
-							target={target}
-							done={() => {
-								setSent(true);
-								if ("draft" in target) target.draft.clear();
-							}}
-						/>
+						<Destination scene={scene} anchor={anchor} target={target} done={() => setSent(true)} />
 					)}
 				</SheetFrame>
 			)}
@@ -110,6 +112,7 @@ function Destination(props: Omit<Preview, "session" | "path"> & Done) {
 			<RowList>
 				<PickRow
 					label={t("destination")}
+					data={{ "data-strata-ask-destination": "" }}
 					options={options}
 					value={selected?.value ?? ""}
 					placeholder={t("choose")}
@@ -173,9 +176,16 @@ function Audience(props: Preview & Done) {
 	);
 }
 
-// Keep only the opaque request across a closed sheet, not confirmation or any authority. A successful
-// delivery ends this attempt; explicitly asking the same question later will get a fresh ID.
-const requests = plugin(strataPlugin.name).pageSlot<string | undefined>("pending-ask", { initial: undefined });
+// Pi scopes stored slots to the signed-in person. Store only a UUID, never the question, conversation
+// content or confirmation. Restoring a pending ID authorizes nothing, even for an identical recipient.
+const requests = plugin(strataPlugin.name).pageSlot<string>("pending-ask", {
+	initial: "",
+	stored: {
+		version: 1,
+		schema: str({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" }),
+		evict: "last",
+	},
+});
 function Confirm({
 	scene,
 	anchor,
@@ -191,29 +201,33 @@ function Confirm({
 	const action = useAction(askAgent);
 	const capture = scene.capture.id;
 	const point = { workspace: scene.workspace, board: scene.thing, capture, anchor: anchor.id };
-	const key = JSON.stringify([
-		scene.thing,
-		capture,
-		anchor.id,
-		"thread" in target ? [target.thread, target.comment] : target.draft.request,
-		session,
-		conversation,
-		refresh,
-	]);
-	const slot = slotOf(host, requests, key);
+	const pending = (identity: string | [string, string]) =>
+		slotOf(
+			host,
+			requests,
+			JSON.stringify([scene.thing, capture, anchor.id, identity, session, conversation, refresh]),
+		);
+	const slot = pending("thread" in target ? [target.thread, target.comment] : target.draft.request);
+	const ready = useSyncExternalStore(slot.subscribe, slot.ready);
 	const pendingRequest = useSyncExternalStore(slot.subscribe, slot.read);
+	const [storageFailed, setStorageFailed] = useState(false);
 	const [confirmed, setConfirmed] = useState(false);
 	const [denied, setDenied] = useState(false);
 	// A change of conversation or audience invalidates the confirmation before another step can send.
 	const controller = useRef<AbortController>(undefined);
 	useLayoutEffect(() => () => controller.current?.abort(), [discuss, askAgent, slot]);
+	if (!ready) return <Text>{t("loading")}</Text>;
 	if (!askAgent || !discuss) return <ErrorLine text={t("unavailable")} />;
 	const send = async () => {
-		if (!confirmed || action.pending || controller.current) return;
-		const { signal } = (controller.current = new AbortController());
+		if (!confirmed || action.pending || controller.current || !slot.ready()) return;
 		setDenied(false);
-		const request = slot.read() ?? crypto.randomUUID();
-		slot.set(request);
+		const request = slot.read() || crypto.randomUUID();
+		if (!slot.set(request)) {
+			setStorageFailed(true);
+			return;
+		}
+		setStorageFailed(false);
+		const { signal } = (controller.current = new AbortController());
 		const result = await action.run(async (context) => {
 			const ctx = withAbortSignal(signal, context);
 			// Even holding either object can start an idle session. Open only on this confirmed click; never on
@@ -250,6 +264,15 @@ function Confirm({
 									(item) => item.id === thread && item.anchor === anchor.id,
 								)?.comments[0]?.id;
 					if (!comment) return false;
+					// A new question can be retried from its saved draft OR from the comment it already posted.
+					// Before registering the invitation, make both routes point to the same request. If a reply to
+					// comment() was lost, the idempotent retry above recovers the original permanent identifiers.
+					const posted = pending([thread, comment]);
+					if (
+						posted !== slot &&
+						(!posted.ready() || (posted.read() && posted.read() !== request) || !posted.set(request))
+					)
+						return "storage";
 					const { id: question } = await askAgent.ask(
 						{ capture, thread, session, request, refresh, comment },
 						ctx,
@@ -261,7 +284,15 @@ function Confirm({
 						{ parts: [askInstruction(refresh), chip], requestId: question, whenBusy: "followUp", to: "agent" },
 						ctx,
 					);
-					if (slot.read() === request) slot.remove();
+					if (posted.read() === request) posted.remove();
+					const draft = "draft" in target ? target.draft : target.origin;
+					if (draft?.request) {
+						const alias = pending(draft.request);
+						if (alias.read() === request) {
+							alias.remove();
+							draft.clear();
+						}
+					}
 					return true;
 				} finally {
 					feed.release();
@@ -272,13 +303,20 @@ function Confirm({
 		});
 		controller.current = undefined;
 		if (signal.aborted || result.kind !== "done") return;
-		if (result.value) done();
+		if (result.value === "storage") setStorageFailed(true);
+		else if (result.value) done();
 		else setDenied(true);
 	};
 	return (
 		<>
 			<RowList>
-				<CheckRow label={t("confirm")} checked={confirmed} onChange={setConfirmed} disabled={action.pending} />
+				<CheckRow
+					data={{ "data-strata-ask-consent": "" }}
+					label={t("confirm")}
+					checked={confirmed}
+					onChange={setConfirmed}
+					disabled={action.pending}
+				/>
 			</RowList>
 			<Button
 				hierarchy="primary"
@@ -291,7 +329,7 @@ function Confirm({
 			</Button>
 			{action.pending && <span role="status">{t("pending")}</span>}
 			{action.error && <RowNote>{t("failed")}</RowNote>}
-			<ErrorLine text={denied ? t("denied") : action.error} />
+			<ErrorLine text={storageFailed ? t("storage") : denied ? t("denied") : action.error} />
 		</>
 	);
 }

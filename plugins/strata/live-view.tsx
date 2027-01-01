@@ -29,10 +29,10 @@ import { definitionOf, fields } from "./authoring.ts";
 import type { InvestigationProps, Props, Reader, Scene } from "./board-view.tsx";
 import styles from "./board.module.css";
 import { BoardActions } from "./catalog.tsx";
-import { BoardKind, BoardView, type LiveInput } from "./contract.ts";
+import { BoardKind, BoardView, type Freeze, type LiveInput } from "./contract.ts";
 import { useRead } from "./use-read.ts";
 import { follow } from "./follow.ts";
-import { instant, period } from "./inspection.ts";
+import { compactFocus, instant, period } from "./inspection.ts";
 import layout from "./layout.module.css";
 import { liveMessages } from "./live-messages.ts";
 import type { Capture, Definition, Focus } from "./model.ts";
@@ -584,12 +584,13 @@ function selected(focus: Focus) {
 
 export function SavePreview({ scene }: { scene: Scene }) {
 	const { t } = useMessages(liveMessages);
-	const { focus, held, capture } = scene;
+	const { held, capture } = scene;
+	const focus = compactFocus(scene.focus, capture.frames.spans);
 	const { interval, series, span, rows } = focus.selection;
 	const over = (focus.expanded?.length ?? 0) > 100 || (rows?.length ?? 0) > 100;
 	const view = useMessages(viewMessages);
 	const sheet = useSheet();
-	const [draft, setDraft] = useState<{ id: string; focus: Focus; request: string }>();
+	const [draft, setDraft] = useState<Freeze>();
 	return (
 		<div className={styles.trayContent}>
 			<strong>{t("temporary")}</strong>
@@ -604,7 +605,11 @@ export function SavePreview({ scene }: { scene: Scene }) {
 					disabled={over}
 					onClick={() => {
 						scene.hold?.();
-						setDraft({ id: capture.id, focus, request: crypto.randomUUID() });
+						// Reopening after a lost receipt must not create a second mark for the same payload.
+						const mark = selected(focus) ? { focus } : undefined;
+						if (draft?.id !== capture.id || JSON.stringify(draft.mark) !== JSON.stringify(mark)) {
+							setDraft({ id: capture.id, ...(mark && { mark }), request: crypto.randomUUID() });
+						}
 						sheet.open("freeze");
 					}}
 				>
@@ -623,15 +628,7 @@ export function SavePreview({ scene }: { scene: Scene }) {
 }
 
 /** Resolve the board's owning workspace, not just the descendant through which it was opened. */
-function ConfirmFreeze({
-	scene,
-	draft,
-	close,
-}: {
-	scene: Scene;
-	draft: { id: string; focus: Focus; request: string };
-	close: () => void;
-}) {
+function ConfirmFreeze({ scene, draft, close }: { scene: Scene; draft: Freeze; close: () => void }) {
 	const { workspace, thing, route, held, capture } = scene;
 	const { t } = useMessages(liveMessages);
 	const places = useLocate({ kind: "thing", workspace, thing });
@@ -664,10 +661,7 @@ function ConfirmFreeze({
 			</span>
 		);
 	const save = async () => {
-		const { id, focus, request } = draft;
-		const receipt = await action.run((ctx) =>
-			discuss.freeze({ id, request, ...(selected(focus) ? { mark: { focus } } : {}) }, ctx),
-		);
+		const receipt = await action.run((ctx) => discuss.freeze(draft, ctx));
 		if (!current.current || receipt.kind !== "done") return;
 		close();
 		route.go({ kind: "capture", capture: receipt.value.id, anchor: receipt.value.anchor });
