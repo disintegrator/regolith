@@ -142,3 +142,28 @@ it("clips a partial bucket at the left edge without shifting source time or incl
 	assert.deepEqual([missing.start, missing.end, missing.latest?.value], [2, 3, null]);
 	assert.equal(path(jsEngine, missing, 100, gap, scale([missing]), false), "");
 });
+
+it("reuses a board writer for long and short SVG paths without changing numeric rounding or joining gaps", () => {
+	const { buffers, writer } = plotCursor();
+	const all = columns(denseSeries(), jsEngine, full, buffers);
+	const domain = scale([all], 1234.56);
+	const pixel = (n: number) => Math.round(n * 100) / 100;
+	for (const width of [390, 1025, 10431, 1]) {
+		const indices = jsEngine.extrema(all.times, all.values, full.from, full.to, width);
+		for (const points of [true, false]) {
+			let expected = "";
+			let move = true;
+			for (const i of indices) {
+				if (i === -1) {
+					move = true;
+					continue;
+				}
+				const x = pixel(width * ((all.times[i] - full.from) / (full.to - full.from)));
+				const point = `${x} ${pixel(domain.y(all.values[i]))}`;
+				expected += move || points ? `M${point}l0 0` : `L${point}`;
+				move = false;
+			}
+			assert.equal(path(jsEngine, all, width, full, domain, points, writer), expected);
+		}
+	}
+});

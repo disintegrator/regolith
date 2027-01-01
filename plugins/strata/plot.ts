@@ -15,6 +15,7 @@ export function plotCursor() {
 	}
 	return {
 		buffers: new WeakMap<Series, Buffers>(),
+		writer: pathWriter(),
 		read,
 		move,
 		subscribe(listener: () => void) {
@@ -109,6 +110,52 @@ export function ratio(at: number, window: Interval) {
 // Pixel-rounded path strings never feed back into the cursor, table or evidence.
 type Projection = { key: string; d: string };
 
+/** One scratch buffer per mounted board. Encoding coordinates directly avoids constructing
+ * several temporary strings per point on each redraw. Only the finished string escapes. */
+function pathWriter() {
+	const decoder = new TextDecoder();
+	let bytes = new Uint8Array(0);
+	let length = 0;
+	// SVG coordinates are non-negative pixels, rounded to hundredths with no trailing zeros.
+	function coordinate(value: number) {
+		const scaled = Math.round(value * 100);
+		const whole = Math.floor(scaled / 100);
+		let place = 1;
+		while (place < 1e14 && place * 10 <= whole) place *= 10;
+		for (; place >= 1; place /= 10) bytes[length++] = 48 + (Math.floor(whole / place) % 10);
+		const fraction = scaled % 100;
+		if (fraction) {
+			bytes[length++] = 46; // .
+			bytes[length++] = 48 + Math.floor(fraction / 10);
+			if (fraction % 10) bytes[length++] = 48 + (fraction % 10);
+		}
+	}
+	return {
+		begin(count: number) {
+			// Command, viewport x, space, y in [0,100], optional zero-length segment.
+			const size = count * 32;
+			if (bytes.length < size) bytes = new Uint8Array(size);
+			length = 0;
+		},
+		point(x: number, y: number, move: boolean) {
+			bytes[length++] = move ? 77 : 76; // M or L
+			coordinate(x);
+			bytes[length++] = 32;
+			coordinate(y);
+			if (move) {
+				// l0 0: a round cap keeps a single isolated reading visible.
+				bytes[length++] = 108;
+				bytes[length++] = 48;
+				bytes[length++] = 32;
+				bytes[length++] = 48;
+			}
+		},
+		finish() {
+			return decoder.decode(bytes.subarray(0, length));
+		},
+	};
+}
+
 const pixel = (n: number) => Math.round(n * 100) / 100;
 export function path(
 	engine: Engine,
@@ -117,6 +164,7 @@ export function path(
 	window: Interval,
 	domain: ReturnType<typeof scale>,
 	points: boolean,
+	writer = pathWriter(),
 ) {
 	const { times, values, projections } = line;
 	const key = `${engine.kind}:${window.from}:${window.to}:${domain.low}:${domain.span}:${width}:${points}`;
@@ -132,17 +180,18 @@ export function path(
 		const extent = points ? 0 : pixel(width * ratio(end, window));
 		d = `M0 ${pixel(domain.y(values[edge]))}l${extent} 0`;
 	}
+	writer.begin(indices.length);
 	let start = true;
-	for (const i of indices) {
+	for (let j = 0; j < indices.length; j++) {
+		const i = indices[j];
 		if (i === -1) {
 			start = true;
 			continue;
 		}
-		const point = `${pixel(width * ratio(times[i], window))} ${pixel(domain.y(values[i]))}`;
-		// A zero-length segment with a round cap keeps a single isolated reading visible.
-		d += start || points ? `M${point}l0 0` : `L${point}`;
+		writer.point(width * ratio(times[i], window), domain.y(values[i]), start || points);
 		start = false;
 	}
+	d += writer.finish();
 	if (projections.length === 2) projections.shift();
 	projections.push({ key, d });
 	return d;

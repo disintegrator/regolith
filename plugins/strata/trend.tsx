@@ -4,7 +4,7 @@ import { ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
 import {
 	type KeyboardEvent,
 	type PointerEvent,
-	useEffect,
+	useLayoutEffect,
 	useId,
 	useMemo,
 	useRef,
@@ -178,11 +178,15 @@ type PlotProps = {
 function Plot(props: PlotProps) {
 	const { scene, lines, window, threshold, display, active, select } = props;
 	const { engine, review, lights, capture } = scene;
-	const [width, setWidth] = useState(480);
+	// Measure before paint instead of building and discarding a provisional path for every layer.
+	const [width, setWidth] = useState(0);
 	const domain = useMemo(() => scale(lines, threshold), [lines, threshold]);
 	const paths = useMemo(
-		() => lines.map((line) => path(engine, line, width, window, domain, display === "points")),
-		[engine, lines, width, window, domain, display],
+		() =>
+			!width
+				? []
+				: lines.map((line) => path(engine, line, width, window, domain, display === "points", scene.cursor.writer)),
+		[engine, lines, width, window, domain, display, scene.cursor.writer],
 	);
 	const events = capture.frames.events.filter((item) => item.at >= window.from && item.at < window.to);
 	const percent = (at: number) => `${100 * ratio(at, window)}%`;
@@ -201,7 +205,7 @@ function Plot(props: PlotProps) {
 		);
 	};
 	const positions = width >= 440 ? 4 : width >= 260 ? 2 : 1;
-	const backdrop = (
+	const backdrop = width > 0 && (
 		<svg viewBox={`0 0 ${width} 100`} preserveAspectRatio="none" aria-hidden="true">
 			{[0, 25, 50, 75, 100].map((y) => (
 				<line key={y} className={plot.grid} x2={width} y1={y} y2={y} />
@@ -319,9 +323,10 @@ function Inspector({
 		const sample = sampleAt(line, at);
 		return `${line.series.label} · ${sample ? (sample.at === at ? alignedClock : clock(sample.at)) : "—"} · ${sample?.value == null ? t("missingValue") : measurement(sample.value, line.series.unit)}`;
 	});
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const element = chart.current;
 		if (!element) return;
+		setWidth(Math.max(1, Math.ceil(element.getBoundingClientRect().width)));
 		const observer = new ResizeObserver(([entry]) => setWidth(Math.max(1, Math.ceil(entry.contentRect.width))));
 		observer.observe(element);
 		return () => observer.disconnect();
