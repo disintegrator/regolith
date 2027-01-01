@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "regolith.worktrees",
+	"version": "0.2.0",
+	"title": "Worktrees",
+	"description": "Project sessions in Git worktrees with setup and teardown scripts."
+}

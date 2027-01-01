@@ -20,6 +20,9 @@ System, Light or Dark choice in Preferences.
 [Strata](plugins/strata/README.md) brings metrics, traces and logs together on a shared investigation board. Explore a
 local synthetic dashboard or a supplied snapshot, then mark frozen evidence and discuss it with people and agents.
 
+[Worktrees](plugins/worktrees/README.md) starts project sessions on new Git branches in separate checkouts, with
+optional setup and teardown scripts per project. Permanent session deletion cleans up the worktree.
+
 The plugins are written in [Effect](https://effect.website). `shared/roam.ts` is the bridge between it and Pi Roam.
 
 ## Set up
