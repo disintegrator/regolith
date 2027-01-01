@@ -6,6 +6,11 @@
 	min-block-size: 0;
 	min-inline-size: 0;
 }
+.pending {
+	flex: 1 1 100%;
+	inline-size: 100%;
+}
+
 .panels {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
@@ -28,9 +33,16 @@
 }
 .controls {
 	display: flex;
+	flex-wrap: wrap;
+	min-inline-size: 0;
 	align-items: center;
 	justify-content: end;
 	gap: var(--semantic-dimension-space-gap-small);
+}
+.controls strong {
+	margin-inline-end: auto;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
 }
 .form {
 	display: flex;

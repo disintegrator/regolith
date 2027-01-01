@@ -125,3 +125,20 @@ it("renders the same 10k points after a kernel trap without re-entering the fail
 	assert.equal(columns(series, engine, full, buffers).end, 10_000);
 	assert.equal(entries, 1);
 });
+
+it("clips a partial bucket at the left edge without shifting source time or including a touching neighbor", () => {
+	const { buffers } = plotCursor();
+	const inside = { from: epochOf(117), to: epochOf(119) };
+	const slice = columns(stream, jsEngine, inside, buffers);
+	assert.deepEqual([slice.start, slice.end, slice.first, slice.latest?.at], [1, 2, -2, 10]);
+	assert.equal(sampleAt(slice, 110)?.at, 10);
+	assert.equal(path(jsEngine, slice, 100, inside, scale([slice]), false), "M0 100l100 0");
+	assert.equal(path(jsEngine, slice, 100, inside, scale([slice]), true), "M0 100l0 0");
+	const crossing = { from: epochOf(105), to: epochOf(125) };
+	const edge = columns(stream, jsEngine, crossing, buffers);
+	assert.equal(path(jsEngine, edge, 100, crossing, scale([edge]), false), "M0 100l25 0M25 50l0 0");
+	const gap = { from: epochOf(120), to: epochOf(130) };
+	const missing = columns(stream, jsEngine, gap, buffers);
+	assert.deepEqual([missing.start, missing.end, missing.latest?.value], [2, 3, null]);
+	assert.equal(path(jsEngine, missing, 100, gap, scale([missing]), false), "");
+});

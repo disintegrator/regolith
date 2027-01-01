@@ -53,10 +53,17 @@ export function Waterfall({ scene, panel }: { scene: Scene; panel: Panel }) {
 	const { spans } = capture.frames;
 	const [term, search] = useState("");
 	const [page, setPage] = useState<{ selection?: string; offset: number }>();
+	const [shown, setShown] = useState(scene.reveal);
+	if (shown !== scene.reveal) {
+		setShown(scene.reveal);
+		search("");
+		setPage(undefined);
+	}
 	const expanded = focus.expanded ?? openRoots(spans);
+	const opened = new Set(expanded);
 	const selected = focus.selection.span;
 	// A deliberate fold may hide a selection. It must never replace the saved child with its parent.
-	const revealed = selected && trace.ancestors(selected).every((id) => expanded.includes(id)) ? selected : undefined;
+	const revealed = selected && trace.ancestors(selected).every((id) => opened.has(id)) ? selected : undefined;
 	const visible = trace.window(expanded, PAGE, revealed, page?.selection === selected ? page?.offset : undefined);
 	const hits = term ? trace.search(term) : [];
 	const next = selected ? (hits.indexOf(selected) + 1) % Math.max(1, hits.length) : 0;
@@ -72,14 +79,14 @@ export function Waterfall({ scene, panel }: { scene: Scene; panel: Panel }) {
 	const start = spans[0].start;
 	const scale = Math.max(1, ...spans.map((span) => span.start - start + span.durationMs));
 	const toggle = (id: string) => {
-		const closing = expanded.includes(id);
+		const closing = opened.has(id);
 		update({ ...focus, expanded: closing ? expanded.filter((key) => key !== id) : [...expanded, id] });
 	};
 	const pick = (id: string, jump = false) => {
 		scene.cursor.move();
 		setPage(jump ? undefined : { selection: id, offset: visible.start });
 		const ancestors = trace.ancestors(id);
-		const reveal = ancestors.every((parent) => expanded.includes(parent))
+		const reveal = ancestors.every((parent) => opened.has(parent))
 			? focus
 			: { ...focus, expanded: [...new Set([...expanded, ...ancestors])] };
 		update({ ...reveal, selection: { ...focus.selection, span: id } });
@@ -151,6 +158,7 @@ export function Waterfall({ scene, panel }: { scene: Scene; panel: Panel }) {
 							hierarchy="tertiary"
 							className={styles.pick}
 							data-strata-span={span.id}
+							aria-description={lights.spanIds.has(span.id) ? t("spanContext") : undefined}
 							{...intent(scene)}
 							aria-pressed={selected === span.id}
 							onClick={() => pick(span.id)}
@@ -184,13 +192,13 @@ export function Waterfall({ scene, panel }: { scene: Scene; panel: Panel }) {
 
 export function LogPanel({ scene, panel }: { scene: Scene; panel: Panel }) {
 	const { t } = useMessages(viewMessages);
-	const { lights, active } = scene;
+	const { lights, reveal } = scene;
 	const { logs } = scene.lookup;
 	const [term, search] = useState("");
-	// A filter left in this panel should not conceal the evidence when opening a different mark.
-	const [shown, setShown] = useState(active?.id);
-	if (active?.id !== shown) {
-		setShown(active?.id);
+	// A local filter or page must not conceal the evidence, even on a second jump to the same mark.
+	const [shown, setShown] = useState(reveal);
+	if (reveal !== shown) {
+		setShown(reveal);
 		search("");
 	}
 	const rows = term ? logs.search(term) : logs.rows;
@@ -221,25 +229,31 @@ export function LogPanel({ scene, panel }: { scene: Scene; panel: Panel }) {
 				<>
 					<p className={styles.secondary}>{t("matchReason")}</p>
 					<Events
-						key={`same:${term}`}
+						key={`same:${reveal}:${term}`}
 						scene={scene}
 						panel={panel}
 						title={t("matches", matches.length)}
 						rows={matches}
 					/>
 					<Events
-						key={`related:${term}`}
+						key={`related:${reveal}:${term}`}
 						scene={scene}
 						panel={panel}
 						title={t("related", related.length)}
 						rows={related}
 					/>
 					{other.length > 0 && (
-						<Events key={`other:${term}`} scene={scene} panel={panel} title={t("others")} rows={other} />
+						<Events
+							key={`other:${reveal}:${term}`}
+							scene={scene}
+							panel={panel}
+							title={t("others")}
+							rows={other}
+						/>
 					)}
 				</>
 			) : (
-				<Events key={term} scene={scene} panel={panel} title={t("unlinked")} rows={rows} />
+				<Events key={`${reveal}:${term}`} scene={scene} panel={panel} title={t("unlinked")} rows={rows} />
 			)}
 		</>
 	);
@@ -283,6 +297,7 @@ function Events({ scene, panel, title, rows }: { scene: Scene; panel: Panel; tit
 							hierarchy="tertiary"
 							className={styles.pick}
 							data-strata-log={row.id}
+							aria-description={lights.rowIds.has(row.id) ? t("overlap") : undefined}
 							{...intent(scene)}
 							aria-pressed={picked.has(row.id)}
 							onClick={() => toggle(row.id)}

@@ -53,7 +53,9 @@ function buffersFor(series: Series, buffers: WeakMap<Series, Buffers>) {
 
 export function columns(series: Series, engine: Engine, { from, to }: Interval, buffers: WeakMap<Series, Buffers>) {
 	const { times, values, projections } = buffersFor(series, buffers);
-	const [start, end] = engine.range(times, from, to);
+	// Aligned half-open buckets overlap iff start < to and start + step > from.
+	// Keep the original timestamp even when the viewport cuts through a bucket.
+	const [start, end] = engine.range(times, from - series.stepMs + 1, to);
 	let first: number | undefined;
 	let low = Infinity;
 	let high = -Infinity;
@@ -122,6 +124,14 @@ export function path(
 	if (cached) return cached.d;
 	const indices = engine.extrema(times, values, window.from, window.to, width);
 	let d = "";
+	// The sampler handles bucket starts inside the window. At most one preceding
+	// bucket overlaps; draw only its visible portion without inventing a new sample.
+	const edge = line.start;
+	if (edge < line.end && times[edge] < window.from && Number.isFinite(values[edge])) {
+		const end = Math.min(window.to, times[edge] + line.series.stepMs);
+		const extent = points ? 0 : pixel(width * ratio(end, window));
+		d = `M0 ${pixel(domain.y(values[edge]))}l${extent} 0`;
+	}
 	let start = true;
 	for (const i of indices) {
 		if (i === -1) {

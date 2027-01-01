@@ -1,8 +1,4 @@
-import { Feed, History, LiveLinks, type Preview, SavePreview } from "./live-view.tsx";
-import { liveMessages } from "./live-messages.ts";
-import layout from "./layout.module.css";
-import { type PlotCursor, plotCursor } from "./plot.ts";
-// The address picks an immutable capture. Only its small discussion read follows reviewVersion.
+// Only an explicit live or comparison route can read a source. Frozen visits watch discussion revisions.
 import { IconButton, Button, SkeletonText } from "@earendil-works/elanor-react";
 import { type Context, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import {
@@ -24,6 +20,10 @@ import { type Engine, jsEngine, loadEngine } from "./engine.ts";
 import { EvidenceLink, ReviewPanel, Tray } from "./evidence.tsx";
 import { expansion, highlights, indexFrames, instant, period, sceneTarget } from "./inspection.ts";
 import type { Anchor, Capture, Focus, Manifest, Review } from "./model.ts";
+import { Feed, History, LiveLinks, type Preview, SavePreview } from "./live-view.tsx";
+import { liveMessages } from "./live-messages.ts";
+import layout from "./layout.module.css";
+import { type PlotCursor, plotCursor } from "./plot.ts";
 import { LogPanel, Waterfall } from "./panels.tsx";
 import type { BoardSpot, CaptureSpot } from "./route.ts";
 import { Trend } from "./trend.tsx";
@@ -221,6 +221,8 @@ export type InvestigationProps = Props & {
 	engine: Engine;
 };
 export type Scene = InvestigationProps & {
+	/** Reset unfinished gestures and local searches on explicit restore/resume, never on discussion updates. */
+	reveal: number;
 	cursor: PlotCursor;
 	lookup: ReturnType<typeof indexFrames>;
 	hold?: () => void;
@@ -241,6 +243,7 @@ function Investigation(props: InvestigationProps) {
 		return { ...props.capture, frames: { ...metadata, series: seriesOf(frames) } };
 	}, [props.capture]);
 	const [cursor] = useState(plotCursor);
+	const [reveal, revealAgain] = useState(0);
 	const { t: label } = useMessages(liveMessages);
 	const { frames, definition } = capture;
 	const { t } = useMessages(viewMessages);
@@ -260,6 +263,7 @@ function Investigation(props: InvestigationProps) {
 	const origin = useRef<HTMLElement | null>(null);
 	const root = useRef<HTMLDivElement>(null);
 	const jump = (anchor: Anchor) => {
+		revealAgain((value) => value + 1);
 		const next = anchor.focus;
 		update(next.selection.span ? { ...next, expanded: expansion(next, frames.spans) } : next);
 	};
@@ -269,15 +273,19 @@ function Investigation(props: InvestigationProps) {
 		if (active) {
 			jump(active);
 			isolate(undefined);
-		} else if (preview) update({ selection: {} });
+		} else if (preview) {
+			revealAgain((value) => value + 1);
+			update({ selection: {} });
+		}
 	}
 	useEffect(() => {
 		cursor.move();
-	}, [cursor, destination]);
+	}, [cursor, destination, reveal]);
 	const open = (anchor: string, target?: string) => {
 		isolate(undefined);
 		const element = document.activeElement;
-		if (element instanceof HTMLElement && root.current?.contains(element)) origin.current = element;
+		if (element instanceof HTMLElement && root.current?.contains(element) && !element.closest("[data-strata-review]"))
+			origin.current = element;
 		if (active && active.id === anchor && target === thread) {
 			jump(active);
 			root.current?.querySelector<HTMLElement>("[data-strata-review]")?.focus();
@@ -290,7 +298,19 @@ function Investigation(props: InvestigationProps) {
 	};
 	const lookup = useMemo(() => indexFrames(frames), [frames]);
 	const lights = useMemo(() => highlights(engine, capture, focus.selection), [engine, capture, focus.selection]);
-	const scene: Scene = { ...props, capture, lookup, cursor, focus, lights, open, close, update, hold: preview?.hold };
+	const scene: Scene = {
+		...props,
+		reveal,
+		capture,
+		lookup,
+		cursor,
+		focus,
+		lights,
+		open,
+		close,
+		update,
+		hold: preview?.hold,
+	};
 	return (
 		<div
 			ref={root}
@@ -327,10 +347,11 @@ function Investigation(props: InvestigationProps) {
 									{definition.panels.length > 1 && (
 										<Button
 											hierarchy="tertiary"
+											aria-label={alone ? label("restore") : label("focus", panel.title)}
 											data-strata-focus={panel.id}
 											onClick={() => isolate(alone ? undefined : panel.id)}
 										>
-											{alone ? label("restore") : label("focus", panel.title)}
+											{alone ? label("restore") : label("focusHere")}
 										</Button>
 									)}
 									{!alone && !reviewing && (
@@ -464,7 +485,7 @@ function Header(props: InvestigationProps & { meta: Metadata }) {
 				)}
 				<LiveLinks board={props} capture={capture} />
 				<History board={props} />
-				<Rerun {...props} revision={capture.revision} />
+				<Rerun {...props} />
 				<BoardActions {...props} />
 			</div>
 			<ErrorLine text={pin.error} />
@@ -472,7 +493,8 @@ function Header(props: InvestigationProps & { meta: Metadata }) {
 	);
 }
 
-function Rerun({ held, route, revision }: Props & { revision: number }) {
+function Rerun({ held, route, capture }: InvestigationProps) {
+	const { revision } = capture;
 	const { t } = useMessages(viewMessages);
 	const { manifest } = held.data;
 	const edit = held.can.edit;
@@ -484,7 +506,20 @@ function Rerun({ held, route, revision }: Props & { revision: number }) {
 			here.current = false;
 		};
 	}, []);
-	if (!edit || !manifest.definition.binding || revision !== manifest.revision) return null;
+	// Rerun accepts *only* the saved defaults. A frozen live override needs its original recipe (Compare).
+	const saved = manifest.definition.scope;
+	const scope = capture.definition.scope;
+	if (
+		!edit ||
+		!manifest.definition.binding ||
+		revision !== manifest.revision ||
+		saved.window.from !== scope.window.from ||
+		saved.window.to !== scope.window.to ||
+		saved.service !== scope.service ||
+		saved.region !== scope.region ||
+		saved.stepMs !== scope.stepMs
+	)
+		return null;
 	const run = async () => {
 		const result = await action.run((ctx) => edit.rerun({ base: revision }, ctx));
 		if (result.kind === "done" && here.current) route.go({ kind: "capture", capture: result.value.id });

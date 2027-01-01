@@ -118,3 +118,67 @@ it("cancels an in-flight read when the view leaves the viewport, catches up once
 	}
 	assert.equal(requests[1].aborted, true);
 });
+
+it("abandons a half-selected interval on resume and never offers a default-window rerun for a locally filtered freeze", async () => {
+	const page = await open(true);
+	await page.user.click(await find("[data-strata-choose]"));
+	await page.user.keyboard("{Home}{Enter}");
+	await find('[data-strata-mode="paused"]');
+	await find('[data-strata-choose][aria-pressed="true"]');
+	await page.user.click(await find("[data-strata-hold]"));
+	await find('[data-strata-mode="live"]');
+	await find('[data-strata-choose][aria-pressed="false"]');
+	await page.user.click(await find("[data-strata-filters]"));
+	await page.user.type(await find('[data-strata-field="region"]'), "-east");
+	await page.user.click(await find("[data-strata-apply]"));
+	await page.screen.findByText(/eu-west-east/);
+	await page.user.click(await find("[data-strata-freeze]"));
+	await page.user.click(await find("[data-strata-confirm]"));
+	await find("[data-strata-capture]");
+	assert.ok(!document.querySelector("[data-strata-rerun]"));
+	await page.user.click(await find("[data-strata-compare]"));
+	await find("[data-strata-comparison]");
+	await page.screen.findByText(/eu-west-east/);
+	assert.equal(calls(page, "rerun"), 0);
+});
+
+it("restores the same mark without hiding the selected records behind a stale local search", async () => {
+	const page = await open();
+	const marker = await page.screen.findByRole("button", { name: "Open evidence 2" });
+	await page.user.click(marker);
+	await find('[data-strata-log="retry-1"][aria-pressed="true"]');
+	const search = await page.screen.findByPlaceholderText("Filter events by text, ID, service or severity");
+	await page.user.type(search, "deploy");
+	await waitFor(() => assert.ok(!document.querySelector('[data-strata-log="retry-1"]')));
+	await page.user.click(await page.screen.findByRole("button", { name: "Restore selection" }));
+	await find('[data-strata-log="retry-1"][aria-pressed="true"]');
+	assert.equal(document.querySelectorAll('[data-strata-log][aria-pressed="true"]').length, 2);
+	await page.user.click(await page.screen.findByRole("button", { name: "Close review" }));
+	await waitFor(() => assert.equal(document.activeElement, marker));
+});
+
+it("gives failed reads and long titles room on a phone; retry starts one fresh read", async () => {
+	const page = await componentPage({ facets, viewport: { width: 360, height: 720, phone: true } });
+	const template = demo().definition;
+	template.panels[0].title = "W".repeat(120);
+	const board = await page.make(BoardKind, { name: "Wide titles", input: { template } });
+	page.calls.refuse(BoardKind.contract, "poll", new Error("Offline test"));
+	page.show(board, BoardView);
+	const retry = await find("[data-strata-refresh]");
+	const surface = await find("[data-strata-loading]");
+	assert.ok(surface.clientWidth >= 250, `loading surface: ${surface.clientWidth}px`);
+	assert.equal(calls(page, "poll"), 1);
+	await page.user.click(retry);
+	await find("[data-strata-preview]");
+	const control = await page.screen.findByRole("button", { name: `Focus ${template.panels[0].title}` });
+	assert.ok(control.getBoundingClientRect().right <= 360);
+	assert.equal(calls(page, "poll"), 2);
+});
+
+it("describes linked records separately from direct selections and pauses on local intent", async () => {
+	const page = await open();
+	await page.user.click(await page.screen.findByRole("button", { name: "Open evidence 1" }));
+	await find('[data-strata-span="payment"][aria-description][aria-pressed="false"]');
+	await find('[data-strata-log="retry-1"][aria-description][aria-pressed="false"]');
+	assert.ok(!document.querySelector('[data-strata-log="deploy"][aria-description]'));
+});

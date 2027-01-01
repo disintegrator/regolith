@@ -449,7 +449,7 @@ export function Feed({ board, read, original, Content, engine }: FeedProps) {
 					preview={{ header, hold, generation }}
 				/>
 			) : (
-				<div className={styles.scroller}>
+				<div className={`${styles.scroller} ${layout.pending}`} data-strata-loading="">
 					{problem ?? (
 						<p role="status">
 							{t("loading")}

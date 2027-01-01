@@ -39,9 +39,16 @@ export function Trend({ scene, panel }: { scene: Scene; panel: Extract<Panel, { 
 	);
 	const active =
 		lines.find(({ series }) => series.id === focus.selection.series) ?? lines.find((line) => line.latest) ?? lines[0];
+	// An empty selected layer remains selected. Borrow a populated layer's time
+	// axis for navigation only; never substitute its values for the selection.
+	const timeline = active?.latest ? active : lines.find((line) => line.latest);
 	const select = (interval: Interval) => {
 		scene.hold?.();
-		update({ ...focus, panel: panel.id, selection: active ? { interval, series: active.series.id } : { interval } });
+		update({
+			...focus,
+			panel: panel.id,
+			selection: { ...focus.selection, interval, ...(active ? { series: active.series.id } : {}) },
+		});
 	};
 	const zoom = focus.selection.interval;
 	const chosen = zoom ?? window;
@@ -81,7 +88,7 @@ export function Trend({ scene, panel }: { scene: Scene; panel: Extract<Panel, { 
 									update({
 										...focus,
 										panel: panel.id,
-										selection: { ...(zoom ? { interval: zoom } : {}), series: series.id },
+										selection: { ...focus.selection, series: series.id },
 									});
 								}}
 							>
@@ -105,17 +112,18 @@ export function Trend({ scene, panel }: { scene: Scene; panel: Extract<Panel, { 
 					);
 				})}
 			</div>
-			{active?.latest && !lines.some((line) => line.max !== undefined) && (
-				<p className={styles.empty}>{t("noSamples")}</p>
+			{active?.max === undefined && (
+				<p className={styles.empty}>
+					{timeline && active ? `${active.series.label} · ` : null}
+					{t("noSamples")}
+				</p>
 			)}
-			{active?.latest ? (
+			{timeline && active && (
 				<Plot
-					key={active.series.id}
-					{...{ active, lines, scene, window, select, display }}
+					key={`${scene.reveal}/${active.series.id}`}
+					{...{ active, timeline, lines, scene, window, select, display }}
 					threshold={panel.threshold?.value}
 				/>
-			) : (
-				<p className={styles.empty}>{t("noSamples")}</p>
 			)}
 			<div className={styles.line}>
 				<Markers scene={scene} panel={panel} />
@@ -142,6 +150,7 @@ export function Trend({ scene, panel }: { scene: Scene; panel: Extract<Panel, { 
 				)}
 			</div>
 			<TimeForm
+				key={scene.reveal}
 				hold={scene.hold}
 				interval={chosen}
 				window={capture.definition.scope.window}
@@ -158,6 +167,7 @@ export function Trend({ scene, panel }: { scene: Scene; panel: Extract<Panel, { 
 type PlotProps = {
 	scene: Scene;
 	active: Line;
+	timeline: Line;
 	lines: Line[];
 	window: Interval;
 	display: "points" | "value" | "line";
@@ -260,6 +270,7 @@ function Plot(props: PlotProps) {
 function Inspector({
 	scene,
 	active,
+	timeline,
 	lines,
 	window,
 	select,
@@ -282,7 +293,7 @@ function Inspector({
 }) {
 	const { t } = useMessages(viewMessages);
 	const { lights, cursor } = scene;
-	const { times, values, series, start, end } = active;
+	const { times, values, series, start, end } = timeline;
 	const chart = useRef<HTMLDivElement>(null);
 	const help = useId();
 	const description = useId();
@@ -292,11 +303,17 @@ function Inspector({
 	const drag = useRef<{ x: number; index: number }>(undefined);
 	const limit = (n: number) => Math.max(start, Math.min(end - 1, n));
 	// Regular buckets: choose the earlier on ties without copying buffers on pointer movement.
-	const nearest = (at: number) => limit(Math.ceil((at - times[0]) / series.stepMs - 0.5));
+	const nearest = (at: number) => {
+		if (times[start] < window.from && at < times[start] + series.stepMs) return start;
+		return limit(Math.ceil((at - times[0]) / series.stepMs - 0.5));
+	};
 	const initial = nearest(lights.intervals[0]?.from ?? (display === "value" ? times[end - 1] : window.from));
 	const at =
-		positionAt !== undefined && positionAt >= window.from && positionAt < window.to ? positionAt : times[initial];
+		positionAt !== undefined && positionAt + series.stepMs > window.from && positionAt < window.to
+			? positionAt
+			: times[initial];
 	const index = nearest(at);
+	const visibleAt = Math.max(at, window.from);
 	const alignedClock = clock(at);
 	const readout = lines.map((line) => {
 		const sample = sampleAt(line, at);
@@ -423,12 +440,12 @@ function Inspector({
 							}}
 						/>
 					)}
-					<span aria-hidden="true" className={plot.cursor} style={{ insetInlineStart: percent(at) }} />
-					{at === times[index] && Number.isFinite(values[index]) && (
+					<span aria-hidden="true" className={plot.cursor} style={{ insetInlineStart: percent(visibleAt) }} />
+					{active === timeline && at === times[index] && Number.isFinite(values[index]) && (
 						<span
 							className={plot.dot}
 							aria-hidden="true"
-							style={{ insetInlineStart: percent(at), insetBlockStart: `${domain.y(values[index])}%` }}
+							style={{ insetInlineStart: percent(visibleAt), insetBlockStart: `${domain.y(values[index])}%` }}
 						/>
 					)}
 					{flags}

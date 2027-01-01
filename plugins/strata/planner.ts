@@ -183,12 +183,22 @@ export function validateFocus(focus: Focus, definition: Definition, frames: Fram
 	return checkValue(Focus, focus) ?? checkTargets(focus, definition, targetsOf(frames));
 }
 
+// Reserve the synthetic reply before dispatch. A UTC point needs at most 36 bytes (15 digits for time,
+// 4 for the value, keys and punctuation), a compact value 5. Include column metadata and the fixed
+// trace/log/event envelope (including optional late data and the longest legal service ID).
+function replyBudget({ binding, scope: { window, stepMs } }: Definition) {
+	if (!binding) return 0;
+	const buckets = Math.ceil((window.to - window.from) / stepMs);
+	return 4096 + (binding.streams ?? 2) * (256 + buckets * (binding.streams ? 5 : 40));
+}
+
 export function validatePublication(publication: Publication): string | undefined {
 	const problem = checkValue(Publication, publication) ?? validateDefinition(publication.definition);
 	if (problem !== undefined) return problem;
 	const { definition, frames, marks } = publication;
 	if (!!frames === !!definition.binding) return "Provide either bounded frames or a fixed binding, not both.";
-	if (bytes(publication) > MAX_BYTES) return "Publication exceeds 512 KiB.";
+	if (bytes(publication) + replyBudget(definition) > MAX_BYTES)
+		return "Publication with its bounded reply exceeds 512 KiB.";
 	if (frames) {
 		const badFrames = validateFrames(definition, frames);
 		if (badFrames !== undefined) return badFrames;
@@ -203,7 +213,7 @@ export function validatePublication(publication: Publication): string | undefine
 	return undefined;
 }
 
-/** Cost of a validated publication: the one fixture read supplies all three panels. */
+/** Cost of a validated publication: one fixture read supplies all panels. */
 export function preview({ definition, frames }: Publication) {
 	return { calls: frames ? 0 : 1, maxBytes: frames ? bytes(frames) : MAX_BYTES, panels: definition.panels.length };
 }

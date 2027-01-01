@@ -30,7 +30,7 @@ it("shares the inspector across distinct signals without carrying forward a miss
 					...panel,
 					id: "changes",
 					title: "Changes",
-					series: ["output", "input"],
+					series: ["output", "input", "absent"],
 					display: "points",
 					threshold: { unit: "bytes", value: -10 },
 				},
@@ -47,6 +47,7 @@ it("shares the inspector across distinct signals without carrying forward a miss
 			spans: [],
 			series: [
 				series("input", "bytes", [2, 4, 6]),
+				series("absent", "bytes", []),
 				series("usage", "%", [25, 50, null]),
 				series("output", "bytes", [-3, -2, -1]),
 				series("empty", "count", []),
@@ -63,7 +64,7 @@ it("shares the inspector across distinct signals without carrying forward a miss
 		Array.from(document.querySelectorAll('[data-strata-display="points"] [data-strata-series]'), (node) =>
 			node.getAttribute("data-strata-series"),
 		),
-		["output", "input"],
+		["output", "input", "absent"],
 	);
 	plots[0].focus();
 	await page.user.keyboard("{Home}{ArrowRight}");
@@ -82,4 +83,42 @@ it("shares the inspector across distinct signals without carrying forward a miss
 	await waitFor(() => assert.match(plots[1].ariaValueText ?? "", /50%/));
 	await page.user.keyboard("{End}");
 	await waitFor(() => assert.match(plots[1].ariaValueText ?? "", /No sample/));
+	const empty = await page.screen.findByRole("button", { name: "absent" });
+	await page.user.click(empty);
+	await page.screen.findByText("absent · No samples in this interval.");
+	assert.equal(empty.getAttribute("aria-pressed"), "true");
+	const current = document.querySelector<HTMLElement>("[data-strata-plot]");
+	assert.ok(current);
+	assert.match(current.ariaValueText ?? "", /output .* -3 bytes/);
+	assert.equal(current.querySelectorAll('path:not([d=""])').length, 2);
+});
+
+it("zooms inside a ten-second bucket while reading its original timestamp and maintaining the typed interval", async () => {
+	const page = await componentPage({ facets: [{ name: "regolith.strata", facet }] });
+	page.show(await page.make(BoardKind, { name: "Checkout", input: {} }), BoardView);
+	await page.screen.findByRole("slider");
+	const find = (key: string) => {
+		const node = document.querySelector<HTMLInputElement>(`[data-strata-${key}]`);
+		assert.ok(node);
+		return node;
+	};
+	for (const [field, value] of [
+		["from", "14:05:03.000"],
+		["to", "14:05:04.000"],
+	]) {
+		const input = find(field);
+		await page.user.clear(input);
+		await page.user.type(input, value);
+	}
+	await page.user.click(find("times"));
+	await page.user.click(find("zoom"));
+	await waitFor(() => assert.ok(document.querySelector("[data-strata-reset]")));
+	const slider = find("plot");
+	assert.equal(slider.ariaValueMin, slider.ariaValueMax);
+	assert.match(slider.ariaValueText ?? "", /14:05:00\.000/);
+	assert.ok(slider.querySelector('path:not([d=""])'));
+	slider.focus();
+	await page.user.keyboard("{Enter}");
+	assert.equal(find("from").value, "14:05:03.000");
+	assert.equal(find("to").value, "14:05:04.000");
 });

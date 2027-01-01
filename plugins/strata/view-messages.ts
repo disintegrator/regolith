@@ -67,6 +67,8 @@ export const viewMessages = strataPlugin.messages(
 			saveNote: "Add evidence with note",
 			copyReply: "Copy comment link",
 			trace: (id: string) => `Trace ${id}`,
+			overlap: "Overlaps the selected time interval",
+			spanContext: "Linked to a selected record",
 			expand: (name: string) => `Expand ${name}`,
 			collapse: (name: string) => `Collapse ${name}`,
 			matches: (n: number) => `Trace matches · ${n}`,
