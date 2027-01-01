@@ -105,3 +105,10 @@
 	padding-block: var(--semantic-dimension-space-padding-small);
 	white-space: pre-wrap;
 }
+
+button.history {
+	max-inline-size: 100%;
+	block-size: auto;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}

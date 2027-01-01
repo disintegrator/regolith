@@ -30,16 +30,31 @@ export function PanelTitle({ panel }: { panel: Panel }) {
 	);
 }
 
-function Pages({ total, start, move }: { total: number; start: number; move: (offset: number) => void }) {
+function Pages({
+	total,
+	start,
+	move,
+	events,
+}: {
+	total: number;
+	start: number;
+	move: (offset: number) => void;
+	events?: { scene: Scene; count: number };
+}) {
 	const { t } = useMessages(viewMessages);
 	if (total <= PAGE) return null;
+	const end = Math.min(total, start + (events?.count ?? PAGE));
+	const guard = events && intent(events.scene);
 	return (
 		<div className={styles.line}>
-			<Button hierarchy="tertiary" disabled={!start} onClick={() => move(start - PAGE)}>
+			<Button hierarchy="tertiary" {...guard} disabled={!start} onClick={() => move(Math.max(0, start - PAGE))}>
 				{t("prevPage")}
 			</Button>
-			<span role="status">{t("page", start + 1, Math.min(total, start + PAGE), total)}</span>
-			<Button hierarchy="tertiary" disabled={start + PAGE >= total} onClick={() => move(start + PAGE)}>
+			<span role="status">
+				{t("page", start + 1, end, total)}
+				{events && ` · ${t(end === total ? "olderResults" : "outsidePage", total - events.count)}`}
+			</span>
+			<Button hierarchy="tertiary" {...guard} disabled={end >= total} onClick={() => move(end)}>
 				{t("nextPage")}
 			</Button>
 		</div>
@@ -192,38 +207,52 @@ export function Waterfall({ scene, panel }: { scene: Scene; panel: Panel }) {
 
 export function LogPanel({ scene, panel }: { scene: Scene; panel: Panel }) {
 	const { t } = useMessages(viewMessages);
-	const { lights, reveal } = scene;
+	const { lights, reveal, preview } = scene;
 	const { logs } = scene.lookup;
+	const { from } = scene.capture.definition.scope.window;
 	const [term, search] = useState("");
-	// A local filter or page must not conceal the evidence, even on a second jump to the same mark.
-	const [shown, setShown] = useState(reveal);
-	if (reveal !== shown) {
-		setShown(reveal);
-		search("");
+	// A frozen jump reveals the evidence. Resuming a moving window only resets paging, not the local query.
+	const [shown, setShown] = useState({ reveal, from, logs, left: 0 });
+	if (reveal !== shown.reveal || logs !== shown.logs) {
+		if (!preview && reveal !== shown.reveal) search("");
+		// Compare the two immutable indexes, not search results: editing a filter never expires an event.
+		const left = preview && from > shown.from ? shown.logs.rows.filter((row) => row.at < from).length : 0;
+		setShown({ reveal, from, logs, left });
 	}
 	const rows = term ? logs.search(term) : logs.rows;
+	const picked = new Set(scene.focus.selection.rows);
+	const hidden = term && picked.size ? picked.size - rows.filter((row) => picked.has(row.id)).length : 0;
 	const matches = rows.filter((row) => lights.matches.has(row.id));
 	const related = rows.filter((row) => lights.related.has(row.id));
 	const other = rows.filter((row) => !lights.matches.has(row.id) && !lights.related.has(row.id));
 	return (
 		<>
-			<PanelTitle panel={panel} />
+			<div className={styles.between}>
+				<PanelTitle panel={panel} />
+				{preview && (
+					<span className={styles.meta} role="status">
+						{shown.left > 0 && <span key={from}>{t("leftWindow", shown.left)}</span>}
+					</span>
+				)}
+			</div>
 			<Markers scene={scene} panel={panel} match={(choice) => !choice.rows} />
-			{logs.rows.length > 0 && (
+			{(preview || logs.rows.length > 0) && (
 				<SearchField
 					placeholder={t("logSearch")}
 					value={term}
-					onChange={(value) => {
-						scene.hold?.();
-						search(value);
-					}}
+					onChange={search}
 					clearLabel={t("clearQuery")}
 					autoFocus={false}
 				/>
 			)}
+			{hidden > 0 && (
+				<p className={styles.warning} role="status">
+					{t("hiddenSelected", hidden)}
+				</p>
+			)}
 			{!rows.length ? (
 				<p className={styles.empty} role="status">
-					{t(term ? "noHits" : "noLogs")}
+					{t(logs.rows.length ? "noHits" : preview ? "emptyWindow" : "noLogs")}
 				</p>
 			) : lights.grouped ? (
 				<>
@@ -259,6 +288,29 @@ export function LogPanel({ scene, panel }: { scene: Scene; panel: Panel }) {
 	);
 }
 
+/** Tail pages count back from the newest result. The partial page belongs at the beginning, not the end. */
+function eventPage(rows: readonly LogRow[], picked: ReadonlySet<string>, tail: boolean, offset?: number) {
+	// Only selections in this section count as off-page; another section or a search may hide the rest.
+	const here = new Set<string>();
+	if (picked.size) {
+		for (const row of rows) if (picked.has(row.id)) here.add(row.id);
+	}
+	const targets = [...picked].filter((id) => here.has(id));
+	let size = PAGE;
+	if (tail) {
+		if (offset === undefined || offset >= rows.length) {
+			const target = targets.at(-1);
+			const index = target ? rows.findIndex((row) => row.id === target) : rows.length - 1;
+			const newerPages = Math.floor((rows.length - 1 - index) / PAGE);
+			offset = Math.max(0, rows.length - (newerPages + 1) * PAGE);
+		}
+		if (offset === 0) size = rows.length % PAGE || PAGE;
+	}
+	const visible = logWindow(rows, size, targets, offset);
+	const elsewhere = here.size - visible.rows.filter((row) => picked.has(row.id)).length;
+	return { ...visible, elsewhere };
+}
+
 function Events({ scene, panel, title, rows }: { scene: Scene; panel: Panel; title: string; rows: readonly LogRow[] }) {
 	const { t } = useMessages(viewMessages);
 	const { focus, update, lights } = scene;
@@ -266,7 +318,7 @@ function Events({ scene, panel, title, rows }: { scene: Scene; panel: Panel; tit
 	const selection = focus.selection;
 	const picked = new Set(selection.rows);
 	const target = selection.rows?.at(-1);
-	const visible = logWindow(rows, PAGE, selection.rows ?? [], page?.selection === target ? page?.offset : undefined);
+	const visible = eventPage(rows, picked, !!scene.preview, page?.selection === target ? page?.offset : undefined);
 	const toggle = (id: string) => {
 		const { rows: ids = [], ...others } = selection;
 		const next = picked.has(id) ? ids.filter((key) => key !== id) : [...ids, id];
@@ -277,9 +329,15 @@ function Events({ scene, panel, title, rows }: { scene: Scene; panel: Panel; tit
 	return (
 		<>
 			<h4 className={styles.subheading}>{title}</h4>
+			{visible.elsewhere > 0 && (
+				<p className={styles.warning} role="status">
+					{t("selectedOffPage", visible.elsewhere)}
+				</p>
+			)}
 			<Pages
 				start={visible.start}
 				total={rows.length}
+				events={{ scene, count: visible.rows.length }}
 				move={(offset) => {
 					scene.hold?.();
 					setPage({ selection: target, offset });

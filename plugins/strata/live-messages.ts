@@ -1,5 +1,13 @@
 import { strataPlugin } from "./plugin.ts";
 
+function countsDE(series: number, spans: number, events: number) {
+	return [
+		series === 1 ? "1 Zeitreihe" : `${series} Zeitreihen`,
+		spans === 1 ? "1 Span" : `${spans} Spans`,
+		events === 1 ? "1 Ereignis" : `${events} Ereignisse`,
+	];
+}
+
 export const liveMessages = strataPlugin.messages(
 	{
 		en: {
@@ -49,8 +57,64 @@ export const liveMessages = strataPlugin.messages(
 			fold: (title: string) => `Hide ${title}`,
 			expand: (title: string) => `Show ${title}`,
 			history: "Saved evidence",
+			review: "Marks and discussions",
+			openThread: "Open",
+			posts: (n: number) => (n === 1 ? "1 post" : `${n} posts`),
 			revision: (revision: number) => `Revision ${revision}`,
 			unavailable: "This window is no longer available.",
+		},
+		de: {
+			live: "Live",
+			goLive: "Live-Dashboard öffnen",
+			copyLive: "Live-Link mit gespeicherten Vorgaben kopieren",
+			repeat: "Mit aktuellem Ergebnis vergleichen",
+			window: "Neu abgefragtes Zeitfenster",
+			copyWindow: "Zeitfenster-Link kopieren · neue Abfrage beim Öffnen",
+			freeze: "Belege einfrieren",
+			confirm: "Einfrieren und öffnen",
+			cancel: "Abbrechen",
+			hold: "Pausieren",
+			resume: "Live fortsetzen",
+			paused: "Hier pausiert",
+			temporary: "Vorübergehend · nicht geteilt",
+			warning: (place: string) =>
+				`Ergebnis in ${place} speichern? Alle Leser des Boards sehen das gesamte Ergebnis, nicht nur die ausgewählten Zeilen. Ohne Anheften läuft die Aufnahme nach sieben Tagen ab.`,
+			local: "Änderungen gelten nur für diese Ansicht. Der Live-Link verwendet die gespeicherten Vorgaben.",
+			filters: "Zeitfenster und Filter",
+			service: "Dienst",
+			region: "Region",
+			apply: "Lokal anwenden",
+			reset: "Gespeicherte Vorgaben",
+			fixed: "Absolute UTC-Zeiten verwenden",
+			invalid: "Prüfe, ob Dienst, Region, Zeitfenster und Auflösung zur Vorlage passen.",
+			age: (age: number) => `Letzte erfolgreiche Prüfung vor ${age} s`,
+			step: (seconds: number) => `Schrittweite: ${seconds} s`,
+			cadence: (seconds: number) => `Prüfung alle ${seconds} s, solange sichtbar`,
+			stale: "Aktualisierung fehlgeschlagen. Das letzte erfolgreiche Ergebnis bleibt sichtbar.",
+			loading: "Zeitfenster wird abgefragt…",
+			original: "Original ansehen",
+			originalHelp:
+				"Der Vergleich verwendet die ursprüngliche Version und absolute Zeiten. Neue Ergebnisse können nachträglich eingegangene Daten enthalten.",
+			changes: (count: number) => (count === 1 ? "1 neues Ereignis" : `${count} neue Ereignisse`),
+			info: (version: string, series: number, spans: number, logs: number) =>
+				`${version} · ${countsDE(series, spans, logs).join(" · ")}`,
+			frozen: "Original",
+			current: "Aktuell",
+			retry: "Aktualisieren",
+			select: "Wähle Daten aus, um sie beim Einfrieren zu markieren.",
+			selection: (series: number, span: number, rows: number) =>
+				`Auswahl: ${countsDE(series, span, rows).join(", ")}`,
+			restore: "Alle Bereiche anzeigen",
+			focusHere: "Einzelansicht",
+			focus: (title: string) => `Nur ${title} anzeigen`,
+			fold: (title: string) => `${title} ausblenden`,
+			expand: (title: string) => `${title} anzeigen`,
+			history: "Gespeicherte Belege",
+			review: "Markierungen und Diskussionen",
+			openThread: "Offen",
+			posts: (n: number) => (n === 1 ? "1 Beitrag" : `${n} Beiträge`),
+			revision: (revision: number) => `Version ${revision}`,
+			unavailable: "Dieses Zeitfenster ist nicht mehr verfügbar.",
 		},
 	},
 	"live",

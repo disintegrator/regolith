@@ -15,19 +15,29 @@ import {
 	useSheet,
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
-import { type ReactNode, type ComponentType, type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import {
+	type ReactNode,
+	type ComponentType,
+	type RefObject,
+	useCallback,
+	useId,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { definitionOf, fields } from "./authoring.ts";
 import type { InvestigationProps, Props, Reader, Scene } from "./board-view.tsx";
 import styles from "./board.module.css";
 import { BoardActions } from "./catalog.tsx";
 import { BoardKind, BoardView, type LiveInput } from "./contract.ts";
+import { useRead } from "./use-read.ts";
 import { follow } from "./follow.ts";
 import { instant, period } from "./inspection.ts";
 import layout from "./layout.module.css";
 import { liveMessages } from "./live-messages.ts";
 import type { Capture, Definition, Focus } from "./model.ts";
 import { validateDefinition } from "./planner.ts";
-import { boardRoute, type QuerySpot } from "./route.ts";
+import { boardRoute, type CaptureSpot, type QuerySpot } from "./route.ts";
 import { viewMessages } from "./view-messages.ts";
 
 function QueryLink({ board, spot }: { board: Props; spot: QuerySpot }) {
@@ -87,11 +97,87 @@ export function LiveLinks({ board, capture }: { board: Props; capture?: Capture 
 	);
 }
 
+// Fetch only the selected discussion. No frame reads or queries when browsing earlier conversations.
+function ReviewIndex({
+	capture,
+	version,
+	read,
+	open,
+}: {
+	capture: string;
+	version: number;
+	read: Reader;
+	open: (spot: CaptureSpot) => void;
+}) {
+	const { t } = useMessages(liveMessages);
+	const view = useMessages(viewMessages);
+	const prefix = useId();
+	const { value: review, error, retry } = useRead(read, capture, read.review, version);
+	if (error)
+		return (
+			<div>
+				<ErrorLine text={error} />
+				<Button onClick={retry}>{view.t("retry")}</Button>
+			</div>
+		);
+	if (!review) return <p role="status">{review === null ? view.t("missing") : view.t("loading")}</p>;
+	if (!review.anchors.length) return <p>{view.t("noEvidence")}</p>;
+	return (
+		<div className={styles.stack} data-strata-history-review="">
+			{review.anchors.map(({ id, note }, index) => {
+				const threads = review.threads.filter((thread) => thread.anchor === id);
+				const target = { kind: "capture" as const, capture, anchor: id };
+				return (
+					<div key={id} className={styles.entry}>
+						<Button hierarchy="tertiary" data-strata-history-mark={id} onClick={() => open(target)}>
+							{view.t("markTitle", index + 1)}
+						</Button>
+						{note && (
+							<p className={styles.words}>
+								<bdi>{note}</bdi>
+							</p>
+						)}
+						{threads.map(({ id: thread, resolved, comments }) => (
+							<div className={styles.stack} key={thread}>
+								<span>
+									{resolved ? view.t("resolved") : t("openThread")} · {t("posts", comments.length)}
+								</span>
+								<p id={`${prefix}-${thread}`} className={styles.words}>
+									<bdi>{comments[0].text}</bdi>
+								</p>
+								<Button
+									hierarchy="secondary"
+									aria-describedby={`${prefix}-${thread}`}
+									data-strata-history-thread={thread}
+									onClick={() => open({ ...target, thread })}
+								>
+									{t("original")}
+								</Button>
+							</div>
+						))}
+					</div>
+				);
+			})}
+		</div>
+	);
+}
+
 export function History({ board }: { board: Props }) {
 	const { t } = useMessages(liveMessages);
 	const view = useMessages(viewMessages);
 	const sheet = useSheet();
 	const { captures } = board.held.data.manifest;
+	const prefix = useId();
+	const read = board.held.can.read;
+	const [expanded, expand] = useState<string>();
+	const close = () => {
+		expand(undefined);
+		sheet.close();
+	};
+	const open = (spot: CaptureSpot) => {
+		close();
+		board.route.go(spot);
+	};
 	if (!captures.length) return null;
 	return (
 		<>
@@ -99,22 +185,35 @@ export function History({ board }: { board: Props }) {
 				{t("history")} ({captures.length})
 			</Button>
 			{sheet.isOpen("history") && (
-				<SheetFrame title={t("history")} onClose={sheet.close}>
+				<SheetFrame title={t("history")} onClose={close}>
 					<div className={styles.stack}>
 						{captures.toReversed().map((item) => (
 							<div className={styles.entry} key={item.id}>
 								<Button
+									className={layout.history}
+									id={`${prefix}-${item.id}`}
 									hierarchy="tertiary"
-									onClick={() => {
-										sheet.close();
-										board.route.go({ kind: "capture", capture: item.id });
-									}}
+									onClick={() => open({ kind: "capture", capture: item.id })}
 								>
 									{instant(item.createdAt)} UTC · {t("revision", item.revision)}
 								</Button>
 								<div className={styles.meta}>
 									{item.expiresAt ? view.t("expires", `${instant(item.expiresAt)} UTC`) : view.t("pinned")}
 								</div>
+								{read && (
+									<Button
+										aria-describedby={`${prefix}-${item.id}`}
+										data-strata-history-expand={item.id}
+										hierarchy="tertiary"
+										aria-expanded={expanded === item.id}
+										onClick={() => expand(expanded === item.id ? undefined : item.id)}
+									>
+										{t("review")}
+									</Button>
+								)}
+								{read && expanded === item.id && (
+									<ReviewIndex read={read} capture={item.id} version={item.reviewVersion} open={open} />
+								)}
 							</div>
 						))}
 					</div>

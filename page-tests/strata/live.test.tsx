@@ -182,3 +182,53 @@ it("describes linked records separately from direct selections and pauses on loc
 	await find('[data-strata-log="retry-1"][aria-description][aria-pressed="false"]');
 	assert.ok(!document.querySelector('[data-strata-log="deploy"][aria-description]'));
 });
+
+it("lists earlier discussions on demand from live and opens the exact frozen thread without a requery", async () => {
+	const page = await open();
+	const original = (await find("[data-strata-capture]")).dataset.strataCapture!;
+	await page.user.click(await page.screen.findByRole("button", { name: "Open evidence 2" }));
+	await page.user.type(await find("[data-strata-comment]"), "Why the second retry?");
+	await page.user.click(await find("[data-strata-post]"));
+	const thread = (await find("[data-strata-thread]")).dataset.strataThread!;
+	await page.user.click(await find("[data-strata-resolve]"));
+	await page.screen.findByRole("button", { name: "Reopen" });
+	await page.user.click(await find("[data-strata-live]"));
+	await find("[data-strata-preview]");
+	const prior = calls(page, "review");
+	await page.user.click(await find("[data-strata-history]"));
+	const expand = await find(`[data-strata-history-expand="${original}"]`);
+	assert.equal(calls(page, "review"), prior);
+	await page.user.click(expand);
+	const list = await find("[data-strata-history-review]");
+	assert.match(list.textContent ?? "", /Resolved.*1 post/);
+	assert.match(list.textContent ?? "", /Why the second retry/);
+	assert.equal(calls(page, "review"), prior + 1);
+	assert.equal(calls(page, "capture"), 1);
+	await page.user.click(await find(`[data-strata-history-thread="${thread}"]`));
+	await find(`[data-strata-capture="${original}"] [data-strata-thread="${thread}"][data-strata-target]`);
+	assert.equal(calls(page, "poll"), 1);
+	assert.equal(calls(page, "capture"), 2);
+});
+
+it("keeps the last result only on transient failure and clears it on loss of access", async () => {
+	const page = await open(true);
+	const preview = await find("[data-strata-preview]");
+	const version = preview.dataset.strataPreview;
+	await page.user.click(await find("[data-strata-hold]"));
+	await find('[data-strata-mode="paused"]');
+	page.calls.refuse(BoardKind, "poll", new Error("Local failure"));
+	await page.user.click(await find("[data-strata-hold]"));
+	await page.screen.findByText("Refresh failed. Showing the last successful result.");
+	assert.equal((await find("[data-strata-preview]")).dataset.strataPreview, version);
+	assert.ok(preview.isConnected);
+	assert.equal(calls(page, "poll"), 2);
+	const late = page.calls.holdAnswer(BoardKind, "poll");
+	await page.user.click(await find("[data-strata-refresh]"));
+	await late.answered;
+	await page.setRole("none");
+	await waitFor(() => assert.equal(preview.isConnected, false));
+	late.release();
+	await page.loaded();
+	assert.ok(!document.querySelector("[data-strata-preview], [data-strata-plot], [data-strata-freeze]"));
+	assert.equal(calls(page, "poll"), 3);
+});

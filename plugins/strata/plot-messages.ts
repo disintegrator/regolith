@@ -6,6 +6,11 @@ export const plotMessages = strataPlugin.messages(
 			firstPeak: (first: string, peak: string) => `First ${first} → peak ${peak}`,
 			latestValue: (value: string) => `Latest: ${value}`,
 		},
+		de: {
+			bucket: (aggregation: string, step: string) => `${aggregation} alle ${step}`,
+			firstPeak: (first: string, peak: string) => `Startwert ${first} → Höchstwert ${peak}`,
+			latestValue: (value: string) => `Letzter Wert: ${value}`,
+		},
 	},
 	"plot",
 );
