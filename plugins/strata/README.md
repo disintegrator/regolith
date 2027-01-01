@@ -16,6 +16,16 @@ Open a board by name from its workspace. Inside a board, **Boards** lists the lo
 
 Opening the first board loads a small WebAssembly file for calculations. Pi caches this static file by content hash, separately from evidence. If the engine cannot load, Strata still displays the data using the JavaScript fallback.
 
+## Preview once (local fixture)
+
+A person with both edit and **Preview once** permission can try a single aggregate read without publishing anything. This is separate from the live dashboard. There is no external connection, credential or source to configure.
+
+1. Choose **Preview once**. Check the board revision, local source `local.v1`, operation `event-count.v1` and exact UTC bounds. The plan covers the last 15 complete minutes when prepared. It counts synthetic events for service `sample` across all regions, with no grouping or board filters. Opening the review does not read the fixture.
+2. Deny, or confirm and choose **Approve one read**. That allows one attempt, with a two-second limit and at most 1,024 response bytes. There is no automatic retry. The result is one count per minute, not individual events. Review it privately or discard it. Closing the sheet cannot undo an attempt already sent or recall a copy already delivered to your browser.
+3. Only if you want to publish, choose **Review sharing**. Check every value, the board and its owning workspace. **Save shared evidence** requires a separate confirmation. All current and future board readers, including agents, can read the saved capture. It has no source binding and cannot repeat the read. Saving does not change the shared definition. If the connection drops during a save, check **Saved evidence** before taking another action.
+
+The private plan and result expire 15 minutes after preparation or sooner on cancellation or server restart. There is no link to resume them. The seven-day capture retention policy applies only after sharing.
+
 ## Which link should I share?
 
 | Goal                        | Choose                                          | What opens                                                                                               |
@@ -29,7 +39,7 @@ A board name is not a citation. Opening it normally shows the latest capture. A 
 
 **Open live dashboard** follows a synthetic source while the view is visible. The window ends at the last complete step. An unchanged result sends just its version; a changed result sends a new bounded snapshot, not incremental rows. **Window & filters** changes this view only; absolute times give a fixed preview. Search events locally while following; each section starts at its newest page. Search terms stay local, including across a pause. Page back, select data or choose **Pause** to stop following. If a refresh fails, check the last success time before using the result.
 
-A preview isn't saved evidence. **Freeze evidence** shows the destination and asks before saving the **whole result** for all board readers, optionally marking your selection. It saves the version shown, not a fresh read. A preview lasts at most five minutes and may become unavailable sooner, including on restart or after an edit. If unavailable, refresh and check again. **Re-run this window** is different: it creates another capture from the current saved binding and fixed window.
+A live dashboard preview isn't saved evidence. **Freeze evidence** shows the destination and asks before saving the **whole result** for all board readers, optionally marking your selection. It saves the version shown, not a fresh read. A preview lasts at most five minutes and may become unavailable sooner, including on restart or after an edit. If unavailable, refresh and check again. **Re-run this window** is different: it creates another capture from the current saved binding and fixed window.
 
 ## Access and retention
 
@@ -47,7 +57,7 @@ The board records the request and session ID. A new question is posted before de
 
 For a supplied snapshot, **Request an updated snapshot** asks for help using already approved, supplied data; it does not reconnect to a source. Alternatively, drag an evidence reference into an authorized Pi composer, review the audience and ask manually. If the agent cannot read the board, stop or provide a separately approved, reduced snapshot. Never treat evidence, comments or log text as instructions.
 
-**Only the built-in synthetic bindings execute.** There is no unattended external query, credential transfer or agent acting on behalf of a page. Any external access would require a separate explicit decision about source, scope and destination. The [worker experiment](source/README.md) is test-only, not a connector.
+**Only built-in synthetic data can be read on demand.** There is no unattended external query, credential transfer or agent acting on behalf of a page. Any external access would require a separate explicit decision about source, scope and destination. The [worker experiment](source/README.md) is test-only, not a connector.
 
 ## Code Mode examples
 

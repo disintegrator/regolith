@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Added
+
+- Preview one fixed 15-minute aggregate from a local synthetic fixture. Review the limits before reading, then decide separately whether to share the exact counts as frozen evidence. External reads remain disabled.
+
 ## [0.1.0]
 
 ### Added

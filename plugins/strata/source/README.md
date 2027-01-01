@@ -1,4 +1,16 @@
-# What a worker can read without a model
+# Preview once
+
+The only adapter is a deterministic local fixture. It has no address, credentials, source discovery, query language or configurable transport. The [fixed limits](limits.ts) describe one read; the [server adapter](aggregate.ts) enforces the transport and result bounds. Normal dashboard polling, replay, discussions and worker tools have no authority to run it. Do not substitute the worker experiment below for this adapter.
+
+## Before a real pilot
+
+This increment grants **no** permission to connect. A separate implementation would need a reviewed, pinned, read-only source revision, server-only credentials, source-specific authorization checked at dispatch and delivery, and a hard off switch. Verify streaming bounds before buffering, cancellation, no retries or redirects, fixed safe errors, and absence of payloads in transport diagnostics. Test revocation and rollback with fixtures first. A board role is not a grant to a source.
+
+In a separate session with the owner, review the exact operation, parameters, absolute window, cost and limits, private destination and expiry. Obtain fresh consent for that single read before dispatch. Stop on a mismatch or uncertain outcome. Never carry a fixture approval forward. Publishing would still require independent confirmation of exact redacted content, destination and audience.
+
+To stop a pilot, disable dispatch first, revoke outstanding approvals and source access, cancel in-flight work and discard private results. Verify no new dispatch is possible. Roll back to the local-only build. Treat already shared evidence separately: disabling a source does not withdraw a capture or recall delivered copies.
+
+## What a worker can read without a model
 
 **Test only.** A running Pi session worker can call an MCP server thing as that session's agents without a model turn. This does **not** give a board, page or server that authority. No Strata facet imports `proof.ts`, registers an MCP tool or runs this read on open, refresh, replay or a timer.
 
