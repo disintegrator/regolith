@@ -180,12 +180,13 @@ it("never renews by reference, purges receipts on expiry and uses original creat
 		const added = await ref.mark!({ capture, mark, request: "key" }, ctx);
 		assert.ok(await ref.capture!({ capture }, ctx));
 		now++;
+		const newMark = await ref.mark!({ capture: id, mark, request: "key" }, ctx);
+		assert.notEqual(newMark.id, added.id);
+		assert.deepEqual(await ref.mark!({ capture: id, mark, request: "key" }, ctx), newMark);
 		await assert.rejects(ref.pin!({ capture, pinned: true }, ctx), /unavailable/);
 		assert.equal(await ref.review!({ capture }, ctx), null);
 		assert.equal(await ref.capture!({ capture }, ctx), null);
 		assert.ok(await ref.capture!({ capture: id }, ctx));
-		const newMark = await ref.mark!({ capture: id, mark, request: "key" }, ctx);
-		assert.notEqual(newMark.id, added.id);
 		await ref.pin!({ capture: id, pinned: false }, ctx);
 		await until(
 			ref.manifest!,
@@ -343,5 +344,48 @@ it("requires a personal read on the right board, a current discuss tick and a li
 	await k.holding(ann, k.pi, board, async (ref, ctx) => {
 		await assert.rejects(ref.freeze!(save, ctx), /previewGone/);
 		assert.equal(await ref.capture!({ capture: version }, ctx), null);
+	});
+});
+
+for (const request of ["fresh", "reused"])
+	it(`accepts ${request} mark and freeze keys as the first operation after unrelated expiry`, async () => {
+		const ann = await k.person("Ann");
+		for (const freeze of [false, true]) {
+			const board = await k.thingIn(k.pi);
+			await k.holding(ann, k.pi, board, async (ref, ctx) => {
+				const capture = ref.manifest!.value.latest!;
+				const mark = { focus: { selection: { span: "payment" } } };
+				const first = await ref.mark!({ capture, mark, request: "reused" }, ctx);
+				now += 7 * 86400000 - 1;
+				const { id } = await ref.poll!({ base: 1 }, ctx);
+				await ref.freeze!({ id, request: "save" }, ctx);
+				now++;
+				const write = () =>
+					freeze ? ref.freeze!({ id, request }, ctx) : ref.mark!({ capture: id, mark, request }, ctx);
+				const receipt = await write();
+				assert.notEqual(receipt.id, first.id);
+				assert.deepEqual(await write(), receipt);
+				assert.equal(await ref.review!({ capture }, ctx), null);
+				assert.equal((await ref.review!({ capture: id }, ctx))?.anchors.length, freeze ? 0 : 1);
+			});
+		}
+	});
+
+it("replays a reply receipt after resolution but refuses new replies until reopened", async () => {
+	const ann = await k.person("Ann");
+	const board = await k.thingIn(k.pi);
+	await k.holding(ann, k.pi, board, async (ref, ctx) => {
+		const capture = ref.manifest!.value.latest!;
+		const anchor = (await ref.review!({ capture }, ctx))!.anchors[0]!.id;
+		const { id: thread } = await ref.comment!({ capture, anchor, text: "When?", request: "q" }, ctx);
+		const reply = { capture, thread, text: "14:05", request: "r" };
+		const receipt = await ref.reply!(reply, ctx);
+		await ref.resolve!({ capture, thread, resolved: true }, ctx);
+		assert.deepEqual(await ref.reply!(reply, ctx), receipt);
+		const followup = { ...reply, text: "14:05 UTC", request: "follow" };
+		await assert.rejects(ref.reply!(followup, ctx), /closedThread/);
+		assert.equal((await ref.review!({ capture }, ctx))?.threads[0]?.comments.length, 2);
+		await ref.resolve!({ capture, thread, resolved: false }, ctx);
+		await ref.reply!(followup, ctx);
 	});
 });

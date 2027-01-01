@@ -17,7 +17,7 @@ import { Expansion } from "@earendil-works/pi-roam/v1/worker/mentions";
 import * as Schema from "effect/Schema";
 import { pluginRepository } from "../../../shared/testing.ts";
 import { type BoardId, BoardKind } from "../contract.ts";
-import { evidenceMention } from "../mention.ts";
+import { discussProbe, evidenceMention } from "../mention.ts";
 
 const folder = await pluginRepository("strata");
 let server: TestServer;
@@ -249,18 +249,48 @@ it("checks an invitation as its receiving agent at send time, binds the exact co
 		thread: point.thread,
 		question: point.second,
 	});
-	const check = () =>
+	const check = (...chips: (ReturnType<typeof evidenceMention> | ReturnType<typeof discussProbe>)[]) =>
 		h.host.root(
 			async (ctx) => {
 				const checker = await ctx.get(Mentions, { session: h.session, conversation: "1" as ConversationKey });
-				return checker.check!({ mentions: [{ type: followUp.type, subject: followUp.subject }] }, ctx);
+				return checker.check!({ mentions: chips.map(({ type, subject }) => ({ type, subject })) }, ctx);
 			},
 			context,
 			{ principal },
 		);
-	assert.deepEqual(await check(), ["readable"]);
+	// The grant still exists, but the first question was answered. A retry with the same ID must not
+	// wake the recipient with an unavailable chip, nor can a different comment or expired board pass.
+	assert.deepEqual(
+		await check(
+			chip,
+			followUp,
+			evidenceMention({ ...followUp.subject, comment: point.comment }),
+			evidenceMention({ ...followUp.subject, capture: "gone" }),
+			evidenceMention({ ...followUp.subject, anchor: "wrong" }),
+		),
+		["unavailable", "readable", "unavailable", "unavailable", "unavailable"],
+	);
+	const resolve = (resolved: boolean) =>
+		server.host.root(
+			async (ctx) => {
+				const ref = await ctx.get(BoardKind.contract, { workspace, thing: board });
+				await ref.resolve!({ capture: point.capture, thread: point.thread, resolved }, ctx);
+			},
+			context,
+			{ principal },
+		);
+	await resolve(true);
+	assert.deepEqual(await check(followUp), ["unavailable"]);
+	assert.equal((await expandMention(followUp)).mention.outcome, "unavailable");
+	await resolve(false);
+	const probe = discussProbe(followUp.subject, h.session);
+	const ordinary = evidenceMention(probe.subject);
+	assert.ok(!("probeFor" in ordinary.subject));
+	assert.deepEqual(await check(followUp, probe, ordinary), ["readable", "readable", "readable"]);
+	await role(board, "viewer");
+	assert.deepEqual(await check(followUp, probe, ordinary), ["unavailable", "unavailable", "readable"]);
 	await role(board, "none");
-	assert.deepEqual(await check(), ["unavailable"]);
+	assert.deepEqual(await check(followUp), ["unavailable"]);
 	const refused = await expandMention(followUp);
 	assert.equal(refused.mention.outcome, "unavailable");
 	assert.doesNotMatch(JSON.stringify(refused.content), /Frozen Strata|Private|Later|Payment|retry/);

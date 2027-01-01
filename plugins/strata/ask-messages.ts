@@ -9,7 +9,7 @@ export const askMessages = strataPlugin.messages(
 			loading: "Checking access…",
 			none: "No sessions available here.",
 			unavailable: "Can’t confirm the audience or your permission to send there.",
-			denied: "The session’s agent needs access to this evidence. No prompt was sent.",
+			denied: "The request is no longer open or the session’s agent can’t access this evidence. No prompt was sent.",
 			audience: (place: string, session: string) => `Main conversation in ${place} · ${session}`,
 			roles: (n: number) => `${n} visible access entries. Groups and inherited roles may include more people.`,
 			transcript: "Message to the session",
@@ -36,7 +36,8 @@ export const askMessages = strataPlugin.messages(
 			loading: "Zugriff wird geprüft…",
 			none: "Hier sind keine Sitzungen verfügbar.",
 			unavailable: "Empfängerkreis oder Senderecht konnte nicht geprüft werden.",
-			denied: "Der Agent der Sitzung braucht Zugriff auf diese Belege. Es wurde keine Nachricht gesendet.",
+			denied:
+				"Die Anfrage ist nicht mehr offen oder der Agent hat keinen Zugriff auf die Belege. Es wurde keine Nachricht gesendet.",
 			audience: (place: string, session: string) => `Hauptunterhaltung in ${place} · ${session}`,
 			roles: (n: number) =>
 				`${n} sichtbare Zugriffsregeln. Gruppen und geerbte Rollen können weitere Personen einschließen.`,

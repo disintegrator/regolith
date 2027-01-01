@@ -1,10 +1,18 @@
-import { callerKeyOf, until, contribute, defineFacet, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import {
+	callerKeyOf,
+	ThingPlace,
+	until,
+	contribute,
+	defineFacet,
+	type PiRoamPrincipal,
+} from "@earendil-works/pi-roam/v1";
 import {
 	callerOf,
 	callerKey,
 	Http,
 	People,
 	SessionAccess,
+	ServerRuntime,
 	Things,
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
@@ -49,9 +57,10 @@ export function server(clock: Effect.Effect<number>) {
 			deleted: async (board, ctx) => {
 				await (await ctx.get(Store, {})).clear({ board }, ctx);
 			},
-			implement: ({ thing: board, workspace, self }) => {
+			implement: ({ thing: board, self }) => {
 				const store = self.get(Store, {});
 				const things = self.get(Things, {});
+				const runtime = self.registry(ServerRuntime);
 				return {
 					manifest: () =>
 						self.derive([self.liveQuery(store.manifests.one, { board }, { first: 1 })], ([{ rows }]) => rows[0]!),
@@ -60,6 +69,10 @@ export function server(clock: Effect.Effect<number>) {
 					freeze: (input, ctx) => store.freeze({ board, input, author: authorOf(ctx.principal) }, ctx),
 					capture: (input, ctx) => store.capture({ board, input }, ctx),
 					review: (input, ctx) => store.review({ board, input }, ctx),
+					mayAnswer: (input, ctx) =>
+						ctx.principal?.kind === "worker"
+							? store.mayAnswer({ board, input, session: ctx.principal.session }, ctx)
+							: Promise.resolve(false),
 					// This method records the question only. The person's native submission checks their
 					// Send permission again; neither a comment nor an answer can send anything.
 					ask: (input, ctx) =>
@@ -75,11 +88,19 @@ export function server(clock: Effect.Effect<number>) {
 									const { answer } = await ctx.get(SessionAccess, { session, callerKey: callerKeyOf(author) });
 									const destination = await until(answer, (value) => value !== undefined, call);
 									if (!destination?.ticks.includes("send")) return false;
-									const recipient = await things.answerOf(
-										{ workspace, thing: board, callerKey: callerKeyOf({ kind: "agent", session }) },
+									// Match getThingWith: a session's grant is authoritative even when it only
+									// allows reading. Only a missing hold permits a second lookup, at the board's
+									// actual home (not whichever workspace the sender opened it through).
+									const target = { thing: board, callerKey: callerKeyOf({ kind: "agent", session }) };
+									const through = await things.answerOf({ ...target, workspace: session }, call);
+									if (through !== null) return through.ticks.includes("discuss");
+									const home = await runtime.value.host.root(
+										async (root) => (await root.get(ThingPlace, { thing: board })).workspace.value,
 										call,
 									);
-									return recipient?.ticks.includes("discuss") === true;
+									if (home === session) return false;
+									const atHome = await things.answerOf({ ...target, workspace: home }, call);
+									return atHome?.ticks.includes("discuss") === true;
 								}).pipe(
 									Effect.timeout(2000),
 									Effect.orElseSucceed(() => false),

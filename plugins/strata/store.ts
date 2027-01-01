@@ -1,6 +1,8 @@
 import {
 	and,
 	CallerKey,
+	bool,
+	SessionId,
 	type Context,
 	eq,
 	type FacetHost,
@@ -22,12 +24,14 @@ import { valuesOf } from "../../shared/watching.ts";
 import { Previews } from "./previews.ts";
 import {
 	Board,
+	type SavedRequest,
 	freeze,
 	planRead,
 	live,
 	make,
 	pin,
 	post,
+	mayAnswer,
 	readCapture,
 	readReview,
 	rerun,
@@ -36,6 +40,7 @@ import {
 } from "./operations.ts";
 import {
 	Ask,
+	MayAnswer,
 	BoardId,
 	Freeze,
 	Frozen,
@@ -72,6 +77,21 @@ const Discussions = strataPlugin.table("discussions", {
 	columns: { ...at, review: json(Review, { version: 1 }) },
 	key: ["board", "capture"],
 });
+// Only unanswered invitations. This index contains no text or evidence and shares the review transaction.
+const Invitations = strataPlugin.table("invitations", {
+	version: 1,
+	columns: {
+		...at,
+		question: str(),
+		session: str<SessionId>(),
+		anchor: str(),
+		thread: str(),
+		comment: str(),
+		resolved: bool(),
+		due: int(),
+	},
+	key: ["board", "capture", "question"],
+});
 const Receipts = strataPlugin.table("receipts", {
 	version: 1,
 	columns: { ...at, actor: CallerKey, request: str(), payload: str(), id: str() },
@@ -92,6 +112,7 @@ export const Store = strataPlugin.local("store", {
 		freeze: method(obj({ board: BoardId, input: Freeze, author: nullable(Author) }), Frozen),
 		capture: method(obj({ board: BoardId, input: OnCapture }), nullable(Capture)),
 		review: method(obj({ board: BoardId, input: OnCapture }), nullable(Review)),
+		mayAnswer: method(obj({ board: BoardId, input: MayAnswer, session: SessionId }), bool()),
 		post: method(
 			obj({ board: BoardId, input: union([AddMark, OpenThread, Reply, Ask]), author: nullable(Author) }),
 			Receipt,
@@ -112,14 +133,32 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effec
 		const records = self.table(Records),
 			evidence = self.table(Evidence),
 			discussions = self.table(Discussions),
-			receipts = self.table(Receipts);
+			receipts = self.table(Receipts),
+			invitations = self.table(Invitations);
 		function run<A>(board: BoardId, action: Effect.Effect<A, RoamError, Board>, ctx: Context) {
 			return self.tx(
 				(tx) =>
 					runRoam(
 						Effect.flatMap(clock, (now) => {
+							// Chord forbids reads after a bulk delete. Hide expired receipts from this operation,
+							// then purge them before writing a replacement with the same principal/request key.
+							const expired = new Set<string>();
+							const pending: SavedRequest[] = [];
 							const store = Board.of({
 								now,
+								invitation: (capture, question) =>
+									fromRoam(() => tx.get(invitations, { board, capture, question })),
+								invite: (capture, question, target) =>
+									tx.put(invitations, { board, capture, question, ...target }),
+								answered: (capture, question) => tx.delete(invitations, { board, capture, question }),
+								closed: (capture, thread, resolved) =>
+									tx.updateWhere(
+										invitations,
+										(r) => and(eq(r.board, board), eq(r.capture, capture), eq(r.thread, thread)),
+										{ resolved },
+									),
+								deadline: (capture, due) =>
+									tx.updateWhere(invitations, (r) => and(eq(r.board, board), eq(r.capture, capture)), { due }),
 								preview: (actor, id) => previews.lookup(board, actor, id, now),
 								receiptSpace: (capture) =>
 									fromRoam(
@@ -151,12 +190,22 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effec
 								remove: (capture) => {
 									tx.delete(evidence, { board, capture });
 									tx.delete(discussions, { board, capture });
-									tx.deleteWhere(receipts, (r) => and(eq(r.board, board), eq(r.capture, capture)));
+									tx.deleteWhere(invitations, (r) => and(eq(r.board, board), eq(r.capture, capture)));
+									expired.add(capture);
 								},
-								lookup: (key) => fromRoam(() => tx.get(receipts, { board, ...key })),
-								remember: (receipt) => tx.put(receipts, { board, ...receipt }),
+								lookup: (key) =>
+									fromRoam(async () => {
+										const receipt = await tx.get(receipts, { board, ...key });
+										return receipt && expired.has(receipt.capture) ? undefined : receipt;
+									}),
+								remember: (receipt) => pending.push(receipt),
 							});
-							return Effect.provideService(action, Board, store);
+							return Effect.map(Effect.provideService(action, Board, store), (result) => {
+								for (const capture of expired)
+									tx.deleteWhere(receipts, (r) => and(eq(r.board, board), eq(r.capture, capture)));
+								for (const receipt of pending) tx.put(receipts, { board, ...receipt });
+								return result;
+							});
 						}),
 						ctx,
 					),
@@ -182,6 +231,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effec
 					tx.deleteWhere(evidence, (r) => eq(r.board, board));
 					tx.deleteWhere(discussions, (r) => eq(r.board, board));
 					tx.deleteWhere(receipts, (r) => eq(r.board, board));
+					tx.deleteWhere(invitations, (r) => eq(r.board, board));
 					return null;
 				}, ctx),
 			make: ({ board, input, author }, ctx) => run(board, make(input, author), ctx),
@@ -198,6 +248,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effec
 			},
 			capture: ({ board, input }, ctx) => run(board, readCapture(input.capture), ctx),
 			review: ({ board, input }, ctx) => run(board, readReview(input.capture), ctx),
+			mayAnswer: ({ board, input, session }, ctx) => run(board, mayAnswer(input, session), ctx),
 			post: ({ board, input, author }, ctx) => run(board, post(input, author), ctx),
 			resolve: ({ board, input }, ctx) => run(board, resolve(input), ctx),
 			pin: ({ board, input }, ctx) => run(board, pin(input), ctx),

@@ -1,6 +1,6 @@
 // The only data a drag, copy or invitation takes: the destination to open and opaque IDs. Never titles,
 // notes or samples. The expansion checks all relationships again as the destination session.
-import { obj, opt, type Static, str, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { obj, opt, SessionId, type Static, str, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { defineMentionType, mentionPart } from "@earendil-works/pi-roam/v1/mentions";
 import type { BoardId } from "./contract.ts";
 import type { Selection } from "./model.ts";
@@ -15,10 +15,17 @@ const Subject = obj({
 	thread: opt(str(id)),
 	comment: opt(str(id)),
 	question: opt(str(id)),
+	// A check-only subject, never a chip. Neither this field nor the check grants any access.
+	probeFor: opt(SessionId),
 });
 export type EvidenceSubject = Static<typeof Subject>;
 export const EvidenceMention = defineMentionType(strataPlugin.id("evidence"), Subject);
 export const questionLabel = "Strata question";
+
+/** Check Discuss as the intended session before the person posts a private draft. No send part or label. */
+export function discussProbe({ workspace, board, capture, anchor }: EvidenceSubject, probeFor: SessionId) {
+	return { type: EvidenceMention.name, subject: { workspace, board, capture, anchor, probeFor } };
+}
 
 /** Never use board data for the label (visible before any access check). */
 export function evidenceMention({ workspace, board, capture, anchor, thread, comment, question }: EvidenceSubject) {

@@ -1,21 +1,23 @@
 // Only the signed-in page can submit to a conversation. Nothing in this view runs an agent on a render, a
 // comment, a receipt or a new reply. Choosing a session makes no grant and never changes the board's audience.
 import { Button, Stack, Text } from "@earendil-works/elanor-react";
-import { idOf, PI_WORKSPACE, type SessionId, sessionOf, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import { idOf, PI_WORKSPACE, type SessionId, sessionOf, withAbortSignal, withTicks } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { Mentions } from "@earendil-works/pi-roam/v1/mentions";
+import { Mentions, type MentionPart } from "@earendil-works/pi-roam/v1/mentions";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	CheckRow,
 	ErrorLine,
 	PickRow,
+	plugin,
 	RowHeading,
 	RowList,
 	RowNote,
 	SheetFrame,
+	slotOf,
 	SwitchRow,
 	useAction,
-	useHeld,
+	useHost,
 	useMessages,
 	usePeople,
 	useRolePlaces,
@@ -23,11 +25,12 @@ import {
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { askMessages } from "./ask-messages.ts";
 import type { Scene } from "./board-view.tsx";
 import styles from "./board.module.css";
-import { askInstruction, evidenceMention, questionLabel, selectionSummary } from "./mention.ts";
+import { askInstruction, discussProbe, evidenceMention, questionLabel, selectionSummary } from "./mention.ts";
+import { strataPlugin } from "./plugin.ts";
 import type { Anchor, Thread } from "./model.ts";
 
 type Draft = { text: string; request: string; clear: () => void };
@@ -170,7 +173,9 @@ function Audience(props: Preview & Done) {
 	);
 }
 
-const NONE = [] as const;
+// Keep only the opaque request across a closed sheet, not confirmation or any authority. A successful
+// delivery ends this attempt; explicitly asking the same question later will get a fresh ID.
+const requests = plugin(strataPlugin.name).pageSlot<string | undefined>("pending-ask", { initial: undefined });
 function Confirm({
 	scene,
 	anchor,
@@ -181,60 +186,89 @@ function Confirm({
 	done,
 }: Preview & Done & { conversation: ConversationKey; refresh: boolean }) {
 	const { t } = useMessages(askMessages);
-	const feed = useHeld(AgentConversation, { session, conversation }, NONE);
-	const mentions = useHeld(Mentions, { session, conversation }, NONE);
-	const sender = feed.kind === "ready" ? feed.held.can.send : undefined;
-	const checker = mentions.kind === "ready" ? mentions.held.can.send : undefined;
+	const host = useHost();
 	const { discuss, askAgent } = scene.held.can;
-	const action = useAction(sender);
+	const action = useAction(askAgent);
+	const capture = scene.capture.id;
+	const point = { workspace: scene.workspace, board: scene.thing, capture, anchor: anchor.id };
+	const key = JSON.stringify([
+		scene.thing,
+		capture,
+		anchor.id,
+		"thread" in target ? [target.thread, target.comment] : target.draft.request,
+		session,
+		conversation,
+		refresh,
+	]);
+	const slot = slotOf(host, requests, key);
+	const pendingRequest = useSyncExternalStore(slot.subscribe, slot.read);
 	const [confirmed, setConfirmed] = useState(false);
 	const [denied, setDenied] = useState(false);
-	const [request] = useState(() => crypto.randomUUID());
 	// A change of conversation or audience invalidates the confirmation before another step can send.
 	const controller = useRef<AbortController>(undefined);
-	useLayoutEffect(() => () => controller.current?.abort(), [sender, checker, discuss, askAgent]);
-	if (feed.kind === "loading" || mentions.kind === "loading") return <Text>{t("loading")}</Text>;
-	if (!sender || !checker || !askAgent || !discuss) return <ErrorLine text={t("unavailable")} />;
+	useLayoutEffect(() => () => controller.current?.abort(), [discuss, askAgent, slot]);
+	if (!askAgent || !discuss) return <ErrorLine text={t("unavailable")} />;
 	const send = async () => {
 		if (!confirmed || action.pending || controller.current) return;
 		const { signal } = (controller.current = new AbortController());
 		setDenied(false);
+		const request = slot.read() ?? crypto.randomUUID();
+		slot.set(request);
 		const result = await action.run(async (context) => {
 			const ctx = withAbortSignal(signal, context);
-			const capture = scene.capture.id;
-			const point = { workspace: scene.workspace, board: scene.thing, capture, anchor: anchor.id };
-			// The session's worker checks access as its agents, not the person at this page. The server separately
-			// checks Discuss there and the person's Send before issuing a question ID. Never send a text fallback.
-			const check = async ({ type, subject }: ReturnType<typeof evidenceMention>) =>
-				(await checker.check({ mentions: [{ type, subject }] }, ctx))[0] === "readable";
-			if (!(await check(evidenceMention(point)))) return false;
-			const thread =
-				"thread" in target
-					? target.thread
-					: (
-							await discuss.comment(
-								{ capture, anchor: anchor.id, text: target.text, request: target.draft.request },
-								ctx,
-							)
-						).id;
-			// A reply may have arrived before ask (or before this retry). The draft always means the
-			// original comment, not whichever message happens to be last now.
-			const comment =
-				"comment" in target
-					? target.comment
-					: (await discuss.review({ capture }, ctx))?.threads.find(
-							(item) => item.id === thread && item.anchor === anchor.id,
-						)?.comments[0]?.id;
-			if (!comment) return false;
-			const { id: question } = await askAgent.ask({ capture, thread, session, request, refresh, comment }, ctx);
-			const chip = evidenceMention({ ...point, thread, comment, question });
-			if (!(await check(chip))) return false;
-			signal.throwIfAborted();
-			await sender.submit(
-				{ parts: [askInstruction(refresh), chip], requestId: question, whenBusy: "followUp", to: "agent" },
-				ctx,
-			);
-			return true;
+			// Even holding either object can start an idle session. Open only on this confirmed click; never on
+			// selection, mounting a preview or restoring a pending request. The page acts as the signed-in person.
+			const destination = { session, conversation };
+			const mentions = await host.get(Mentions, destination, ctx);
+			try {
+				const checker = withTicks(mentions, "send");
+				if (!checker) throw new Error(t("unavailable"));
+				// The session's worker checks access as its agents, not the person at this page. The server separately
+				// checks Discuss there and the person's Send before issuing a question ID. Never send a text fallback.
+				const check = async ({ type, subject }: Pick<MentionPart, "type" | "subject">) =>
+					(await checker.check({ mentions: [{ type, subject }] }, ctx))[0] === "readable";
+				if (!(await check(discussProbe(point, session)))) return false;
+				const feed = await host.get(AgentConversation, destination, ctx);
+				try {
+					const sender = withTicks(feed, "send");
+					if (!sender) throw new Error(t("unavailable"));
+					const thread =
+						"thread" in target
+							? target.thread
+							: (
+									await discuss.comment(
+										{ capture, anchor: anchor.id, text: target.text, request: target.draft.request },
+										ctx,
+									)
+								).id;
+					// A reply may have arrived before ask (or before this retry). The draft always means the
+					// original comment, not whichever message happens to be last now.
+					const comment =
+						"comment" in target
+							? target.comment
+							: (await discuss.review({ capture }, ctx))?.threads.find(
+									(item) => item.id === thread && item.anchor === anchor.id,
+								)?.comments[0]?.id;
+					if (!comment) return false;
+					const { id: question } = await askAgent.ask(
+						{ capture, thread, session, request, refresh, comment },
+						ctx,
+					);
+					const chip = evidenceMention({ ...point, thread, comment, question });
+					if (!(await check(chip))) return false;
+					signal.throwIfAborted();
+					await sender.submit(
+						{ parts: [askInstruction(refresh), chip], requestId: question, whenBusy: "followUp", to: "agent" },
+						ctx,
+					);
+					if (slot.read() === request) slot.remove();
+					return true;
+				} finally {
+					feed.release();
+				}
+			} finally {
+				mentions.release();
+			}
 		});
 		controller.current = undefined;
 		if (signal.aborted || result.kind !== "done") return;
@@ -249,11 +283,11 @@ function Confirm({
 			<Button
 				hierarchy="primary"
 				data-strata-confirm-ask=""
-				disabled={!confirmed}
+				disabled={!confirmed || action.pending}
 				pending={action.pending}
 				onClick={send}
 			>
-				{t(action.error || denied ? "retry" : "send")}
+				{t(pendingRequest ? "retry" : "send")}
 			</Button>
 			{action.pending && <span role="status">{t("pending")}</span>}
 			{action.error && <RowNote>{t("failed")}</RowNote>}

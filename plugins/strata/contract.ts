@@ -31,6 +31,8 @@ export const Ask = obj({
 	refresh: opt(bool()),
 });
 export type Ask = Static<typeof Ask>;
+export const MayAnswer = obj({ capture: Key, anchor: Key, thread: Key, comment: opt(Key), question: Key });
+export type MayAnswer = Static<typeof MayAnswer>;
 export const Reply = obj({
 	question: opt(Key),
 	capture: Key,
@@ -82,6 +84,7 @@ export const BoardKind = strataPlugin.thing("board", {
 		comment: method(OpenThread, Receipt),
 		// Register a request, not a send. Only a confirmed native submission can put it into a conversation.
 		ask: method(Ask, Receipt),
+		mayAnswer: method(MayAnswer, bool()),
 		reply: method(Reply, Receipt),
 		resolve: method(Resolve),
 		pin: method(Pin),
@@ -90,11 +93,11 @@ export const BoardKind = strataPlugin.thing("board", {
 		rerun: method(obj({ base: int({ min: 1 }) }), Receipt),
 	},
 	ticks: {
-		askAgent: { label: messages.message("tickAsk"), for: "people", gives: ["ask"], atLeast: participant },
+		askAgent: { label: messages.message("tickAsk"), for: "people", gives: ["discuss", "ask"], atLeast: participant },
 		read: { label: messages.message("tickRead"), gives: ["manifest", "capture", "review", "poll"], atLeast: viewer },
 		discuss: {
 			label: messages.message("tickDiscuss"),
-			gives: ["read", "freeze", "mark", "comment", "reply", "resolve"],
+			gives: ["read", "freeze", "mark", "comment", "mayAnswer", "reply", "resolve"],
 			atLeast: participant,
 		},
 		edit: { label: messages.message("tickEdit"), gives: ["discuss", "pin", "revise", "rerun"], atLeast: editor },

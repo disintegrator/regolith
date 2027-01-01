@@ -1,13 +1,25 @@
 // One operation runs within one store transaction. Only the manifest is watched; a discussion never rewrites evidence.
 import { createHash } from "node:crypto";
-import { type CallerKey, callerKeyOf, epochOf, type Static, uuidv7 } from "@earendil-works/pi-roam/v1";
+import { type CallerKey, callerKeyOf, epochOf, type SessionId, type Static, uuidv7 } from "@earendil-works/pi-roam/v1";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import { denial, refusal, RoamError } from "../../shared/roam.ts";
 import { demo } from "./checkout.ts";
 import { execute } from "./previews.ts";
-import type { AddMark, Ask, Freeze, Make, LiveInput, OpenThread, Pin, Reply, Resolve, Revise } from "./contract.ts";
+import type {
+	AddMark,
+	Ask,
+	MayAnswer,
+	Freeze,
+	Make,
+	LiveInput,
+	OpenThread,
+	Pin,
+	Reply,
+	Resolve,
+	Revise,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import type { Author, Capture, Manifest, Publication, Review } from "./model.ts";
 import { validateDefinition, validateFocus, validatePublication } from "./planner.ts";
@@ -22,11 +34,24 @@ export interface SavedRequest extends RequestKey {
 	payload: string;
 	id: string;
 }
+interface Invitation {
+	session: SessionId;
+	anchor: string;
+	thread: string;
+	comment: string;
+	resolved: boolean;
+	due: number;
+}
 type Read<A> = Effect.Effect<A, RoamError>;
 export class Board extends Context.Service<
 	Board,
 	{
 		now: number;
+		invitation: (capture: string, question: string) => Read<Invitation | undefined>;
+		invite: (capture: string, question: string, target: Invitation) => void;
+		answered: (capture: string, question: string) => void;
+		closed: (capture: string, thread: string, resolved: boolean) => void;
+		deadline: (capture: string, due: number) => void;
 		preview: (actor: CallerKey, id: string) => { snapshot: Capture; base: number; original?: string } | undefined;
 		receiptSpace: (id: string) => Read<boolean>;
 		manifest: Read<Manifest | undefined>;
@@ -70,6 +95,24 @@ export const readCapture = Effect.fnUntraced(function* (id: string) {
 export const readReview = Effect.fnUntraced(function* (id: string) {
 	const board = yield* Board;
 	return (yield* live)?.captures.some((c) => c.id === id) ? yield* board.review(id) : null;
+});
+
+/** Availability is a single metadata lookup. Never fetch the review, manifest, or evidence to answer it. */
+export const mayAnswer = Effect.fnUntraced(function* (
+	{ capture, anchor, thread, comment, question }: MayAnswer,
+	session: SessionId,
+) {
+	const board = yield* Board;
+	const target = yield* board.invitation(capture, question);
+	return (
+		!!target &&
+		target.session === session &&
+		target.anchor === anchor &&
+		target.thread === thread &&
+		(comment === undefined || target.comment === comment) &&
+		!target.resolved &&
+		target.due > board.now
+	);
 });
 
 function fits(review: Review) {
@@ -165,7 +208,7 @@ export const pin = Effect.fnUntraced(function* ({ capture, pinned }: Static<type
 	if (expiresAt !== null && expiresAt <= board.now) {
 		board.remove(capture);
 		captures = captures.filter((c) => c.id !== capture);
-	}
+	} else board.deadline(capture, expiresAt ?? Number.MAX_SAFE_INTEGER);
 	board.save({ ...current, captures, latest: captures.at(-1)?.id ?? null });
 	return null;
 });
@@ -189,11 +232,13 @@ type Post = Ask | Static<typeof AddMark> | Static<typeof OpenThread> | Static<ty
 const discussion = Effect.fnUntraced(function* (id: string) {
 	const board = yield* Board;
 	const current = yield* live;
-	if (!current?.captures.some((c) => c.id === id)) return yield* fail("unavailable");
+	const entry = current?.captures.find((c) => c.id === id);
+	if (!current || !entry) return yield* fail("unavailable");
 	const review = yield* board.review(id);
 	if (!review) return yield* fail("unavailable");
 	return {
 		review,
+		due: entry.expiresAt ?? Number.MAX_SAFE_INTEGER,
 		save: (next: Review) => {
 			board.discuss(id, next);
 			board.save({
@@ -208,7 +253,7 @@ export const post = Effect.fnUntraced(function* (input: Post, author: Author | n
 	if (!author || author.kind === "example") return yield* fail("noAuthor");
 	const board = yield* Board;
 	const { capture, request } = input;
-	const { review, save } = yield* discussion(capture);
+	const { review, save, due } = yield* discussion(capture);
 	const actor = callerKeyOf(author);
 	const previous = yield* board.lookup({ request, actor });
 	const payload = digest(input);
@@ -248,11 +293,20 @@ export const post = Effect.fnUntraced(function* (input: Post, author: Author | n
 			comment,
 			...(input.refresh ? { refresh: true } : {}),
 		};
+		board.invite(capture, id, {
+			session: input.session,
+			anchor: thread.anchor,
+			thread: thread.id,
+			comment,
+			resolved: false,
+			due,
+		});
 		next = { ...review, questions: [...(review.questions ?? []), question] };
 	} else {
 		const thread = review.threads.find((t) => t.id === input.thread);
 		const citations = input.citations ?? [];
 		if (!thread || !citations.every(hasAnchor)) return yield* fail("noTarget");
+		if (thread.resolved) return yield* fail("closedThread");
 		const comment = { id, author, at, text: input.text, citations };
 		let updated = review;
 		if (input.question !== undefined) {
@@ -265,7 +319,7 @@ export const post = Effect.fnUntraced(function* (input: Post, author: Author | n
 				author.session !== question.session
 			)
 				return yield* denial("strata: cannot answer this question", { message: messages.message("cannotAnswer") });
-			if (thread.resolved) return yield* fail("closedThread");
+			board.answered(capture, question.id);
 			updated = { ...review, questions: review.questions!.map((q) => (q === question ? { ...q, answer: id } : q)) };
 		}
 		next = {
@@ -282,8 +336,11 @@ export const resolve = Effect.fnUntraced(function* ({ capture, thread, resolved 
 	const { review, save } = yield* discussion(capture);
 	const target = review.threads.find((t) => t.id === thread);
 	if (!target) return yield* fail("noTarget");
-	if (target.resolved !== resolved)
+	if (target.resolved !== resolved) {
+		const board = yield* Board;
+		board.closed(capture, thread, resolved);
 		save({ ...review, threads: review.threads.map((t) => (t === target ? { ...t, resolved } : t)) });
+	}
 	return null;
 });
 
