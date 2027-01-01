@@ -1,6 +1,18 @@
-# Two distinct reads
+# Private reads
 
 **Preview once** reads a deterministic local fixture. It has no address or credentials. It can save a separately confirmed projection. **Private pilot** uses a different one-use ticket and one fixed HTTPS operation. It is off by default. Its result cannot be shared, frozen, cited, passed to an agent or replayed through Strata. Board Edit alone does not authorize the source. Neither path uses the worker experiment below.
+
+## Datadog through Pi-managed MCP
+
+**Off by default.** An operator must explicitly trust one Pi-managed Datadog MCP server. Check its endpoint, sign-in, least-privilege source permissions, diagnostics and potential cost first. Set `STRATA_DATADOG_MCP_ID` at Pi server startup to that server thing’s exact UUID, not an alias, URL, session ID or credential. Remove the setting and restart to disable it. Do not point the trusted thing at another endpoint; disable access first and review any replacement. This is independent of `STRATA_PILOT_DIR` and the HTTPS broker.
+
+Use a board in a session whose worker is already running and already holds the connected server. The person needs board Edit and Preview once, session Send and Configure on the MCP thing. The worker needs board Edit and MCP Use in its own right. Neither the permission to ask nor the source ID grants the worker new access. No other server, workspace or HTTPS endpoint is tried on failure.
+
+This path uses an existing MCP server thing, not an HTTPS pilot permit. Its only template is **Cloud SQL → New connections**. It sends `get_datadog_metric` one raw timeseries query, `sum:gcp.cloudsql.database.postgresql.new_connection_count{database_id:PROJECT:INSTANCE}.as_count()`, for one exact database. No wildcard, grouped query, dashboard URL, source credential or free-form query is accepted. Only the count series is requested, not the separate rate formula. The Pub/Sub widgets group by project, topic or subscription; they are not interchangeable with this single series.
+
+A person reviews the exact database, worker session, MCP source and UTC bounds. The 15-minute window ends on a completed minute and does not slide while the review is open. Strata asks for a 60,000 ms interval and raw data, with `max_tokens: 2000`. The review and result expire five minutes after preparation. The invocation has a ten-second deadline. Strata accepts at most 65,536 bytes after buffering. Expect a tagged JSON array containing one series: `expression` must match the exact filtered query, `start_time` must match the approved start, and `interval_ms` and `point_count` must cover exactly 15 minutes. `scope: "*"` describes this ungrouped series, not the database selection. The 15 comma-separated counts are inside `values`; do not follow the metadata link. Reject unsupported replies rather than manufacturing samples. This path neither starts a model turn nor sends the preview to a conversation. It cannot save or replay the result.
+
+**Limits differ from direct HTTPS.** One approval allows one Strata tool invocation. Pi or the remote service can reconnect or retry internally, including after an authentication challenge. Pi can also send a health check after failure. A cancellation notification does not guarantee that the HTTP connection closes. Pi receives and buffers the reply before Strata validates its size and contents. A schema fingerprint detects visible changes but cannot lock the transport or attest read-only behavior. Upstream diagnostics may include errors. Use only a reviewed server and a least-privilege account; do not use MCP where a strict pre-buffer byte cap, atomic operation pin or guaranteed single network request is required. Cancellation can discard a late reply, not recall work the source has already received.
 
 ## Operator runbook: private pilot
 

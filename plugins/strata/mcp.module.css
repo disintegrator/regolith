@@ -1,0 +1,41 @@
+.database,
+.server {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	min-inline-size: 0;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.server {
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	overflow-wrap: anywhere;
+}
+
+.literal,
+.server code {
+	font: var(--semantic-typography-code-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.note,
+.server code {
+	color: var(--semantic-color-text-secondary);
+}
+
+.invalid {
+	color: var(--semantic-color-text-warning);
+}
+
+.reading {
+	display: grid;
+	align-items: center;
+	grid-template-columns: minmax(0, 1fr) minmax(6ch, auto);
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.bar {
+	display: block;
+	block-size: var(--semantic-dimension-size-x-small);
+	background: var(--semantic-color-text-link);
+}

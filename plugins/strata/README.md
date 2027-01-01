@@ -26,6 +26,12 @@ A person with both edit and **Preview once** permission can try a single aggrega
 
 The private plan and result expire 15 minutes after preparation or sooner on cancellation or server restart. There is no link to resume them. The seven-day capture retention policy applies only after sharing.
 
+## New connections · Datadog MCP
+
+On a session board, choose **Check Datadog MCP**. This checks availability without starting a worker or querying metrics. An operator must first [trust a Pi-managed MCP server](source/README.md#datadog-through-pi-managed-mcp). Strata never asks for a token.
+
+Choose the connected server, enter one Cloud SQL database ID (`project:instance`) and review the exact query, session and 15 complete UTC minutes. Approval is for one Strata invocation; Pi may retry internally and buffers the reply before Strata checks it. Upstream errors may appear in diagnostics. Cancel to stop waiting and discard late results. The private chart cannot be saved or shared through Strata. A missing count is not zero.
+
 ## Private pilot (off by default)
 
 This is a separate action, not an upgrade to **Preview once**. An operator must authorize one specific person, board, source revision and 15-minute window. Being an editor, following a dashboard or approving a local preview never grants source access.

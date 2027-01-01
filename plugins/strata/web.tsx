@@ -6,6 +6,7 @@ import { askMessages } from "./ask-messages.ts";
 import { authorMessages } from "./author-messages.ts";
 import { Board, BOARD_READ } from "./board-view.tsx";
 import { BoardKind, BoardView } from "./contract.ts";
+import { mcpMessages } from "./mcp-messages.ts";
 import { registerMentions } from "./mention-web.tsx";
 import { messages } from "./messages.ts";
 import { onceMessages } from "./once-messages.ts";
@@ -32,6 +33,7 @@ export default defineFacet((_host, self) => {
 	self.contribute(Translations, [
 		...messages.translations,
 		...onceMessages.translations,
+		...mcpMessages.translations,
 		...pilotMessages.translations,
 		...plotMessages.translations,
 		...liveMessages.translations,
