@@ -2,24 +2,20 @@
 import { Button, Stack } from "@earendil-works/elanor-react";
 import { withAbortSignal } from "@earendil-works/pi-roam/v1";
 import {
-	CheckRow,
 	ErrorLine,
-	locatedThing,
 	PageConnection,
-	RowList,
 	RowNote,
 	SheetFrame,
 	useAction,
-	useLocate,
 	useMessages,
-	useNames,
 	useRegistry,
 	useSheet,
 } from "@earendil-works/pi-roam/v1/web";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { Props } from "./board-view.tsx";
 import type { OncePlan } from "./contract.ts";
-import { instant } from "./inspection.ts";
+import { PrivatePilot } from "./pilot-view.tsx";
+import { completeCounts, Consent, Counts, Scope, Time, usePreviewBoard } from "./preview-details.tsx";
 import type { Capture } from "./model.ts";
 import { onceMessages } from "./once-messages.ts";
 import styles from "./once.module.css";
@@ -35,11 +31,18 @@ type Step =
 	| { kind: "ended"; text: Notice; error?: string };
 type Attempt = { controller: AbortController; busy: boolean; id?: string; timer?: number; saving?: boolean };
 
-export function PreviewOnce({ board, hold }: { board: Props; hold?: () => void }) {
+export function PreviewActions({ board, hold }: { board: Props; hold?: () => void }) {
 	const access = board.held.can.edit && board.held.can.previewOnce;
 	const base = board.held.data.manifest.revision;
 	// A revoked grant, another board or a new revision takes the sheet and its pending calls with it.
-	return access && <Launcher key={`${board.workspace}:${board.thing}:${base}`} {...{ board, access, base, hold }} />;
+	return (
+		access && (
+			<Fragment key={`${board.workspace}:${board.thing}:${base}`}>
+				<Launcher {...{ board, access, base, hold }} />
+				<PrivatePilot {...{ board, access, base, hold }} />
+			</Fragment>
+		)
+	);
 }
 
 function Launcher({
@@ -119,17 +122,7 @@ function Launcher({
 			if (signal.aborted) return;
 			if (result.kind === "failed") return finish("failed", result.error);
 			if (Date.now() >= plan.expiresAt) return finish("expired");
-			// The table reviews one complete minute series. Never offer to save an empty or partial result.
-			const { frames } = result.value.snapshot;
-			if (
-				frames.truncated ||
-				frames.series.length !== 1 ||
-				frames.series[0]!.samples.length !== plan.buckets ||
-				frames.series[0]!.samples.some(
-					({ at, value }, i) => at !== plan.window.from + i * plan.stepMs || value === null,
-				)
-			)
-				return finish("incomplete");
+			if (!completeCounts(plan, result.value.snapshot)) return finish("incomplete");
 			attempt.busy = false;
 			setStep({ kind: "private", plan, ...result.value });
 			return;
@@ -183,10 +176,6 @@ function Launcher({
 	);
 }
 
-function Time({ at }: { at: number }) {
-	return <time dateTime={new Date(at).toISOString()}>{instant(at)} UTC</time>;
-}
-
 type DetailsProps = {
 	board: Props;
 	review: Review;
@@ -197,26 +186,15 @@ type DetailsProps = {
 
 function Details({ board, review, close, change, submit }: DetailsProps) {
 	const { t } = useMessages(onceMessages);
-	const { workspace, thing } = board;
 	const { plan, kind } = review;
-	const names = useNames();
-	const location = useLocate({ kind: "thing", workspace, thing });
-	const row = locatedThing(location);
+	const location = usePreviewBoard(board, plan);
 	const title = useRef<HTMLHeadingElement>(null);
 	useLayoutEffect(() => {
 		title.current?.focus();
 	}, [location.kind]);
 	if (location.kind === "loading") return <p role="status">{t("locating")}</p>;
 	if (location.kind === "failed") return <ErrorLine text={location.error} />;
-	// An inherited board is published at its own home, not in the place it was opened through.
-	const path = location.kind === "ready" ? location.path : [];
-	const home = path.findIndex((p) => p.workspace === plan.home);
-	if (!row?.letIn || !row.available || row.thing !== plan.board || (row.from ?? workspace) !== plan.home || home < 0)
-		return <ErrorLine text={t("unavailable")} />;
-	const destination = [
-		...path.slice(0, home + 1).map((p) => names.place(p.kind, p.name)),
-		names.thing(row.kind, row.name),
-	].join(" › ");
+	const destination = location.name;
 	return (
 		<>
 			<h3 ref={title} tabIndex={-1} className={styles.title}>
@@ -239,20 +217,7 @@ function Details({ board, review, close, change, submit }: DetailsProps) {
 						</dd>
 					</>
 				)}
-				<dt>{t("scope")}</dt>
-				<dd>
-					{t("filters", plan.service, plan.region)}
-					<br />
-					{t("fixed")}
-				</dd>
-				<dt>{t("start")}</dt>
-				<dd>
-					<Time at={plan.window.from} />
-				</dd>
-				<dt>{t("end")}</dt>
-				<dd>
-					<Time at={plan.window.to} />
-				</dd>
+				<Scope plan={plan} />
 				{kind === "request" ? (
 					<>
 						<dt>{t("cost")}</dt>
@@ -282,7 +247,7 @@ function Details({ board, review, close, change, submit }: DetailsProps) {
 			{kind !== "request" && (
 				<>
 					<RowNote>{t("onlyCounts")}</RowNote>
-					<Counts capture={review.snapshot} />
+					<Counts series={review.snapshot.frames.series[0]!} />
 				</>
 			)}
 			{kind === "share" && <RowNote>{t("retention")}</RowNote>}
@@ -294,68 +259,16 @@ function Details({ board, review, close, change, submit }: DetailsProps) {
 					<Button onClick={() => change({ ...review, kind: "share" })}>{t("review")}</Button>
 				</div>
 			) : (
-				<Confirm
+				<Consent
 					key={destination}
-					sharing={kind === "share"}
+					label={t(kind === "share" ? "checkSave" : "checkRead")}
+					description={t(kind === "share" ? "saveHelp" : "readHelp")}
+					cancel={t(kind === "share" ? "keep" : "deny")}
+					action={t(kind === "share" ? "save" : "approve")}
 					proceed={() => submit(review)}
 					back={kind === "request" ? close : () => change({ ...review, kind: "private" })}
 				/>
 			)}
-		</>
-	);
-}
-
-/** The same complete table for inspection and consent. No selection, pagination or hidden records. */
-function Counts({ capture }: { capture: Capture }) {
-	const { t } = useMessages(onceMessages);
-	const series = capture.frames.series[0]!;
-	return (
-		<table className={styles.counts}>
-			<caption>
-				{series.label} · {t("count", series.samples.length, series.stepMs / 1000)}
-			</caption>
-			<thead>
-				<tr>
-					<th scope="col">{t("minute")}</th>
-					<th scope="col">{t("counts")}</th>
-				</tr>
-			</thead>
-			<tbody>
-				{series.samples.map(({ at, value }) => (
-					<tr key={at}>
-						<th scope="row">
-							<time dateTime={new Date(at).toISOString()}>{instant(at).slice(0, 16)}</time>
-						</th>
-						<td>{value}</td>
-					</tr>
-				))}
-			</tbody>
-		</table>
-	);
-}
-
-// Never carry the checkbox across a new plan, a change of destination or a return from Keep private.
-function Confirm({ sharing, back, proceed }: { sharing: boolean; back: () => void; proceed: () => void }) {
-	const { t } = useMessages(onceMessages);
-	const [confirmed, setConfirmed] = useState(false);
-	return (
-		<>
-			<RowList>
-				<CheckRow
-					label={t(sharing ? "checkSave" : "checkRead")}
-					description={t(sharing ? "saveHelp" : "readHelp")}
-					checked={confirmed}
-					onChange={setConfirmed}
-				/>
-			</RowList>
-			<div className={styles.actions}>
-				<Button hierarchy="tertiary" onClick={back}>
-					{t(sharing ? "keep" : "deny")}
-				</Button>
-				<Button hierarchy="primary" disabled={!confirmed} onClick={() => confirmed && proceed()}>
-					{t(sharing ? "save" : "approve")}
-				</Button>
-			</div>
 		</>
 	);
 }

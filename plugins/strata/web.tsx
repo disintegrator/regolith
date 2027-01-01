@@ -9,6 +9,7 @@ import { BoardKind, BoardView } from "./contract.ts";
 import { registerMentions } from "./mention-web.tsx";
 import { messages } from "./messages.ts";
 import { onceMessages } from "./once-messages.ts";
+import { pilotMessages } from "./pilot-messages.ts";
 import { boardRoute } from "./route.ts";
 import { viewMessages } from "./view-messages.ts";
 
@@ -31,6 +32,7 @@ export default defineFacet((_host, self) => {
 	self.contribute(Translations, [
 		...messages.translations,
 		...onceMessages.translations,
+		...pilotMessages.translations,
 		...plotMessages.translations,
 		...liveMessages.translations,
 		...viewMessages.translations,
