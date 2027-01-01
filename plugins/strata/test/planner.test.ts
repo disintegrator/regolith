@@ -1,0 +1,175 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { epochOf, epochPlus } from "@earendil-works/pi-roam/v1";
+import { checkout, checkoutTargets, demo } from "../checkout.ts";
+import type { Definition, Focus, Frames, Publication } from "../model.ts";
+import {
+	MAX_BYTES,
+	preview,
+	validateDefinition,
+	validateFocus,
+	validateFrames,
+	validatePublication,
+} from "../planner.ts";
+
+function supplied() {
+	const { definition, marks } = demo();
+	const frames = checkout(definition, false);
+	delete definition.binding;
+	return { definition, frames, marks };
+}
+
+it("shares a panel graph and a single input across all three panels, whether supplied or bound", () => {
+	const bound = demo();
+	const jit = supplied();
+	assert.deepEqual(jit.definition.panels, bound.definition.panels);
+	assert.deepEqual(jit.definition.links, bound.definition.links);
+	assert.equal(validatePublication(bound), undefined);
+	assert.equal(validatePublication(jit), undefined);
+	assert.deepEqual(preview(bound), { calls: 1, maxBytes: MAX_BYTES, panels: 3 });
+	assert.deepEqual(preview(jit), { calls: 0, maxBytes: Buffer.byteLength(JSON.stringify(jit.frames)), panels: 3 });
+	assert.ok(validatePublication({ ...bound, frames: jit.frames }));
+	assert.ok(validatePublication({ definition: jit.definition }));
+});
+
+it("preflights the actual initial IDs and original comparison times, never the late arrival", () => {
+	const { definition } = demo();
+	const first = checkout(definition, false);
+	const next = checkout(definition, true);
+	for (const signal of ["latency", "logs", "spans"] as const)
+		assert.deepEqual(
+			first[signal].map((r) => r.id),
+			checkoutTargets[signal],
+		);
+	const [current, previous] = first.latency;
+	assert.equal(current.samples[0].value, 480);
+	assert.equal(current.samples[12].value, 3_100);
+	assert.equal(previous.samples[12].at + 3_600_000, current.samples[12].at);
+	assert.equal(first.logs[0].traceId, undefined);
+	const payment = first.spans[1];
+	assert.equal(payment.durationMs, 2_800);
+	for (const row of first.logs.slice(1)) {
+		assert.equal(row.traceId, payment.traceId);
+		assert.ok(row.at >= payment.start && row.at < payment.start + payment.durationMs);
+	}
+	assert.deepEqual(
+		next.logs.filter((r) => r.id !== "late"),
+		first.logs,
+	);
+	const focus = { selection: { rows: ["late"] } };
+	assert.ok(validatePublication({ definition, marks: [{ focus }] }));
+	assert.ok(validateFocus(focus, definition, first));
+	assert.equal(validateFocus(focus, definition, next), undefined);
+});
+
+it("refuses unknown fields, executable bindings, cycles, invalid link directions and incompatible units", () => {
+	const { definition, frames } = supplied();
+	const bound = demo().definition;
+	for (const binding of [
+		{ ...bound.binding, javascript: "return []" },
+		{ ...bound.binding, tool: "other_operation" },
+		{ ...bound.binding, template: "checkout.v2" },
+		{ ...bound.binding, source: "other" },
+	])
+		assert.ok(validateDefinition({ ...definition, binding } as Definition));
+	const edges: Definition["links"] = [
+		{ from: "logs", to: "trend", by: "interval" },
+		{ from: "trend", to: "trend", by: "interval" },
+		{ from: "trace", to: "missing", by: "trace" },
+		{ from: "trend", to: "logs", by: "trace" },
+		definition.links[0],
+	];
+	for (const edge of edges) assert.ok(validateDefinition({ ...definition, links: [...definition.links, edge] }));
+	const { panels } = definition;
+	assert.ok(validateDefinition({ ...definition, panels: [panels[0], panels[0], panels[2]] }));
+	assert.equal(validateDefinition({ ...definition, panels: panels.toReversed() }), undefined);
+	Object.assign(frames.latency[0], { unit: "seconds" });
+	assert.ok(validatePublication({ definition, frames }));
+});
+
+it("checks each boundary, preserves gaps, and treats range ends as exclusive", () => {
+	const { definition, frames } = supplied();
+	const { from, to } = definition.scope.window;
+	const wrong: ((copy: Frames) => void)[] = [
+		(f) => {
+			f.coverage.to = epochPlus(to, 1);
+		},
+		(f) => {
+			f.logs[2].at = to;
+		},
+		(f) => {
+			f.logs[2].id = f.logs[1].id;
+		},
+		(f) => {
+			f.logs.reverse();
+		},
+		(f) => {
+			f.spans[0].parent = "payment";
+		},
+		(f) => {
+			f.spans[1].traceId = "another-trace";
+		},
+		(f) => {
+			f.spans[1].durationMs = 1e300;
+		},
+		(f) => {
+			f.latency[1].samples[0].at = epochPlus(from, -3_600_001);
+		},
+		(f) => {
+			f.latency[0].samples.splice(2, 1);
+		},
+		(f) => {
+			f.latency[0].samples[0].value = 1e300;
+		},
+	];
+	for (const breakFrame of wrong) {
+		const copy = structuredClone(frames);
+		breakFrame(copy);
+		assert.ok(validateFrames(definition, copy), String(breakFrame));
+	}
+	frames.latency[0].samples[2].value = null;
+	frames.events[0].at = from;
+	frames.logs[2].at = epochPlus(to, -1);
+	assert.equal(validateFrames(definition, frames), undefined);
+	const focus: Focus = {
+		selection: { rows: ["retry-2", "retry-1"], span: "payment", interval: { from: epochPlus(from, 1), to } },
+		zoom: { from, to: epochPlus(from, 1) },
+		expanded: ["checkout"],
+	};
+	assert.equal(validateFocus(focus, definition, frames), undefined);
+	for (const selection of [
+		{},
+		{ rows: ["deploy", "deploy"] },
+		{ span: "missing" },
+		{ series: "missing" },
+		{ interval: { from, to: from } },
+		{ interval: { from, to: epochPlus(to, 1) } },
+	])
+		assert.ok(validateFocus({ selection }, definition, frames));
+	assert.ok(validateFocus({ ...focus, expanded: ["old"] }, definition, frames));
+});
+
+it("rejects unsafe clocks, too many buckets and UTF-8 over budget even for individually short strings", () => {
+	const jit = supplied();
+	const { scope } = jit.definition;
+	assert.ok(validateDefinition({ ...jit.definition, scope: { ...scope, stepMs: 1 } }));
+	assert.ok(
+		validateDefinition({
+			...jit.definition,
+			scope: { ...scope, window: { from: epochOf(1e40), to: epochOf(1e42) } },
+		}),
+	);
+	const oversized: Publication = {
+		...jit,
+		frames: {
+			...jit.frames,
+			logs: Array.from({ length: 180 }, (_, i) => ({
+				...jit.frames.logs[0],
+				id: String(i),
+				message: "界".repeat(1_000),
+			})),
+		},
+	};
+	assert.ok(JSON.stringify(oversized).length < MAX_BYTES);
+	assert.match(validatePublication(oversized)!, /512 KiB/);
+});

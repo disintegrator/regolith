@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "regolith.strata",
+	"version": "0.1.0",
+	"title": "Strata",
+	"requires": ["pi.harness", "pi.mentions"],
+	"description": "Investigate metrics, traces and logs together and discuss the evidence on a frozen board."
+}
