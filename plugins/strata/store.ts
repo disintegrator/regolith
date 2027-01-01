@@ -9,7 +9,6 @@ import {
 	method,
 	nullable,
 	obj,
-	opt,
 	type PiRoamPrincipal,
 	queries,
 	query,
@@ -20,9 +19,39 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { fromRoam, type RoamError, runRoam } from "../../shared/roam.ts";
 import { valuesOf } from "../../shared/watching.ts";
-import { Board, live, make, pin, post, readCapture, readReview, rerun, resolve, revise } from "./operations.ts";
-import { BoardId, AddMark, OnCapture, OpenThread, Pin, Receipt, Reply, Resolve, Revise, Revision } from "./contract.ts";
-import { Author, Capture, Manifest, Publication, Review } from "./model.ts";
+import { Previews } from "./previews.ts";
+import {
+	Board,
+	freeze,
+	planRead,
+	live,
+	make,
+	pin,
+	post,
+	readCapture,
+	readReview,
+	rerun,
+	resolve,
+	revise,
+} from "./operations.ts";
+import {
+	BoardId,
+	Freeze,
+	Frozen,
+	Make,
+	Poll,
+	LiveInput,
+	AddMark,
+	OnCapture,
+	OpenThread,
+	Pin,
+	Receipt,
+	Reply,
+	Resolve,
+	Revise,
+	Revision,
+} from "./contract.ts";
+import { Author, Capture, Manifest, Review } from "./model.ts";
 import { strataPlugin } from "./plugin.ts";
 
 const Records = strataPlugin.table("boards", {
@@ -57,7 +86,9 @@ export const Store = strataPlugin.local("store", {
 		deadlines: queries(obj({ board: BoardId, due: int() }), { next: obj({}) }),
 		sweep: method(which),
 		clear: method(which),
-		make: method(obj({ board: BoardId, publication: opt(Publication), author: nullable(Author) })),
+		make: method(obj({ board: BoardId, input: Make, author: nullable(Author) })),
+		poll: method(obj({ board: BoardId, input: LiveInput, actor: CallerKey }), Poll),
+		freeze: method(obj({ board: BoardId, input: Freeze, author: nullable(Author) }), Frozen),
 		capture: method(obj({ board: BoardId, input: OnCapture }), nullable(Capture)),
 		review: method(obj({ board: BoardId, input: OnCapture }), nullable(Review)),
 		post: method(
@@ -76,6 +107,7 @@ const never = Number.MAX_SAFE_INTEGER;
 
 export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effect<number>) {
 	host.serve(Store, (_params, self) => {
+		const previews = new Previews();
 		const records = self.table(Records),
 			evidence = self.table(Evidence),
 			discussions = self.table(Discussions),
@@ -87,6 +119,18 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effec
 						Effect.flatMap(clock, (now) => {
 							const store = Board.of({
 								now,
+								preview: (actor, id) => previews.lookup(board, actor, id, now),
+								receiptSpace: (capture) =>
+									fromRoam(
+										async () =>
+											(
+												await tx.page(
+													receipts,
+													query(Receipts).where((r) => and(eq(r.board, board), eq(r.capture, capture))),
+													128,
+												)
+											).items.length < 128,
+									),
 								manifest: fromRoam(async () => (await tx.get(records, { board }))?.manifest),
 								save: (manifest) =>
 									tx.put(records, {
@@ -132,13 +176,25 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effec
 			sweep: ({ board }, ctx) => run(board, Effect.as(live, null), ctx),
 			clear: ({ board }, ctx) =>
 				self.tx(async (tx) => {
+					previews.clear(board);
 					tx.delete(records, { board });
 					tx.deleteWhere(evidence, (r) => eq(r.board, board));
 					tx.deleteWhere(discussions, (r) => eq(r.board, board));
 					tx.deleteWhere(receipts, (r) => eq(r.board, board));
 					return null;
 				}, ctx),
-			make: ({ board, publication, author }, ctx) => run(board, make(publication, author), ctx),
+			make: ({ board, input, author }, ctx) => run(board, make(input, author), ctx),
+			freeze: ({ board, input, author }, ctx) => run(board, freeze(input, author), ctx),
+			poll: async ({ board, input, actor }, ctx) => {
+				// Leave the storage transaction before waiting for a shared read.
+				const { now, ...plan } = await run(board, planRead(input), ctx);
+				const snapshot = await previews.read(
+					{ ...plan, board, actor, base: input.base, original: input.original },
+					now,
+					ctx.abortSignal,
+				);
+				return { id: snapshot.id, snapshot: snapshot.id === input.known ? null : snapshot };
+			},
 			capture: ({ board, input }, ctx) => run(board, readCapture(input.capture), ctx),
 			review: ({ board, input }, ctx) => run(board, readReview(input.capture), ctx),
 			post: ({ board, input, author }, ctx) => run(board, post(input, author), ctx),

@@ -1,5 +1,5 @@
 import { contribute, defineFacet, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
-import { callerOf, Http, People, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { callerOf, callerKey, Http, People, thingServer } from "@earendil-works/pi-roam/v1/server";
 import * as Clock from "effect/Clock";
 import type * as Effect from "effect/Effect";
 import { BoardKind } from "./contract.ts";
@@ -34,7 +34,7 @@ export function server(clock: Effect.Effect<number>) {
 						if (named) author = { kind: "person", ...named };
 					}
 				}
-				await (await ctx.get(Store, {})).make({ board, ...input, author }, ctx);
+				await (await ctx.get(Store, {})).make({ board, input, author }, ctx);
 			},
 			deleted: async (board, ctx) => {
 				await (await ctx.get(Store, {})).clear({ board }, ctx);
@@ -44,6 +44,9 @@ export function server(clock: Effect.Effect<number>) {
 				return {
 					manifest: () =>
 						self.derive([self.liveQuery(store.manifests.one, { board }, { first: 1 })], ([{ rows }]) => rows[0]!),
+					poll: (input, ctx) =>
+						store.poll({ board, input, actor: callerKey(ctx.principal ?? { kind: "server" }) }, ctx),
+					freeze: (input, ctx) => store.freeze({ board, input, author: authorOf(ctx.principal) }, ctx),
 					capture: (input, ctx) => store.capture({ board, input }, ctx),
 					review: (input, ctx) => store.review({ board, input }, ctx),
 					mark: (input, ctx) => store.post({ board, input, author: authorOf(ctx.principal) }, ctx),

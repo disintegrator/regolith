@@ -7,7 +7,7 @@ import { Definition, Focus, Frames, type Interval, Publication } from "./model.t
 export const MAX_BYTES = 512 * 1024;
 const MAX_DURATION = 31 * 86_400_000;
 const MAX_BUCKETS = 4_096;
-const bytes = (value: Publication | Frames) => new TextEncoder().encode(JSON.stringify(value)).length;
+const bytes = (value: Publication | Frames | Definition) => new TextEncoder().encode(JSON.stringify(value)).length;
 const distinct = (ids: string[]) => new Set(ids).size === ids.length;
 const idsOf = (records: { id: string }[]) => records.map(({ id }) => id);
 // The UTC editor and the text equivalent both use four-digit calendar years.
@@ -30,15 +30,25 @@ export function validateDefinition(definition: Definition): string | undefined {
 	if (!epoch(from) || !epoch(to) || from >= to) return "Expected a non-empty UTC window.";
 	if (to - from > MAX_DURATION || to - from > MAX_BUCKETS * stepMs)
 		return "Narrow the window to at most 31 days and 4096 buckets.";
-	if (binding && (stepMs !== CHECKOUT_STEP || to - from !== CHECKOUT_LENGTH || from < 3_600_000))
+	if (bytes(definition) > 12 * 1024) return "Definition exceeds 12 KiB.";
+	if (
+		binding?.template === "signals.v1" &&
+		(to - from < 60_000 || stepMs < CHECKOUT_STEP || from < 3_600_000 || stepMs > to - from)
+	)
+		return "signals.v1 needs at least one minute, a preceding hour and a step between 10 seconds and the window length.";
+	if (
+		binding?.template === "checkout.v1" &&
+		(stepMs !== CHECKOUT_STEP || to - from !== CHECKOUT_LENGTH || from < 3_600_000)
+	)
 		return "checkout.v1 needs four minutes at a 10-second step and a preceding hour.";
 	const kinds = new Map(panels.map((panel) => [panel.id, panel.kind]));
 	if (kinds.size !== panels.length) return "Panel IDs must be unique.";
-	if (panels.length !== 3 || new Set(kinds.values()).size !== 3)
-		return "Use one plot, one waterfall and one rows panel.";
 	for (const panel of panels) {
-		if (panel.kind === "plot" && panel.thresholdMs !== undefined && panel.thresholdMs > MAX_DURATION)
-			return "Threshold is outside the supported millisecond range.";
+		if (panel.kind !== "plot") continue;
+		if (panel.series && !distinct(panel.series)) return "Each plot layer needs a distinct series.";
+		if (!binding) continue;
+		if (panel.series?.some((id) => !checkoutTargets.series.includes(id))) return "Series not in the template.";
+		if (panel.threshold && panel.threshold.unit !== "ms") return "The template produces milliseconds.";
 	}
 	// Only forward edges in plot → waterfall → rows (and plot → rows) are legal. This also rules out cycles.
 	const edges = new Set<string>();
@@ -50,7 +60,7 @@ export function validateDefinition(definition: Definition): string | undefined {
 				? source === "plot" && (target === "waterfall" || target === "rows")
 				: source === "waterfall" && target === "rows";
 		if (!valid) return "An interval links the plot to the waterfall or logs; a trace links the waterfall to logs.";
-		const edge = `${source}:${target}`;
+		const edge = JSON.stringify([link.from, link.to]);
 		if (edges.has(edge)) return "Duplicate link.";
 		edges.add(edge);
 	}
@@ -61,20 +71,30 @@ export function validateFrames(definition: Definition, frames: Frames): string |
 	const shape = checkValue(Frames, frames);
 	if (shape !== undefined) return shape;
 	if (bytes(frames) > MAX_BYTES) return "Frames exceed the 512 KiB budget.";
-	const { coverage, latency, logs, events, spans } = frames;
+	const { coverage, series, logs, events, spans } = frames;
 	if (!within(definition.scope.window, coverage)) return "Coverage must lie within the requested window.";
-	for (const records of [latency, logs, events, spans]) {
+	for (const records of [series, logs, events, spans]) {
 		if (!distinct(idsOf(records))) return "Record IDs must be unique within a signal.";
 	}
-	for (const series of latency) {
-		if (series.stepMs !== definition.scope.stepMs) return "Series resolution differs from the board step.";
+	const units = new Map(series.map(({ id, unit }) => [id, unit]));
+	for (const panel of definition.panels) {
+		if (panel.kind !== "plot") continue;
+		const inputs = panel.series ?? Array.from(units.keys());
+		if (inputs.some((id) => !units.has(id))) return "Unknown series in plot.";
+		const scale = new Set(inputs.map((id) => units.get(id)));
+		if (panel.threshold) scale.add(panel.threshold.unit);
+		if (scale.size > 1) return "Cannot overlay incompatible units or thresholds.";
+	}
+	for (const line of series) {
+		if (line.stepMs !== definition.scope.stepMs) return "Series resolution differs from the board step.";
 		let next: number | undefined;
-		for (const { at, value } of series.samples) {
-			const aligned = at + series.offsetMs;
+		for (const { at, value } of line.samples) {
+			const aligned = at + line.offsetMs;
 			if (!epoch(at) || !contains(coverage, aligned)) return "Sample outside coverage after alignment.";
 			if (next !== undefined && aligned !== next) return "Supply ordered, regular buckets; use null for gaps.";
-			if (value !== null && value > MAX_DURATION) return "Latency is outside the supported millisecond range.";
-			next = aligned + series.stepMs;
+			if (value !== null && line.unit === "ms" && (value < 0 || value > MAX_DURATION))
+				return "Duration is outside the supported millisecond range.";
+			next = aligned + line.stepMs;
 		}
 	}
 	for (const rows of [logs, events]) {
@@ -104,20 +124,29 @@ export function validateFrames(definition: Definition, frames: Frames): string |
 	return undefined;
 }
 
-function targetsOf({ latency, spans, logs }: Frames) {
-	return { latency: idsOf(latency), spans: idsOf(spans), logs: idsOf(logs) };
+function targetsOf({ series, spans, logs }: Frames) {
+	return { series: idsOf(series), spans: idsOf(spans), logs: idsOf(logs) };
 }
 
-function checkTargets(focus: Focus, window: Interval, targets: ReturnType<typeof targetsOf>): string | undefined {
+function checkTargets(focus: Focus, definition: Definition, targets: ReturnType<typeof targetsOf>): string | undefined {
 	const {
 		selection: { interval, series, span, rows },
 		expanded,
 		zoom,
 	} = focus;
+	const {
+		scope: { window },
+		panels,
+	} = definition;
+	if (focus.panel && !panels.some((p) => p.id === focus.panel)) return "Unknown target panel.";
+	if (series && !panels.some((p) => p.kind === "plot" && (!p.series || p.series.includes(series))))
+		return "Series not displayed on this board.";
+	if (span && !panels.some((p) => p.kind === "waterfall")) return "No waterfall on this board.";
+	if (rows && !panels.some((p) => p.kind === "rows")) return "No rows panel on this board.";
 	if (!interval && !series && !span && !rows) return "Select an interval, series, span or log rows.";
 	if ((interval && !within(window, interval)) || (zoom && !within(window, zoom)))
 		return "Selection and zoom must be non-empty and within the window.";
-	if (series && !targets.latency.includes(series)) return "Series not in this capture.";
+	if (series && !targets.series.includes(series)) return "Series not in this capture.";
 	if (span && !targets.spans.includes(span)) return "Span not in this capture.";
 	if (rows && (!distinct(rows) || rows.some((id) => !targets.logs.includes(id))))
 		return "Choose distinct rows from this capture.";
@@ -127,7 +156,7 @@ function checkTargets(focus: Focus, window: Interval, targets: ReturnType<typeof
 }
 
 export function validateFocus(focus: Focus, definition: Definition, frames: Frames): string | undefined {
-	return checkValue(Focus, focus) ?? checkTargets(focus, definition.scope.window, targetsOf(frames));
+	return checkValue(Focus, focus) ?? checkTargets(focus, definition, targetsOf(frames));
 }
 
 export function validatePublication(publication: Publication): string | undefined {
@@ -142,7 +171,7 @@ export function validatePublication(publication: Publication): string | undefine
 	}
 	const targets = frames ? targetsOf(frames) : checkoutTargets;
 	for (const { focus } of marks ?? []) {
-		const reason = checkTargets(focus, definition.scope.window, targets);
+		const reason = checkTargets(focus, definition, targets);
 		if (reason !== undefined) return reason;
 	}
 	return undefined;

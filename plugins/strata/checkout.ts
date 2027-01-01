@@ -9,7 +9,7 @@ const start = epochOf(Date.UTC(2026, 11, 8, 14, 3));
 
 /** The synthetic binding can name its records during preflight, without running a read. */
 export const checkoutTargets = {
-	latency: ["current", "previous"],
+	series: ["current", "previous"],
 	spans: ["checkout", "payment"],
 	logs: ["deploy", "retry-1", "retry-2"],
 };
@@ -25,7 +25,13 @@ export function demo(): Publication {
 			},
 			binding: { source: "synthetic", template: "checkout.v1" },
 			panels: [
-				{ id: "trend", title: "Checkout p99", kind: "plot", input: "latency", thresholdMs: 2_000 },
+				{
+					id: "trend",
+					title: "Checkout p99",
+					kind: "plot",
+					input: "series",
+					threshold: { unit: "ms", value: 2_000 },
+				},
 				{ id: "trace", title: "Slow checkout", kind: "waterfall", input: "spans" },
 				{ id: "logs", title: "Payment events", kind: "rows", input: "logs" },
 			],
@@ -54,9 +60,11 @@ export function demo(): Publication {
 }
 
 /** A second read of the same absolute window sees a late arrival, not a different timestamp on an old row. */
-export function checkout({ scope: { window, service } }: Definition, late: boolean): Frames {
-	const { from } = window;
-	const traceId = "trace-91";
+export function checkout(definition: Definition, late: boolean): Frames {
+	const { window, service, region, stepMs } = definition.scope;
+	const moving = definition.binding?.template === "signals.v1";
+	const from = moving ? epochPlus(window.to, -150_000) : window.from;
+	const traceId = moving ? `trace-${from}` : "trace-91";
 	const line = (id: string, label: string, offsetMs: number, values: number[]): Series => ({
 		id,
 		label,
@@ -66,30 +74,45 @@ export function checkout({ scope: { window, service } }: Definition, late: boole
 		aggregation: "p99",
 		samples: values.map((value, i) => ({ at: epochPlus(from, i * CHECKOUT_STEP - offsetMs), value })),
 	});
+	// Index the signal by absolute time: overlapping reads agree even as the viewport advances.
+	const phase = Array.from(service + region).reduce((seed, char) => seed + char.charCodeAt(0), 0);
+	function signal(id: string, label: string, offsetMs: number): Series {
+		const origin = Math.ceil(window.from / stepMs) * stepMs;
+		const samples: Series["samples"] = [];
+		for (let time = origin; time < window.to; time += stepMs) {
+			const at = epochPlus(window.from, time - window.from - offsetMs);
+			const bucket = Math.floor(at / stepMs) + phase;
+			const peak = bucket % 61 === 0 ? 2100 : 0;
+			samples.push({ at, value: Math.round(460 + 60 * Math.sin(bucket / 5)) + peak });
+		}
+		return { id, label, offsetMs, stepMs, unit: "ms", aggregation: "p95", samples };
+	}
 	const frames: Frames = {
-		version: late ? "checkout-v2" : "checkout-v1",
+		version: moving ? `signals-${window.to}-${late ? 2 : 1}` : late ? "checkout-v2" : "checkout-v1",
 		coverage: { ...window },
 		truncated: false,
-		latency: [
-			line(
-				"current",
-				"Current",
-				0,
-				[
-					480, 470, 492, 506, 481, 463, 473, 486, 690, 832, 1390, 2240, 3100, 1790, 816, 642, 524, 502, 498, 460,
-					472, 488, 470, 483,
+		series: moving
+			? [signal("current", "Current", 0), signal("previous", "Previous hour", HOUR)]
+			: [
+					line(
+						"current",
+						"Current",
+						0,
+						[
+							480, 470, 492, 506, 481, 463, 473, 486, 690, 832, 1390, 2240, 3100, 1790, 816, 642, 524, 502, 498,
+							460, 472, 488, 470, 483,
+						],
+					),
+					line(
+						"previous",
+						"Previous hour",
+						HOUR,
+						[
+							436, 408, 395, 420, 430, 452, 439, 409, 396, 410, 422, 438, 457, 432, 394, 381, 408, 413, 425, 450,
+							467, 458, 425, 440,
+						],
+					),
 				],
-			),
-			line(
-				"previous",
-				"Previous hour",
-				HOUR,
-				[
-					436, 408, 395, 420, 430, 452, 439, 409, 396, 410, 422, 438, 457, 432, 394, 381, 408, 413, 425, 450, 467,
-					458, 425, 440,
-				],
-			),
-		],
 		spans: [
 			{
 				id: "checkout",
@@ -110,7 +133,13 @@ export function checkout({ scope: { window, service } }: Definition, late: boole
 			},
 		],
 		logs: [
-			{ id: "deploy", at: epochPlus(from, 60_000), severity: "info", service, message: "Checkout deploy" },
+			{
+				id: "deploy",
+				at: epochPlus(from, moving ? 100_000 : 60_000),
+				severity: "info",
+				service,
+				message: "Checkout deploy",
+			},
 			{
 				id: "retry-1",
 				at: epochPlus(from, 123_150),
@@ -128,7 +157,7 @@ export function checkout({ scope: { window, service } }: Definition, late: boole
 				message: "Payment retry 2 · waiting 900 ms",
 			},
 		],
-		events: [{ id: "deploy", at: epochPlus(from, 60_000), label: "Deploy" }],
+		events: [{ id: "deploy", at: epochPlus(from, moving ? 100_000 : 60_000), label: "Deploy" }],
 	};
 	if (late)
 		frames.logs.splice(2, 0, {

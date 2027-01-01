@@ -24,10 +24,26 @@ export type Interval = Static<typeof Interval>;
 const title = str({ min: 1, max: 120, pattern: "\\S" });
 const step = int({ min: 1, max: 86_400_000 });
 
-// The first three presets take named inputs on the same clock. Only a series plot can have a latency threshold.
-const panel = { id: Key, title, description: opt(str({ max: 400 })) };
+// A plot has one vertical unit. Other units need separate panels, not a second, implicit scale.
+export const Unit = oneOf("ms", "s", "bytes", "count", "%", "per-second", "scalar");
+export type Unit = Static<typeof Unit>;
+const magnitude = num({ min: -Number.MAX_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER });
+const panel = {
+	id: Key,
+	title,
+	description: opt(str({ max: 400 })),
+	width: opt(oneOf("half", "full")),
+	collapsed: opt(bool()),
+};
 export const Panel = union([
-	obj({ ...panel, kind: lit("plot"), input: lit("latency"), thresholdMs: opt(num({ min: 0 })) }),
+	obj({
+		...panel,
+		kind: lit("plot"),
+		input: lit("series"),
+		series: opt(arr(Key, { min: 1, max: 100 })),
+		threshold: opt(obj({ unit: Unit, value: magnitude })),
+		display: opt(oneOf("line", "points", "value")),
+	}),
 	obj({ ...panel, kind: lit("waterfall"), input: lit("spans") }),
 	obj({ ...panel, kind: lit("rows"), input: lit("logs") }),
 ]);
@@ -38,19 +54,19 @@ export const Definition = obj({
 	panels: arr(Panel, { min: 1, max: 60 }),
 	links: arr(Link, { max: 120 }),
 	// Absent on a supplied snapshot. No URL, query text, grant, tool name or executable binding.
-	binding: opt(obj({ source: lit("synthetic"), template: lit("checkout.v1") })),
+	binding: opt(obj({ source: lit("synthetic"), template: oneOf("checkout.v1", "signals.v1") })),
 });
 export type Definition = Static<typeof Definition>;
 
 export const Series = obj({
 	id: Key,
 	label: title,
-	unit: lit("ms"),
-	aggregation: lit("p99"),
+	unit: Unit,
+	aggregation: oneOf("p50", "p75", "p90", "p95", "p99", "avg", "min", "max", "sum", "count", "last", "rate"),
 	stepMs: step,
 	/** Add this to each source timestamp to align the series with the viewport. */
 	offsetMs: int({ min: 0, max: 86_400_000 }),
-	samples: arr(obj({ at: EpochMs, value: nullable(num({ min: 0 })) }), { max: 4_096 }),
+	samples: arr(obj({ at: EpochMs, value: nullable(magnitude) }), { max: 4_096 }),
 });
 export type Series = Static<typeof Series>;
 export const Span = obj({
@@ -76,7 +92,7 @@ export const Frames = obj({
 	version: Key,
 	coverage: Interval,
 	truncated: bool(),
-	latency: arr(Series, { max: 16 }),
+	series: arr(Series, { max: 100 }),
 	spans: arr(Span, { max: 2_000 }),
 	logs: arr(LogRow, { max: 2_000 }),
 	events: arr(obj({ id: Key, at: EpochMs, label: title }), { max: 64 }),
@@ -91,7 +107,12 @@ export const Selection = obj({
 	rows: opt(arr(Key, { min: 1, max: 100 })),
 });
 export type Selection = Static<typeof Selection>;
-export const Focus = obj({ selection: Selection, zoom: opt(Interval), expanded: opt(arr(Key, { max: 100 })) });
+export const Focus = obj({
+	panel: opt(Key),
+	selection: Selection,
+	zoom: opt(Interval),
+	expanded: opt(arr(Key, { max: 100 })),
+});
 export type Focus = Static<typeof Focus>;
 export const Note = str({ min: 1, max: 2_000, pattern: "\\S" });
 export const Mark = obj({ focus: Focus, note: opt(Note) });

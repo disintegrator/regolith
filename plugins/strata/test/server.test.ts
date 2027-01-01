@@ -223,3 +223,114 @@ it("refuses overflow instead of evicting evidence and frees capacity after expir
 		);
 	});
 });
+
+it("starts templates empty, follows complete steps and freezes exactly the version shown", async () => {
+	const ann = await k.person("Ann");
+	const { definition: template } = demo();
+	const { binding: _, ...unbound } = template;
+	await assert.rejects(k.thingIn(k.pi, "Unbound", { template: unbound }));
+	await assert.rejects(k.thingIn(k.pi, "Mixed", { template, publication: demo() }), /not both/);
+	const board = await k.thingIn(k.pi, "Template", { template });
+	const request = "save";
+	const saved = await k.holding(ann, k.pi, board, async (ref, ctx) => {
+		assert.deepEqual(ref.manifest!.value, { definition: template, revision: 1, captures: [], latest: null });
+		const end = now;
+		now += 8000;
+		const input = { base: 1, service: "search", region: "central" };
+		const { id, snapshot } = await ref.poll!(input, ctx);
+		assert.ok(snapshot);
+		assert.equal(snapshot.definition.scope.service, "search");
+		assert.equal(snapshot.definition.scope.region, "central");
+		assert.equal(snapshot.definition.scope.window.to, end);
+		assert.equal(await ref.capture!({ capture: id }, ctx), null);
+		assert.deepEqual(await ref.poll!({ ...input, known: id }, ctx), { id, snapshot: null });
+		now += 2000;
+		const newer = await ref.poll!({ ...input, known: id }, ctx);
+		assert.notEqual(newer.id, id);
+		assert.equal(newer.snapshot?.definition.scope.window.to, end + 10000);
+		assert.equal(ref.manifest!.value.latest, null);
+		await assert.rejects(ref.freeze!({ id, request, mark: { focus: { selection: { span: "missing" } } } }, ctx));
+		assert.equal(await ref.capture!({ capture: id }, ctx), null);
+		const mark = { focus: { selection: { span: "payment" } } };
+		const args = { id, mark, request };
+		const [receipt, retry] = await Promise.all([ref.freeze!(args, ctx), ref.freeze!(args, ctx)]);
+		assert.deepEqual(receipt, retry);
+		assert.ok(receipt.anchor);
+		assert.equal(receipt.id, id);
+		assert.deepEqual(await ref.capture!({ capture: id }, ctx), snapshot);
+		assert.deepEqual(
+			(await ref.review!({ capture: id }, ctx))?.anchors.map((a) => a.id),
+			[receipt.anchor],
+		);
+		assert.deepEqual(await ref.freeze!({ id, request: "reuse" }, ctx), { id });
+		await assert.rejects(ref.freeze!({ id, request }, ctx), /requestConflict/);
+		await until(ref.manifest!, (m) => m.latest === id, within("saved preview", ctx));
+		assert.equal(ref.manifest!.value.captures.length, 1);
+		assert.deepEqual(ref.manifest!.value.definition, template);
+		return { args, receipt, newer: newer.id };
+	});
+	await k.reload();
+	await k.holding(ann, k.pi, board, async (ref, ctx) => {
+		assert.deepEqual(await ref.freeze!(saved.args, ctx), saved.receipt);
+		await assert.rejects(ref.freeze!({ id: saved.newer, request: "lost" }, ctx), /previewGone/);
+	});
+});
+
+it("repeats only an explicit original, even after a revision, and never renews an expired original", async () => {
+	const ann = await k.person("Ann");
+	const board = await k.thingIn(k.pi);
+	await k.holding(ann, k.pi, board, async (ref, ctx) => {
+		const { definition, latest } = ref.manifest!.value;
+		const original = latest!;
+		const fixed = await ref.poll!({ base: 1, window: definition.scope.window }, ctx);
+		assert.deepEqual(fixed.snapshot?.frames, checkout(definition, false));
+		const updated = { ...definition, scope: { ...definition.scope, service: "search" } };
+		await ref.revise!({ base: 1, definition: updated }, ctx);
+		await assert.rejects(ref.freeze!({ id: fixed.id, request: "stale" }, ctx), /staleRevision/);
+		await assert.rejects(ref.poll!({ base: 1 }, ctx), /staleRevision/);
+		await assert.rejects(ref.poll!({ base: 2, original, region: "other" }, ctx), /overrides/);
+		await assert.rejects(ref.poll!({ base: 2, original: "missing" }, ctx), /unavailable/);
+		now += 7 * 86400000 - 1;
+		const late = await ref.poll!({ base: 2, original }, ctx);
+		assert.deepEqual(late.snapshot?.definition, definition);
+		assert.equal(late.snapshot?.revision, 1);
+		assert.deepEqual(late.snapshot?.frames, checkout(definition, true));
+		const { id } = await ref.freeze!({ id: late.id, request: "correction" }, ctx);
+		assert.deepEqual(await ref.capture!({ capture: id }, ctx), late.snapshot);
+		assert.deepEqual((await ref.capture!({ capture: original }, ctx))?.frames, fixed.snapshot?.frames);
+		now++;
+		await assert.rejects(ref.poll!({ base: 2, original }, ctx), /unavailable/);
+		assert.equal(await ref.capture!({ capture: original }, ctx), null);
+		assert.deepEqual(await ref.capture!({ capture: id }, ctx), late.snapshot);
+	});
+});
+
+it("requires a personal read on the right board, a current discuss tick and a live preview", async () => {
+	const ann = await k.person("Ann");
+	const ben = await k.person("Ben");
+	const board = await k.thingIn(k.pi);
+	const other = await k.thingIn(k.pi);
+	const version = await k.holding(ann, k.pi, board, async (ref, ctx) => (await ref.poll!({ base: 1 }, ctx)).id);
+	const save = { id: version, request: "save" };
+	await k.holding(ann, k.pi, other, async (ref, ctx) => {
+		await assert.rejects(ref.freeze!(save, ctx), /previewGone/);
+		assert.notEqual((await ref.poll!({ base: 1 }, ctx)).id, version);
+	});
+	const party = { kind: "person", person: ben.person } as const;
+	await k.role(k.pi, board, party, "participant");
+	await k.holding(ben, k.pi, board, async (ref, ctx) => {
+		await assert.rejects(ref.freeze!(save, ctx), /previewGone/);
+		assert.equal((await ref.poll!({ base: 1 }, ctx)).id, version);
+	});
+	await k.role(k.pi, board, party, "viewer");
+	const viewer = await k.granted(ben, k.pi, board);
+	assert.ok(viewer.includes("poll"));
+	assert.ok(!viewer.includes("freeze"));
+	await k.role(k.pi, board, party, "none");
+	await assert.rejects(k.granted(ben, k.pi, board), { code: "forbidden" });
+	now += 300000;
+	await k.holding(ann, k.pi, board, async (ref, ctx) => {
+		await assert.rejects(ref.freeze!(save, ctx), /previewGone/);
+		assert.equal(await ref.capture!({ capture: version }, ctx), null);
+	});
+});

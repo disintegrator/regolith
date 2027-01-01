@@ -36,12 +36,12 @@ it("preflights the actual initial IDs and original comparison times, never the l
 	const { definition } = demo();
 	const first = checkout(definition, false);
 	const next = checkout(definition, true);
-	for (const signal of ["latency", "logs", "spans"] as const)
+	for (const signal of ["series", "logs", "spans"] as const)
 		assert.deepEqual(
 			first[signal].map((r) => r.id),
 			checkoutTargets[signal],
 		);
-	const [current, previous] = first.latency;
+	const [current, previous] = first.series;
 	assert.equal(current.samples[0].value, 480);
 	assert.equal(current.samples[12].value, 3_100);
 	assert.equal(previous.samples[12].at + 3_600_000, current.samples[12].at);
@@ -83,7 +83,7 @@ it("refuses unknown fields, executable bindings, cycles, invalid link directions
 	const { panels } = definition;
 	assert.ok(validateDefinition({ ...definition, panels: [panels[0], panels[0], panels[2]] }));
 	assert.equal(validateDefinition({ ...definition, panels: panels.toReversed() }), undefined);
-	Object.assign(frames.latency[0], { unit: "seconds" });
+	Object.assign(frames.series[0], { unit: "seconds" });
 	assert.ok(validatePublication({ definition, frames }));
 });
 
@@ -113,13 +113,13 @@ it("checks each boundary, preserves gaps, and treats range ends as exclusive", (
 			f.spans[1].durationMs = 1e300;
 		},
 		(f) => {
-			f.latency[1].samples[0].at = epochPlus(from, -3_600_001);
+			f.series[1].samples[0].at = epochPlus(from, -3_600_001);
 		},
 		(f) => {
-			f.latency[0].samples.splice(2, 1);
+			f.series[0].samples.splice(2, 1);
 		},
 		(f) => {
-			f.latency[0].samples[0].value = 1e300;
+			f.series[0].samples[0].value = 1e300;
 		},
 	];
 	for (const breakFrame of wrong) {
@@ -127,7 +127,7 @@ it("checks each boundary, preserves gaps, and treats range ends as exclusive", (
 		breakFrame(copy);
 		assert.ok(validateFrames(definition, copy), String(breakFrame));
 	}
-	frames.latency[0].samples[2].value = null;
+	frames.series[0].samples[2].value = null;
 	frames.events[0].at = from;
 	frames.logs[2].at = epochPlus(to, -1);
 	assert.equal(validateFrames(definition, frames), undefined);
@@ -172,4 +172,55 @@ it("rejects unsafe clocks, too many buckets and UTF-8 over budget even for indiv
 	};
 	assert.ok(JSON.stringify(oversized).length < MAX_BYTES);
 	assert.match(validatePublication(oversized)!, /512 KiB/);
+});
+
+it("permits repeated panels with compatible overlays, refusing undisplayed targets and oversized definitions", () => {
+	const { definition, frames } = supplied();
+	const plot = definition.panels[0];
+	assert.ok(plot.kind === "plot");
+	frames.series[1].unit = "bytes";
+	// Each panel has one vertical unit; a named subset can use its own scale.
+	assert.match(validateFrames(definition, frames)!, /incompatible/);
+	const bytes = {
+		...plot,
+		id: "memory",
+		title: "Memory",
+		series: ["previous"],
+		threshold: { unit: "bytes", value: 500 },
+		display: "points",
+		width: "half",
+	} as const;
+	definition.panels = [
+		{ ...plot, series: ["current"] },
+		{ ...bytes, series: ["previous"] },
+	];
+	definition.links = [];
+	const mark = { focus: { panel: "memory", selection: { series: "previous" } } };
+	assert.equal(validatePublication({ definition, frames, marks: [mark] }), undefined);
+	assert.ok(validateFocus({ ...mark.focus, panel: "absent" }, definition, frames));
+	definition.panels.pop();
+	assert.ok(validatePublication({ definition, frames, marks: [mark] }));
+	definition.panels = Array.from({ length: 60 }, (_, i) => ({ ...plot, series: ["current"], id: String(i) }));
+	assert.equal(validatePublication({ definition, frames }), undefined);
+	definition.panels.forEach((p) => {
+		p.description = "界".repeat(100);
+	});
+	assert.match(validateDefinition(definition)!, /12 KiB/);
+});
+
+it("signals.v1 derives overlapping sample values from UTC and honors all valid resolutions", () => {
+	const { definition } = demo();
+	definition.binding = { source: "synthetic", template: "signals.v1" };
+	const { scope } = definition;
+	for (const duration of [60_000, 3_600_000, 40_960_000, 31 * 86_400_000]) {
+		scope.stepMs = Math.max(10_000, Math.ceil(duration / 4096));
+		scope.window.to = epochPlus(scope.window.from, duration);
+		assert.equal(validateDefinition(definition), undefined);
+		const source = checkout(definition, true);
+		assert.equal(validateFrames(definition, source), undefined);
+		assert.ok(source.series.every((line) => line.samples.length <= 4096 && line.samples.length > 0));
+		scope.window = { from: epochPlus(scope.window.from, scope.stepMs), to: epochPlus(scope.window.to, scope.stepMs) };
+		const next = checkout(definition, false);
+		assert.deepEqual(source.series[0].samples.slice(1), next.series[0].samples.slice(0, -1));
+	}
 });

@@ -9,11 +9,12 @@ import {
 	obj,
 	opt,
 	participant,
+	type Static,
 	str,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
-import { Capture, Definition, Key, Manifest, Mark, Note, Publication, Review } from "./model.ts";
+import { Capture, Definition, Interval, Key, Manifest, Mark, Note, Publication, Review } from "./model.ts";
 import { strataPlugin } from "./plugin.ts";
 
 export const BoardView = strataPlugin.view("board");
@@ -33,14 +34,37 @@ export const Revise = obj({ base: int({ min: 1 }), definition: Definition });
 export const Revision = obj({ applied: bool(), revision: int({ min: 1 }), definition: Definition });
 export const Receipt = obj({ id: Key });
 
+// A template starts with no evidence or notes. Omitting both opens the built-in example.
+export const Make = obj({ publication: opt(Publication), template: opt(Definition) });
+export type Make = Static<typeof Make>;
+/** base always guards the current board. original instead of overrides repeats an exact frozen recipe. */
+export const LiveInput = obj({
+	base: int({ min: 1 }),
+	service: opt(Key),
+	region: opt(Key),
+	known: opt(Key),
+	window: opt(Interval),
+	original: opt(Key),
+});
+export type LiveInput = Static<typeof LiveInput>;
+/** Temporary version only. Null means the reader already has this exact version. */
+export const Poll = obj({ id: Key, snapshot: nullable(Capture) });
+export type Poll = Static<typeof Poll>;
+export const Freeze = obj({ id: Key, mark: opt(Mark), request: Key });
+export type Freeze = Static<typeof Freeze>;
+export const Frozen = obj({ id: Key, anchor: opt(Key) });
+export type Frozen = Static<typeof Frozen>;
+
 /** A board is content in any workspace. Access to evidence comes from the board, never a source grant or a link. */
 export const BoardKind = strataPlugin.thing("board", {
 	version: 1,
 	make: { atLeast: editor },
 	// + New opens an explicitly synthetic example. A worker can instead supply its own bounded publication.
-	input: obj({ publication: opt(Publication) }),
+	input: Make,
 	state: { manifest: Manifest },
 	methods: {
+		poll: method(LiveInput, Poll),
+		freeze: method(Freeze, Frozen),
 		capture: method(OnCapture, nullable(Capture)),
 		review: method(OnCapture, nullable(Review)),
 		mark: method(AddMark, Receipt),
@@ -53,10 +77,10 @@ export const BoardKind = strataPlugin.thing("board", {
 		rerun: method(obj({ base: int({ min: 1 }) }), Receipt),
 	},
 	ticks: {
-		read: { label: messages.message("tickRead"), gives: ["manifest", "capture", "review"], atLeast: viewer },
+		read: { label: messages.message("tickRead"), gives: ["manifest", "capture", "review", "poll"], atLeast: viewer },
 		discuss: {
 			label: messages.message("tickDiscuss"),
-			gives: ["read", "mark", "comment", "reply", "resolve"],
+			gives: ["read", "freeze", "mark", "comment", "reply", "resolve"],
 			atLeast: participant,
 		},
 		edit: { label: messages.message("tickEdit"), gives: ["discuss", "pin", "revise", "rerun"], atLeast: editor },

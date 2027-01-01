@@ -4,9 +4,10 @@ import { type CallerKey, callerKeyOf, epochOf, type Static, uuidv7 } from "@eare
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import { refusal, type RoamError } from "../../shared/roam.ts";
-import { checkout, demo } from "./checkout.ts";
-import type { AddMark, OpenThread, Pin, Reply, Resolve, Revise } from "./contract.ts";
+import { refusal, RoamError } from "../../shared/roam.ts";
+import { demo } from "./checkout.ts";
+import { execute } from "./previews.ts";
+import type { AddMark, Freeze, Make, LiveInput, OpenThread, Pin, Reply, Resolve, Revise } from "./contract.ts";
 import { messages } from "./messages.ts";
 import type { Author, Capture, Manifest, Publication, Review } from "./model.ts";
 import { validateDefinition, validateFocus, validatePublication } from "./planner.ts";
@@ -26,6 +27,8 @@ export class Board extends Context.Service<
 	Board,
 	{
 		now: number;
+		preview: (actor: CallerKey, id: string) => { snapshot: Capture; base: number; original?: string } | undefined;
+		receiptSpace: (id: string) => Read<boolean>;
 		manifest: Read<Manifest | undefined>;
 		save: (manifest: Manifest) => void;
 		capture: (id: string) => Read<Capture | null>;
@@ -79,7 +82,7 @@ function fits(review: Review) {
 	);
 }
 
-const freeze = Effect.fnUntraced(function* (
+const publish = Effect.fnUntraced(function* (
 	manifest: Manifest,
 	publication: Publication,
 	author: Author | null,
@@ -90,7 +93,9 @@ const freeze = Effect.fnUntraced(function* (
 	yield* check(validatePublication(publication));
 	const { definition, marks = [] } = publication;
 	if (marks.length && !author) return yield* fail("noAuthor");
-	const frames = publication.frames ?? checkout(definition, late);
+	const frames =
+		publication.frames ??
+		(yield* Effect.try({ try: () => execute(definition, late), catch: (cause) => new RoamError({ cause }) }));
 	if (!publication.frames) {
 		// Check the source's answer as a standalone snapshot, including all initial selections.
 		const { binding: _, ...snapshot } = definition;
@@ -112,9 +117,16 @@ const freeze = Effect.fnUntraced(function* (
 	return { id };
 });
 
-export const make = Effect.fnUntraced(function* (input: Publication | undefined, author: Author | null) {
+export const make = Effect.fnUntraced(function* ({ template, publication: input }: Make, author: Author | null) {
+	if (template) {
+		if (input) return yield* fail("invalidBoard", "Choose a template or a publication, not both.");
+		yield* check(validatePublication({ definition: template }));
+		const board = yield* Board;
+		board.save({ definition: template, revision: 1, latest: null, captures: [] });
+		return null;
+	}
 	const publication = input ?? demo();
-	yield* freeze(
+	yield* publish(
 		{ definition: publication.definition, revision: 1, latest: null, captures: [] },
 		publication,
 		input === undefined ? { kind: "example" } : author,
@@ -126,7 +138,7 @@ export const rerun = Effect.fnUntraced(function* (base: number) {
 	const current = yield* live;
 	if (!current || current.revision !== base) return yield* fail("staleRevision");
 	if (!current.definition.binding) return yield* fail("noTemplate");
-	return yield* freeze(current, { definition: current.definition }, null, true);
+	return yield* publish(current, { definition: current.definition }, null, true);
 });
 export const revise = Effect.fnUntraced(function* ({ base, definition }: Static<typeof Revise>) {
 	const board = yield* Board;
@@ -165,7 +177,7 @@ function sorted(value: unknown): unknown {
 	);
 }
 
-const digest = (input: Post) =>
+const digest = (input: Post | Freeze) =>
 	createHash("sha256")
 		.update(JSON.stringify(sorted(input)))
 		.digest("hex");
@@ -238,4 +250,86 @@ export const resolve = Effect.fnUntraced(function* ({ capture, thread, resolved 
 	if (target.resolved !== resolved)
 		save({ ...review, threads: review.threads.map((t) => (t === target ? { ...t, resolved } : t)) });
 	return null;
+});
+
+/** Resolve from stored definitions only. `original` repeats its recipe even after a board edit. */
+export const planRead = Effect.fnUntraced(function* ({ base, original, window, service, region }: LiveInput) {
+	const board = yield* Board;
+	const current = yield* live;
+	if (!current || current.revision !== base) return yield* fail("staleRevision");
+	let { definition, revision } = current;
+	if (original !== undefined) {
+		if (window || service || region) return yield* fail("invalidBoard", "An original capture cannot have overrides.");
+		if (!current.captures.some((c) => c.id === original)) return yield* fail("unavailable");
+		const frozen = yield* board.capture(original);
+		if (!frozen) return yield* fail("unavailable");
+		definition = frozen.definition;
+		revision = frozen.revision;
+	} else {
+		const { scope } = definition;
+		const end = Math.floor(board.now / scope.stepMs) * scope.stepMs;
+		const duration = scope.window.to - scope.window.from;
+		definition = {
+			...definition,
+			scope: {
+				...scope,
+				service: service ?? scope.service,
+				region: region ?? scope.region,
+				window: window ? { from: window.from, to: window.to } : { from: epochOf(end - duration), to: epochOf(end) },
+			},
+		};
+	}
+	if (!definition.binding) return yield* fail("noTemplate");
+	yield* check(validatePublication({ definition }));
+	return { now: board.now, revision, definition };
+});
+
+/** Preview and frozen evidence share the same id. Never re-execute, even on a cache miss. A successful retry
+ * survives eviction and restart; a new operation still needs its caller's live preview. */
+export const freeze = Effect.fnUntraced(function* (input: Freeze, author: Author | null) {
+	if (!author || author.kind === "example") return yield* fail("noAuthor");
+	const board = yield* Board;
+	const current = yield* live;
+	if (!current) return yield* fail("unavailable");
+	const { id, mark, request } = input;
+	const actor = callerKeyOf(author);
+	const payload = digest(input);
+	const prior = yield* board.lookup({ actor, request });
+	if (prior) {
+		if (prior.payload !== payload) return yield* fail("requestConflict");
+		if (!current.captures.some((c) => c.id === id)) return yield* fail("unavailable");
+		return mark ? { id, anchor: prior.id } : { id };
+	}
+	const preview = board.preview(actor, id);
+	if (!preview) return yield* fail("previewGone");
+	if (preview.base !== current.revision) return yield* fail("staleRevision");
+	if (preview.original && !current.captures.some((c) => c.id === preview.original)) return yield* fail("unavailable");
+	const { snapshot } = preview;
+	const existing = current.captures.some((c) => c.id === id);
+	if (!existing && current.captures.length >= 16) return yield* fail("fullBoard");
+	// A mark always consumes a bounded anchor slot. Bound plain save retries with fresh keys as well.
+	if (!mark && existing && !(yield* board.receiptSpace(id))) return yield* fail("fullReview");
+	const fresh: Review = { anchors: [], threads: [] };
+	const anchor = mark ? uuidv7() : undefined;
+	if (mark && anchor) {
+		yield* check(validateFocus(mark.focus, snapshot.definition, snapshot.frames));
+		const added = { ...mark, id: anchor, at: epochOf(board.now), author };
+		if (existing) {
+			const { review, save } = yield* discussion(id);
+			const next = { ...review, anchors: [...review.anchors, added] };
+			if (!fits(next)) return yield* fail("fullReview");
+			save(next);
+		} else fresh.anchors.push(added);
+	}
+	if (!existing) {
+		if (!fits(fresh)) return yield* fail("fullReview");
+		board.insert(snapshot, fresh);
+		board.save({
+			...current,
+			latest: id,
+			captures: [...current.captures, { id, expiresAt: expiry(snapshot.createdAt), reviewVersion: 0 }],
+		});
+	}
+	board.remember({ actor, request, capture: id, id: anchor ?? id, payload });
+	return anchor ? { id, anchor } : { id };
 });

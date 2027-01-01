@@ -1,4 +1,6 @@
 export const en = {
+	previewGone: "This preview is no longer available. Refresh and review it before saving.",
+	busy: "Too many previews. Try again in a few seconds.",
 	invalidBoard: "Check the board definition, data and selections.",
 	unavailable: "This capture has expired or is unavailable.",
 	noTarget: "Choose a mark or discussion on this capture.",
@@ -10,6 +12,8 @@ export const en = {
 	noAuthor: "Only people and session agents can add to a discussion.",
 };
 export const de = {
+	previewGone: "Diese Vorschau ist nicht mehr verfügbar. Aktualisiere und prüfe sie vor dem Speichern.",
+	busy: "Zu viele Vorschauen. Versuche es in einigen Sekunden erneut.",
 	invalidBoard: "Prüfe die Board-Definition, die Daten und die Auswahl.",
 	unavailable: "Diese Aufnahme ist abgelaufen oder nicht verfügbar.",
 	noTarget: "Wähle eine Markierung oder Diskussion auf dieser Aufnahme.",
