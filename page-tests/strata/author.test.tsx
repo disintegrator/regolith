@@ -6,6 +6,7 @@ import { componentPage, type ComponentPage } from "@earendil-works/pi-roam/v1/te
 import { waitFor, within } from "@testing-library/dom";
 import { demo } from "../../plugins/strata/checkout.ts";
 import { BoardKind, BoardView } from "../../plugins/strata/contract.ts";
+import type { Definition } from "../../plugins/strata/model.ts";
 import { strataPlugin } from "../../plugins/strata/plugin.ts";
 import facet from "../../plugins/strata/web.tsx";
 
@@ -14,8 +15,8 @@ const button = async (page: ComponentPage, name: string) =>
 	page.user.click(await page.screen.findByRole("button", { name }));
 const reviseCount = (page: ComponentPage) => page.calls.log.filter((call) => call.method === "revise").length;
 
-async function open(page: ComponentPage) {
-	const thing = await page.make(BoardKind, { name: "Demo", input: {} });
+async function open(page: ComponentPage, definition?: Definition) {
+	const thing = await page.make(BoardKind, { name: "Demo", input: definition ? { publication: { definition } } : {} });
 	page.show(thing, BoardView);
 	await button(page, "Boards");
 	await page.screen.findByRole("link", { name: /Demo/ });
@@ -79,6 +80,7 @@ it("keeps the same panel through a keyboard edit and move on a phone", async () 
 	summary.focus();
 	await page.user.keyboard("{Enter}");
 	const controls = within(summary.closest("details")!);
+	assert.equal(controls.queryByText("Panel group"), null);
 	const title = controls.getByLabelText("Panel title");
 	await page.user.clear(title);
 	await page.user.type(title, "Timing");
@@ -149,3 +151,46 @@ it("requires a destination and explicit audience confirmation before making a da
 	assert.match(request, /"template":\{/);
 	assert.doesNotMatch(request, /"frames"|"marks"|"publication"|Checkout p99/);
 });
+
+for (const remove of [false, true]) {
+	it(`reviews and ${remove ? "removes" : "saves"} a panel description and group without changing the captured evidence`, async () => {
+		const page = await componentPage({ facets });
+		const { definition } = demo();
+		definition.groups = [{ id: "timing", title: "Latency", layout: "grid" }];
+		const plot = definition.panels[0]!;
+		assert.ok(plot.kind === "plot");
+		plot.series = ["current", "previous"];
+		plot.width = "half";
+		const description = "Watch retries";
+		const assigned = { ...plot, group: "timing", description };
+		if (remove) definition.panels[0] = assigned;
+		const thing = await open(page, definition);
+		await button(page, "Edit definition");
+		const summary = await page.screen.findByText(/1\. Checkout p99 · Series/);
+		await page.user.click(summary);
+		const controls = within(summary.closest("details")!);
+		const field = controls.getByLabelText<HTMLTextAreaElement>(/^Description/);
+		assert.equal(field.maxLength, 400);
+		if (remove) await page.user.click(controls.getByText("Remove description"));
+		else await page.user.type(field, description);
+		assert.equal(field.value, remove ? "" : description);
+		await page.user.click(controls.getByText("Panel group"));
+		await page.user.click(
+			await page.screen.findByRole("menuitemradio", { name: remove ? "Ungrouped" : "Latency · timing" }),
+		);
+		await button(page, "Review revision");
+		const review = (await page.screen.findByText(remove ? "Current" : "Draft", { selector: "b" })).parentElement!;
+		assert.ok(within(review).getByText(description));
+		assert.match(review.textContent!, /Group: timing/);
+		assert.equal(reviseCount(page), 0);
+		await button(page, "Save revision");
+		await page.screen.findByText(/Saved revision 2/);
+		await page.host.root(async (ctx) => {
+			const board = await ctx.get(BoardKind.contract, { thing, workspace: page.team });
+			const { definition: saved, captures, latest } = board.manifest!.value;
+			assert.deepEqual(saved, { ...definition, panels: definition.panels.with(0, remove ? plot : assigned) });
+			assert.equal(captures.length, 1);
+			assert.deepEqual((await board.capture!({ capture: latest! }, ctx))?.definition, definition);
+		}, BACKGROUND_CONTEXT);
+	});
+}

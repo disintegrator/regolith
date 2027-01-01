@@ -5,6 +5,14 @@ import type { Definition, Group, Panel, Transform } from "./model.ts";
 export type Layout = Pick<Definition, "panels" | "links" | "groups" | "transforms">;
 type Change = "up" | "down" | "remove" | "duplicate" | ((panel: Panel) => Panel);
 
+/** Clearing an optional panel field removes it from the saved definition, rather than writing an empty ID or note. */
+export function panelField(panel: Panel, field: "description" | "group", value: string): Panel {
+	const next = { ...panel };
+	if (value) next[field] = value;
+	else delete next[field];
+	return next;
+}
+
 /** Order is presentation, never identity. Removal also removes incident links. A copy starts unlinked. */
 export function changePanel(layout: Layout, id: string, change: Change): Layout {
 	const { panels, links } = layout;

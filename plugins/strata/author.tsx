@@ -1,4 +1,4 @@
-import { Button, Stack, Text } from "@earendil-works/elanor-react";
+import { Button, Stack, Text, TextArea } from "@earendil-works/elanor-react";
 import {
 	ErrorLine,
 	InputRow,
@@ -23,6 +23,7 @@ import {
 	differences,
 	type Draft,
 	type Part,
+	panelField,
 	fields,
 } from "./authoring.ts";
 import { authorMessages } from "./author-messages.ts";
@@ -106,6 +107,7 @@ function Editor({ edit, current }: Editing) {
 						<PanelEditor
 							key={panel.id}
 							panel={panel}
+							groups={draft.groups}
 							index={i}
 							count={draft.panels.length}
 							change={(change) => patch(changePanel(draft, panel.id, change))}
@@ -201,11 +203,13 @@ function Scope({ draft, patch }: { draft: Draft; patch: (change: Partial<Draft>)
 
 function PanelEditor({
 	panel,
+	groups,
 	index,
 	count,
 	change,
 }: {
 	panel: Panel;
+	groups: Draft["groups"];
 	index: number;
 	count: number;
 	change: (action: Parameters<typeof changePanel>[2]) => void;
@@ -218,6 +222,17 @@ function PanelEditor({
 			</summary>
 			<RowList>
 				<InputRow label={t("title")} value={panel.title} onChange={(title) => change((p) => ({ ...p, title }))} />
+				{groups && (
+					<PickRow
+						label={t("panelGroup")}
+						value={panel.group ?? ""}
+						options={[
+							{ value: "", label: t("ungrouped") },
+							...groups.map(({ title, id }) => ({ value: id, label: `${title} · ${id}` })),
+						]}
+						onPick={(group) => change((p) => panelField(p, "group", group))}
+					/>
+				)}
 				<PickRow
 					label={t("width")}
 					value={panel.width ?? "full"}
@@ -242,7 +257,21 @@ function PanelEditor({
 				)}
 				<ValueRow label={panel.id} value={panel.input} />
 			</RowList>
+			<label>
+				{t("description")}
+				<TextArea
+					rows={3}
+					maxLength={400}
+					value={panel.description ?? ""}
+					onChange={({ target: { value } }) => change((p) => panelField(p, "description", value))}
+				/>
+			</label>
 			<div className={styles.tools}>
+				{panel.description !== undefined && (
+					<Button hierarchy="tertiary" onClick={() => change((p) => panelField(p, "description", ""))}>
+						{t("clearDescription")}
+					</Button>
+				)}
 				<Button disabled={index === 0} onClick={() => change("up")}>
 					{t("up")}
 				</Button>
@@ -275,7 +304,6 @@ export function Summary({ item }: { item: Part | undefined }) {
 	const { panel, index } = item;
 	const parts = [
 		`${index + 1}. ${panel.title}`,
-		panel.description,
 		panel.group && t("group", panel.group),
 		t(panel.kind),
 		t(panel.width ?? "full"),
@@ -285,5 +313,10 @@ export function Summary({ item }: { item: Part | undefined }) {
 		parts.push(t(panel.display ?? "line"), panel.series?.join(", "));
 		if (panel.threshold) parts.push(`${t("threshold")}: ${panel.threshold.value} ${panel.threshold.unit}`);
 	}
-	return parts.filter(Boolean).join(" · ");
+	return (
+		<>
+			{parts.filter(Boolean).join(" · ")}
+			{panel.description && <div style={{ whiteSpace: "pre-wrap" }}>{panel.description}</div>}
+		</>
+	);
 }

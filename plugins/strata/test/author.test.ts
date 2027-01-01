@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { changePanel, definitionOf, differences, fields } from "../authoring.ts";
+import { changePanel, definitionOf, differences, fields, panelField } from "../authoring.ts";
 import { CHECKOUT_LENGTH, demo } from "../checkout.ts";
 import type { Definition } from "../model.ts";
 import { validateDefinition } from "../planner.ts";
@@ -178,5 +178,40 @@ it("refuses unknown or forward references instead of passing through private IDs
 	assert.equal(
 		templateOf({ ...source, transforms: undefined }, (p) => p.kind, true),
 		undefined,
+	);
+});
+
+it("edits only the panel description and group, preserving layout and never promoting the explanation", () => {
+	const source = composed();
+	const draft = fields(source);
+	const description = "a".repeat(400);
+	const edited = definitionOf({
+		...draft,
+		...changePanel(draft, "trend", (p) =>
+			panelField(panelField(p, "group", "private-root"), "description", description),
+		),
+	})!;
+	assert.equal(validateDefinition(edited), undefined);
+	assert.deepEqual(edited, {
+		...source,
+		panels: source.panels.with(0, { ...source.panels[0]!, group: "private-root", description }),
+	});
+	assert.deepEqual(
+		differences(source, edited).map((row) => row.key),
+		["panel/trend"],
+	);
+	for (const captions of [false, true]) {
+		const template = templateOf(edited, (p) => p.kind, captions)!;
+		assert.equal(template.panels[0]?.group, "group-1");
+		assert.ok(!("description" in template.panels[0]!));
+		assert.doesNotMatch(JSON.stringify(template), new RegExp(description));
+	}
+	const plot = edited.panels[0]!;
+	const cleared = panelField(panelField(plot, "group", ""), "description", "");
+	assert.ok(!("group" in cleared));
+	assert.ok(!("description" in cleared));
+	assert.equal(plot.description, description);
+	assert.ok(
+		validateDefinition({ ...edited, panels: edited.panels.with(0, { ...plot, description: `${description}!` }) }),
 	);
 });
