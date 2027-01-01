@@ -36,7 +36,7 @@ const question = { ...target, thread: Key };
 const request = "Supply a fresh request ID per operation on this board; reuse only for identical retries.";
 const ids = `${boardFrom}; capture, anchor or thread from inspect or a mention.`;
 const approved =
-	"For supplied frames, use only bounded, redacted data already provided. Obtain a person’s separate explicit approval for the exact data, destination and audience before writing. An Ask, link or mention is not approval. Never query external sources.";
+	"Obtain a person’s separate explicit approval for the exact data, destination and audience before writing. An Ask, link or mention is not approval. Use only synthetic or already supplied, bounded, redacted data. Never query external sources.";
 const base = { board: BoardId, base: int({ min: 1 }) };
 
 export default defineFacet((_host, self) => {
@@ -98,7 +98,7 @@ export default defineFacet((_host, self) => {
 			}),
 			defineTool({
 				name: "poll",
-				description: `Read one temporary synthetic preview, not a capture (${boardFrom}; base is the current manifest revision from inspect). Omit window to follow the latest step. For a correction pass original (frozen capture ID) instead of window/service/region. Pass the last preview id as known for snapshot:null if unchanged. One page only: when more, freeze then inspect to read the rest. ${untrusted}`,
+				description: `Read one temporary synthetic preview, not a capture (${boardFrom}; base is the current manifest revision from inspect). Omit window to follow the latest step. For a correction pass original (frozen capture ID) instead of window/service/region. Pass the last preview id as known for snapshot:null if unchanged. One page only: when more, the rest requires separate approval to freeze the whole result before inspection. ${untrusted}`,
 				parameters: obj({
 					...base,
 					service: opt(Key),
@@ -121,7 +121,7 @@ export default defineFacet((_host, self) => {
 			}),
 			defineTool({
 				name: "freeze",
-				description: `Save a preview by id from this session's poll on the same board (${boardFrom}). Returns the same id as a frozen capture and optional anchor for a mark. A preview can expire within five minutes or after a revision. If gone, poll and check the result again before freezing. ${request}`,
+				description: `Save a preview by id from this session's poll on the same board (${boardFrom}). Returns the same id as a frozen capture and optional anchor for a mark. This shares the whole result with all board readers. ${approved} A preview can expire within five minutes or after a revision. If gone, poll and check the result again before freezing. ${request}`,
 				parameters: obj({ board: BoardId, id: Key, mark: opt(Mark), request: Key }),
 				structuredOutputSchema: Frozen,
 				execute: async ({ board, ...input }, _api, context) =>
@@ -251,7 +251,7 @@ export default defineFacet((_host, self) => {
 			}),
 			defineTool({
 				name: "rerun",
-				description: `Run the synthetic template again at base (manifest revision from inspect; ${boardFrom}). Creates a separate capture and returns its id.`,
+				description: `Run the synthetic template again at base (manifest revision from inspect; ${boardFrom}). Creates a separate capture and returns its id. ${approved}`,
 				parameters: obj(base),
 				structuredOutputSchema: Receipt,
 				execute: async ({ board, ...input }, _api, context) =>
