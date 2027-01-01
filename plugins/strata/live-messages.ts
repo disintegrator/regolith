@@ -1,0 +1,56 @@
+import { strataPlugin } from "./plugin.ts";
+
+export const liveMessages = strataPlugin.messages(
+	{
+		en: {
+			live: "Live",
+			goLive: "Open live dashboard",
+			copyLive: "Copy live link with saved defaults",
+			repeat: "Compare with latest",
+			window: "Re-queried window",
+			copyWindow: "Copy window link · runs again on open",
+			freeze: "Freeze evidence",
+			confirm: "Freeze and open",
+			cancel: "Cancel",
+			hold: "Pause",
+			resume: "Resume live",
+			paused: "Paused here",
+			temporary: "Temporary · not shared",
+			warning: (place: string) =>
+				`Save this entire result in ${place}? All board readers can see it, not just the selected rows. Expires in seven days unless pinned.`,
+			local: "These changes affect only this view. Sharing the live link uses the saved defaults.",
+			filters: "Window & filters",
+			service: "Service",
+			region: "Region",
+			apply: "Apply locally",
+			reset: "Saved defaults",
+			fixed: "Use absolute UTC times",
+			invalid: "Check service, region, window and resolution against this template.",
+			age: (age: number) => `Last success ${age}s ago`,
+			step: (seconds: number) => `${seconds}s buckets`,
+			cadence: (seconds: number) => `Checks every ${seconds}s while visible`,
+			stale: "Refresh failed. Showing the last successful result.",
+			loading: "Reading this window…",
+			original: "View original",
+			originalHelp:
+				"The following comparison uses the original revision and absolute times. New results can include late data.",
+			changes: (count: number) => `${count} new events`,
+			info: (version: string, series: number, spans: number, logs: number) =>
+				`${version} · ${series} series · ${spans} spans · ${logs} events`,
+			frozen: "Original",
+			current: "Latest",
+			retry: "Refresh",
+			select: "Choose data to include a mark when freezing.",
+			selection: (series: number, span: number, rows: number) =>
+				`Selected: ${series} series, ${span} spans, ${rows} events`,
+			restore: "Show all panels",
+			focus: (title: string) => `Focus ${title}`,
+			fold: (title: string) => `Hide ${title}`,
+			expand: (title: string) => `Show ${title}`,
+			history: "Saved evidence",
+			revision: (revision: number) => `Revision ${revision}`,
+			unavailable: "This window is no longer available.",
+		},
+	},
+	"live",
+);

@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { epochOf } from "@earendil-works/pi-roam/v1";
+import { bloodEngine, jsEngine } from "../engine-core.ts";
+import type { Series } from "../model.ts";
+import { channels, columns, measurement, path, plotCursor, sampleAt, scale } from "../plot.ts";
+
+const window = { from: epochOf(100), to: epochOf(150) };
+const stream: Series = {
+	id: "a",
+	label: "Delta",
+	aggregation: "avg",
+	unit: "bytes",
+	offsetMs: 100,
+	stepMs: 10,
+	samples: [-4, -2, null, 3, null].map((value, i) => ({ value, at: epochOf(i * 10) })),
+};
+const line = columns(stream, jsEngine, window, plotCursor().buffers);
+it("limits layers to the panel in requested order and inspects original offset samples including null", () => {
+	const streams = [stream, { ...stream, id: "b" }, { ...stream, id: "c" }];
+	assert.deepEqual(channels(streams, ["c", "a"]), [streams[2], stream]);
+	assert.equal(line.latest?.value, null);
+	assert.equal(sampleAt(line, 130)?.at, 30);
+	assert.equal(sampleAt(line, 120)?.value, null);
+	assert.equal(sampleAt(line, 125), undefined);
+	assert.equal(columns(stream, jsEngine, { ...window, to: epochOf(140) }, plotCursor().buffers).latest?.value, 3);
+	assert.equal(columns({ ...stream, samples: [] }, jsEngine, window, plotCursor().buffers).latest, undefined);
+});
+it("maps both signs and the threshold, never connecting a gap or separate points", () => {
+	const domain = scale([line], -5);
+	const { y } = domain;
+	assert.deepEqual([y(-5), y(-4), y(3)], [100, 87.5, 0]);
+	assert.equal(path(jsEngine, line, 100, window, domain, false), "M0 87.5l0 0L20 62.5M60 0l0 0");
+	assert.equal(path(jsEngine, line, 100, window, domain, true), "M0 87.5l0 0M20 62.5l0 0M60 0l0 0");
+	assert.equal(scale([]).y(0), 100);
+	assert.equal(measurement(-0.001, "per-second"), "-0.001 /s");
+	assert.equal(measurement(10, "bytes"), "10 bytes");
+	assert.equal(measurement(1.25, "%"), "1.25%");
+});
+it("publishes only changed crosshair positions, returning to the keyboard timestamp after hover", () => {
+	const cursor = plotCursor();
+	const seen: (number | undefined)[] = [];
+	const release = cursor.subscribe(() => seen.push(cursor.read()));
+	cursor.move(120);
+	cursor.move(110, true);
+	cursor.move(110, true);
+	cursor.move(undefined, true);
+	cursor.move();
+	release();
+	cursor.move(100);
+	assert.deepEqual(seen, [120, 110, 120, undefined]);
+});
+
+// Exercise the renderer above the publication limit without changing that limit.
+function denseSeries(): Series {
+	return {
+		...stream,
+		samples: Array.from({ length: 10_000 }, (_, i) => ({
+			at: epochOf(i * 10),
+			value: i === 5000 ? null : i === 3333 ? -1000 : i === 9999 ? 1000 : i % 17,
+		})),
+	};
+}
+const full = { from: epochOf(100), to: epochOf(100_100) };
+it("shares columns across panels, zoom and reset; reuses projections but not stale capture data", () => {
+	const series = denseSeries();
+	const { buffers } = plotCursor();
+	let calls = 0;
+	const engine = {
+		...jsEngine,
+		extrema(...args: Parameters<typeof jsEngine.extrema>) {
+			calls++;
+			return jsEngine.extrema(...args);
+		},
+	};
+	const all = columns(series, engine, full, buffers);
+	const lens = { from: epochOf(30_100), to: epochOf(40_100) };
+	const subset = columns(series, engine, lens, buffers);
+	const reset = columns(series, engine, full, buffers);
+	assert.ok(all.times === subset.times && all.values === subset.values && reset.times === all.times);
+	assert.deepEqual([subset.start, subset.end, subset.min, subset.max], [3000, 4000, -1000, 16]);
+	assert.equal(sampleAt(subset, 33_430)?.value, -1000);
+	assert.equal(sampleAt(subset, 40_100), undefined);
+	assert.equal(sampleAt(all, 50_100)?.value, null);
+	const d = path(engine, all, 10, full, scale([all]), false);
+	assert.equal(d.match(/M/g)?.length, 2);
+	assert.match(d, /3\.33 100/);
+	assert.ok(d.length < 1000);
+	path(engine, subset, 10, lens, scale([subset]), false);
+	assert.equal(path(engine, reset, 10, full, scale([reset]), false), d);
+	assert.equal(calls, 2);
+	path(engine, reset, 10, full, scale([reset], 2000), false);
+	path(engine, reset, 10, full, scale([reset], 2000), true);
+	path(engine, reset, 11, full, scale([reset], 2000), true);
+	assert.equal(calls, 5);
+	const changed = columns({ ...series, samples: [{ at: epochOf(0), value: 42 }] }, engine, full, buffers);
+	assert.ok(changed.values !== all.values);
+	assert.equal(changed.first, 42);
+});
+
+it("renders the same 10k points after a kernel trap without re-entering the failed instance", async (t) => {
+	let entries = 0;
+	const trap = () => {
+		entries++;
+		throw new WebAssembly.RuntimeError("test trap");
+	};
+	const exports = {
+		memory: new WebAssembly.Memory({ initial: 8 }),
+		__wasm_call_ctors() {},
+		blood_alloc: () => 16,
+		blood_free() {},
+		extrema: trap,
+		bound: trap,
+	};
+	t.mock.method(WebAssembly, "instantiate", async () => ({ instance: { exports } }));
+	const engine = await bloodEngine(new ArrayBuffer(0));
+	const series = denseSeries();
+	const { buffers } = plotCursor();
+	const all = columns(series, jsEngine, full, buffers);
+	const domain = scale([all]);
+	const actual = path(engine, all, 480, full, domain, true);
+	assert.equal(engine.kind, "js");
+	const expected = path(jsEngine, all, 480, full, domain, true);
+	assert.equal(actual, expected);
+	assert.equal(columns(series, engine, full, buffers).end, 10_000);
+	assert.equal(entries, 1);
+});

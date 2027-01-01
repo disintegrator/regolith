@@ -1,0 +1,38 @@
+import { plotMessages } from "./plot-messages.ts";
+import { liveMessages } from "./live-messages.ts";
+import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
+import { MonitoringIcon, thingPage } from "@earendil-works/pi-roam/v1/web";
+import { askMessages } from "./ask-messages.ts";
+import { authorMessages } from "./author-messages.ts";
+import { Board, BOARD_READ } from "./board-view.tsx";
+import { BoardKind, BoardView } from "./contract.ts";
+import { registerMentions } from "./mention-web.tsx";
+import { messages } from "./messages.ts";
+import { boardRoute } from "./route.ts";
+import { viewMessages } from "./view-messages.ts";
+
+export default defineFacet((_host, self) => {
+	thingPage(self, BoardKind, {
+		title: messages.message("kindTitle"),
+		icon: MonitoringIcon,
+		views: [
+			{
+				id: BoardView,
+				title: messages.message("view"),
+				area: "main",
+				read: BOARD_READ,
+				component: Board,
+				route: boardRoute,
+			},
+		],
+	});
+	registerMentions(self);
+	self.contribute(Translations, [
+		...messages.translations,
+		...plotMessages.translations,
+		...liveMessages.translations,
+		...viewMessages.translations,
+		...authorMessages.translations,
+		...askMessages.translations,
+	]);
+});

@@ -1,0 +1,22 @@
+.tools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+.panel,
+.diff {
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+.panel summary {
+	cursor: pointer;
+	padding-block: var(--semantic-dimension-space-gap-small);
+}
+.panel[open] .tools {
+	margin-block-start: var(--semantic-dimension-space-gap-small);
+}
+.diff {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-small);
+}

@@ -1,0 +1,120 @@
+// roam-test: server page-tests/strata/server.ts
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { sessionOf } from "@earendil-works/pi-roam/v1";
+import { SessionWorkspace, AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
+import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
+import { waitFor } from "@testing-library/dom";
+import { BoardKind, BoardView } from "../../plugins/strata/contract.ts";
+import { demo, checkout } from "../../plugins/strata/checkout.ts";
+import facet from "../../plugins/strata/web.tsx";
+
+async function open(mode: "draft" | "existing" | "refresh" = "draft") {
+	const page = await componentPage({ facets: [{ name: "regolith.strata", facet }], as: "owner" });
+	const by = { kind: "person", person: page.person } as const;
+	const workspace = page.team;
+	const session = sessionOf(
+		await page.things.makeWorkspace({ kind: SessionWorkspace.name, workspace, name: "Question desk", input: {}, by }),
+	);
+	const publication = demo();
+	publication.frames = checkout(publication.definition, false);
+	delete publication.definition.binding;
+	const thing = await page.things.make({
+		workspace,
+		kind: BoardKind.name,
+		by,
+		name: "Synthetic",
+		input: mode === "refresh" ? { publication } : {},
+	});
+	const set = async (role: "editor" | "none") =>
+		page.things.setRole({
+			workspace,
+			thing,
+			party: { kind: "agent", session },
+			role,
+			source: { kind: "manual" },
+			by,
+		});
+	await set("editor");
+	page.show(thing, BoardView);
+	const button = async (name: string) => page.user.click(await page.screen.findByRole("button", { name }));
+	await button("Open evidence 1");
+	const field = await waitFor(() => {
+		const area = document.querySelector<HTMLTextAreaElement>("[data-strata-comment]");
+		assert.ok(area);
+		return area;
+	});
+	await page.user.type(field, "Private detail");
+	if (mode === "existing") {
+		await page.user.click(document.querySelector<HTMLElement>("[data-strata-post]")!);
+		const existingAsk = await waitFor(() => {
+			const ask = document.querySelector<HTMLElement>("[data-strata-thread] [data-strata-ask]");
+			assert.ok(ask);
+			return ask;
+		});
+		await page.user.click(existingAsk);
+	} else await button("Ask agent");
+	await page.user.click(await page.screen.findByText("Choose a session"));
+	await page.user.click(await page.screen.findByText(/Question desk/));
+	if (mode === "refresh") {
+		await page.user.click(await page.screen.findByText("Request an updated snapshot"));
+		await page.screen.findByText(/Please help refresh this supplied snapshot/);
+	}
+	const send = await page.screen.findByRole("button", { name: "Send request" });
+	assert.ok(send.hasAttribute("disabled") || send.getAttribute("aria-disabled") === "true");
+	await page.screen.findByText(/@Strata question/);
+	await page.screen.findByText(
+		/No link, mention or question grants permission. Ask for and obtain explicit consent before any external source access/,
+	);
+	await page.screen.findByText(/Main conversation in .*Question desk/);
+	await page.screen.findByText(/A selection is not a privacy boundary/);
+	assert.ok(!page.calls.log.some((c) => ["ask", "submit"].includes(c.method)));
+	await page.user.click(await page.screen.findByText("I checked the session, audience and evidence."));
+	return { page, set, field, send, button };
+}
+
+it("does not send or post when the agent loses read permission after confirmation", async () => {
+	const { page, set, field, send } = await open();
+	await set("none");
+	await page.user.click(send);
+	await page.screen.findByText(/No prompt was sent/);
+	assert.equal(field.value, "Private detail");
+	assert.ok(!page.calls.log.some((c) => ["comment", "ask", "submit"].includes(c.method)));
+});
+
+it("previews and retries a native delivery with stable IDs and no raw evidence in the transcript", async () => {
+	const { page, send, button, field } = await open("refresh");
+	page.calls.refuse(AgentConversation, "submit", new Error("Offline"));
+	await page.user.click(send);
+	await page.screen.findByText(/Delivery not confirmed/);
+	assert.equal(field.value, "Private detail");
+	page.calls.refuse(AgentConversation, "submit", new Error("Still offline"));
+	await button("Retry same request");
+	await page.screen.findByText(/Still offline/);
+	const deliveries = page.calls.log.filter((c) => c.method === "submit");
+	assert.equal(deliveries.length, 2);
+	assert.deepEqual(deliveries[0].args, deliveries[1].args);
+	const message = JSON.stringify(deliveries[0].args);
+	assert.match(message, /Strata question/);
+	assert.match(message, /Please help refresh this supplied snapshot/);
+	assert.match(message, /obtain explicit consent before any external source access/);
+	assert.doesNotMatch(message, /Private detail|Payment|Checkout/);
+});
+
+it("targets an existing comment without posting it again and removes Ask when resolved", async () => {
+	const { page, send } = await open("existing");
+	const original = document.querySelector<HTMLElement>("[data-strata-comment-id]")!.dataset["strataCommentId"];
+	assert.ok(original);
+	page.calls.refuse(AgentConversation, "submit", new Error("No delivery"));
+	await page.user.click(send);
+	await page.screen.findByText(/Delivery not confirmed/);
+	const requests = page.calls.log.filter((c) => c.method === "ask");
+	assert.equal(requests.length, 1);
+	assert.ok(JSON.stringify(requests[0].args).includes(original));
+	assert.equal(page.calls.log.filter((c) => c.method === "comment").length, 1);
+	await page.user.keyboard("{Escape}");
+	await waitFor(() => assert.ok(!page.screen.queryByText(/Delivery not confirmed/)));
+	await page.user.click(document.querySelector<HTMLElement>("[data-strata-resolve]")!);
+	await page.screen.findByRole("button", { name: "Reopen" });
+	assert.ok(!document.querySelector("[data-strata-thread] [data-strata-ask]"));
+});

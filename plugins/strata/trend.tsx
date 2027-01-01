@@ -1,0 +1,561 @@
+// Plot, keyboard cursor, editable range and tabular alternative all share the original, unthinned buckets.
+import { Button, Input, Table } from "@earendil-works/elanor-react";
+import { ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
+import {
+	type KeyboardEvent,
+	type PointerEvent,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
+import type { Scene } from "./board-view.tsx";
+import styles from "./board.module.css";
+import { channels, columns, type Line, measurement, path, ratio, sampleAt, scale } from "./plot.ts";
+import { plotMessages } from "./plot-messages.ts";
+import { Markers } from "./evidence.tsx";
+import { boundedInterval, clock, duration, instant, period, typedInterval } from "./inspection.ts";
+import type { Interval, Panel } from "./model.ts";
+import { PanelTitle } from "./panels.tsx";
+import plot from "./trend.module.css";
+import { viewMessages } from "./view-messages.ts";
+
+function tick(at: number, ms: number) {
+	if (ms >= 86_400_000) return instant(at).slice(5, 16);
+	return clock(at).slice(0, ms < 4000 ? 12 : ms < 240_000 ? 8 : 5);
+}
+
+export function Trend({ scene, panel }: { scene: Scene; panel: Extract<Panel, { kind: "plot" }> }) {
+	const { t } = useMessages(viewMessages);
+	const { engine, focus, update, capture } = scene;
+	const { series: streams } = capture.frames;
+	const window = focus.zoom ?? capture.definition.scope.window;
+	const { t: label } = useMessages(plotMessages);
+	const lines = useMemo(
+		() => channels(streams, panel.series).map((series) => columns(series, engine, window, scene.cursor.buffers)),
+		[streams, panel.series, engine, window, scene.cursor.buffers],
+	);
+	const active =
+		lines.find(({ series }) => series.id === focus.selection.series) ?? lines.find((line) => line.latest) ?? lines[0];
+	const select = (interval: Interval) => {
+		scene.hold?.();
+		update({ ...focus, panel: panel.id, selection: active ? { interval, series: active.series.id } : { interval } });
+	};
+	const zoom = focus.selection.interval;
+	const chosen = zoom ?? window;
+	const display = panel.display ?? "line";
+	return (
+		<>
+			<div className={styles.between}>
+				<PanelTitle panel={panel} />
+				{display !== "value" && active?.first !== undefined && active.max !== undefined && (
+					<strong className={plot.headline}>
+						{label(
+							"firstPeak",
+							measurement(active.first, active.series.unit),
+							measurement(active.max, active.series.unit),
+						)}
+					</strong>
+				)}
+				{panel.threshold && (
+					<span className={styles.warning}>
+						{t("threshold", measurement(panel.threshold.value, panel.threshold.unit))}
+					</span>
+				)}
+			</div>
+			<div className={styles.line} data-strata-display={display}>
+				{lines.map((line, i) => {
+					const { series, latest } = line;
+					const value = latest?.value == null ? t("missingValue") : measurement(latest.value, series.unit);
+					return (
+						<div key={series.id} className={styles.meta}>
+							<Button
+								hierarchy="tertiary"
+								data-strata-series={series.id}
+								aria-pressed={line === active}
+								onClick={() => {
+									scene.hold?.();
+									scene.cursor.move();
+									update({
+										...focus,
+										panel: panel.id,
+										selection: { ...(zoom ? { interval: zoom } : {}), series: series.id },
+									});
+								}}
+							>
+								<span
+									aria-hidden="true"
+									className={plot.key}
+									data-color={i % 4}
+									data-offset={series.offsetMs > 0 || undefined}
+								/>
+								{series.label}
+							</Button>
+							<span className={styles.secondary}>
+								{label("bucket", series.aggregation, duration(series.stepMs))}
+							</span>
+							{display === "value" && (
+								<strong className={plot.headline} data-strata-value={series.id}>
+									{label("latestValue", value)}
+								</strong>
+							)}
+						</div>
+					);
+				})}
+			</div>
+			{active?.latest && !lines.some((line) => line.max !== undefined) && (
+				<p className={styles.empty}>{t("noSamples")}</p>
+			)}
+			{active?.latest ? (
+				<Plot
+					key={active.series.id}
+					{...{ active, lines, scene, window, select, display }}
+					threshold={panel.threshold?.value}
+				/>
+			) : (
+				<p className={styles.empty}>{t("noSamples")}</p>
+			)}
+			<div className={styles.line}>
+				<Markers scene={scene} panel={panel} />
+				{focus.zoom && <span className={styles.secondary}>{t("zoomed", period(window))}</span>}
+				<Button
+					data-strata-zoom=""
+					hierarchy="secondary"
+					disabled={!zoom || (zoom.from === window.from && zoom.to === window.to)}
+					onClick={() => update({ ...focus, zoom })}
+				>
+					{t("zoom")}
+				</Button>
+				{focus.zoom && (
+					<Button
+						data-strata-reset=""
+						hierarchy="tertiary"
+						onClick={() => {
+							const { zoom: _, ...rest } = focus;
+							update(rest);
+						}}
+					>
+						{t("reset")}
+					</Button>
+				)}
+			</div>
+			<TimeForm
+				hold={scene.hold}
+				interval={chosen}
+				window={capture.definition.scope.window}
+				select={(interval) => {
+					scene.cursor.move();
+					select(interval);
+				}}
+			/>
+			{active && active.end > active.start && <Values line={active} />}
+		</>
+	);
+}
+
+type PlotProps = {
+	scene: Scene;
+	active: Line;
+	lines: Line[];
+	window: Interval;
+	display: "points" | "value" | "line";
+	threshold?: number;
+	select: (interval: Interval) => void;
+};
+
+function Plot(props: PlotProps) {
+	const { scene, lines, window, threshold, display, active, select } = props;
+	const { engine, review, lights, capture } = scene;
+	const [width, setWidth] = useState(480);
+	const domain = useMemo(() => scale(lines, threshold), [lines, threshold]);
+	const paths = useMemo(
+		() => lines.map((line) => path(engine, line, width, window, domain, display === "points")),
+		[engine, lines, width, window, domain, display],
+	);
+	const events = capture.frames.events.filter((item) => item.at >= window.from && item.at < window.to);
+	const percent = (at: number) => `${100 * ratio(at, window)}%`;
+	const band = (range: Interval, key: string, selected: boolean) => {
+		if (range.to <= window.from || range.from >= window.to) return null;
+		const from = Math.max(window.from, range.from);
+		const to = Math.min(window.to, range.to);
+		return (
+			<rect
+				key={key}
+				className={selected ? plot.selected : plot.band}
+				x={percent(from)}
+				width={Math.max(1, (width * (to - from)) / (window.to - window.from))}
+				height="100"
+			/>
+		);
+	};
+	const positions = width >= 440 ? 4 : width >= 260 ? 2 : 1;
+	const backdrop = (
+		<svg viewBox={`0 0 ${width} 100`} preserveAspectRatio="none" aria-hidden="true">
+			{[0, 25, 50, 75, 100].map((y) => (
+				<line key={y} className={plot.grid} x2={width} y1={y} y2={y} />
+			))}
+			{review.anchors.map(({ id, focus }) => focus.selection.interval && band(focus.selection.interval, id, false))}
+			{lights.intervals.map((range, i) => band(range, `chosen${i}`, true))}
+			{threshold !== undefined && (
+				<line x2={width} y1={domain.y(threshold)} y2={domain.y(threshold)} className={plot.threshold} />
+			)}
+			{events.map((item) => (
+				<line key={item.id} x1={percent(item.at)} x2={percent(item.at)} y2={100} className={plot.event} />
+			))}
+			{lines.map((line, i) => (
+				<path
+					key={line.series.id}
+					d={paths[i]}
+					className={plot.curve}
+					data-color={i % 4}
+					data-offset={line.series.offsetMs > 0 || undefined}
+					data-current={active === line || undefined}
+				/>
+			))}
+		</svg>
+	);
+	const axis = (
+		<div className={plot.axis} aria-hidden="true">
+			{Array.from({ length: positions + 1 }, (_, i) => (
+				<span key={i}>
+					{tick(window.from + ((window.to - window.from) * i) / positions, window.to - window.from)}
+				</span>
+			))}
+		</div>
+	);
+	const flags = events.map((item) => (
+		<span key={item.id} className={plot.flag} aria-hidden="true" style={{ insetInlineStart: percent(item.at) }}>
+			▾ {item.label}
+		</span>
+	));
+	const buttons = events.length > 0 && (
+		<div className={styles.line}>
+			{events.map((item) => (
+				<Button
+					key={item.id}
+					hierarchy="tertiary"
+					onClick={() => {
+						scene.cursor.move();
+						select(boundedInterval(item.at, item.at + 1, window));
+					}}
+				>
+					{item.label} · {clock(item.at)}
+				</Button>
+			))}
+		</div>
+	);
+	const labels = (
+		<div className={plot.y} aria-hidden="true">
+			{domain.ticks.map((n, i) => (
+				<span key={i}>{measurement(n, active.series.unit)}</span>
+			))}
+		</div>
+	);
+	return <Inspector {...props} {...{ setWidth, domain, flags, buttons, backdrop, axis, labels }} />;
+}
+
+/** Only the slider, overlay and readout need a new render on cursor movement. */
+function Inspector({
+	scene,
+	active,
+	lines,
+	window,
+	select,
+	display,
+	setWidth,
+	domain,
+	flags,
+	buttons,
+	backdrop,
+	axis,
+	labels,
+}: PlotProps & {
+	setWidth: (width: number) => void;
+	domain: ReturnType<typeof scale>;
+	flags: React.ReactNode;
+	buttons: React.ReactNode;
+	backdrop: React.ReactNode;
+	axis: React.ReactNode;
+	labels: React.ReactNode;
+}) {
+	const { t } = useMessages(viewMessages);
+	const { lights, cursor } = scene;
+	const { times, values, series, start, end } = active;
+	const chart = useRef<HTMLDivElement>(null);
+	const help = useId();
+	const description = useId();
+	const positionAt = useSyncExternalStore(cursor.subscribe, cursor.read);
+	const [choosing, setChoosing] = useState(false);
+	const [anchor, setAnchor] = useState<number>();
+	const drag = useRef<{ x: number; index: number }>(undefined);
+	const limit = (n: number) => Math.max(start, Math.min(end - 1, n));
+	// Regular buckets: choose the earlier on ties without copying buffers on pointer movement.
+	const nearest = (at: number) => limit(Math.ceil((at - times[0]) / series.stepMs - 0.5));
+	const initial = nearest(lights.intervals[0]?.from ?? (display === "value" ? times[end - 1] : window.from));
+	const at =
+		positionAt !== undefined && positionAt >= window.from && positionAt < window.to ? positionAt : times[initial];
+	const index = nearest(at);
+	const alignedClock = clock(at);
+	const readout = lines.map((line) => {
+		const sample = sampleAt(line, at);
+		return `${line.series.label} · ${sample ? (sample.at === at ? alignedClock : clock(sample.at)) : "—"} · ${sample?.value == null ? t("missingValue") : measurement(sample.value, line.series.unit)}`;
+	});
+	useEffect(() => {
+		const element = chart.current;
+		if (!element) return;
+		const observer = new ResizeObserver(([entry]) => setWidth(Math.max(1, Math.ceil(entry.contentRect.width))));
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [setWidth]);
+	const percent = (time: number) => `${ratio(time, window) * 100}%`;
+	const step = series.stepMs;
+	const interval = (a: number, b: number) =>
+		boundedInterval(times[Math.min(a, b)], times[Math.max(a, b)] + step, window);
+	const cancel = () => {
+		setAnchor(undefined);
+		setChoosing(false);
+		cursor.move(undefined, true);
+		drag.current = undefined;
+	};
+	const commit = (next: number, first?: number) => {
+		cursor.move(times[next]);
+		if (choosing && first === undefined && anchor === undefined) {
+			setAnchor(next);
+			return;
+		}
+		select(interval(limit(first ?? anchor ?? next), next));
+		cancel();
+	};
+	const key = (event: KeyboardEvent) => {
+		if (event.ctrlKey || event.altKey || event.metaKey) return;
+		const origin = index;
+		let next = origin;
+		switch (event.key) {
+			case "ArrowLeft":
+			case "ArrowDown":
+				next = limit(origin - 1);
+				break;
+			case "ArrowRight":
+			case "ArrowUp":
+				next = limit(origin + 1);
+				break;
+			case "Home":
+				next = start;
+				break;
+			case "End":
+				next = end - 1;
+				break;
+			case "Enter":
+			case " ":
+				event.preventDefault();
+				scene.hold?.();
+				commit(origin);
+				return;
+			case "Escape":
+				event.preventDefault();
+				cancel();
+				cursor.move();
+				return;
+			default:
+				return;
+		}
+		event.preventDefault();
+		scene.hold?.();
+		cursor.move(times[next]);
+		if (event.shiftKey) {
+			setChoosing(true);
+			setAnchor(anchor ?? origin);
+		}
+	};
+	const position = (event: PointerEvent<HTMLDivElement>) => {
+		const bounds = event.currentTarget.getBoundingClientRect();
+		return nearest(window.from + (window.to - window.from) * ((event.clientX - bounds.left) / bounds.width));
+	};
+	const previewBand = anchor === undefined ? undefined : interval(limit(anchor), index);
+	return (
+		<>
+			<div className={plot.frame} data-display={display}>
+				{labels}
+				<div
+					ref={chart}
+					role="slider"
+					tabIndex={0}
+					aria-label={t("inspect")}
+					aria-describedby={`${description} ${help}`}
+					aria-valuemin={start}
+					aria-valuemax={end - 1}
+					aria-valuenow={index}
+					aria-valuetext={readout.join("; ")}
+					data-strata-plot=""
+					className={plot.chart}
+					onKeyDown={key}
+					onPointerDown={(event) => {
+						if (event.button !== 0 || !event.isPrimary) return;
+						scene.hold?.();
+						event.currentTarget.setPointerCapture(event.pointerId);
+						drag.current = { x: event.clientX, index: position(event) };
+					}}
+					onPointerMove={(event) => {
+						if (!event.isPrimary) return;
+						cursor.move(times[position(event)], true);
+						if (drag.current && Math.abs(drag.current.x - event.clientX) > 5 && anchor === undefined)
+							setAnchor(drag.current.index);
+					}}
+					onPointerUp={(event) => {
+						if (!drag.current || !event.isPrimary) return;
+						const first = drag.current;
+						drag.current = undefined;
+						commit(position(event), Math.abs(first.x - event.clientX) > 5 ? first.index : undefined);
+					}}
+					onPointerCancel={cancel}
+					onPointerLeave={() => cursor.move(undefined, true)}
+				>
+					{backdrop}
+					{previewBand && (
+						<span
+							aria-hidden="true"
+							className={plot.preview}
+							style={{
+								insetInlineStart: percent(previewBand.from),
+								insetInlineEnd: `${100 * (1 - ratio(previewBand.to, window))}%`,
+							}}
+						/>
+					)}
+					<span aria-hidden="true" className={plot.cursor} style={{ insetInlineStart: percent(at) }} />
+					{at === times[index] && Number.isFinite(values[index]) && (
+						<span
+							className={plot.dot}
+							aria-hidden="true"
+							style={{ insetInlineStart: percent(at), insetBlockStart: `${domain.y(values[index])}%` }}
+						/>
+					)}
+					{flags}
+				</div>
+				{axis}
+			</div>
+			{buttons}
+			<div className={plot.readout} id={description} data-strata-readout="">
+				{readout.map((text, i) => (
+					<span key={lines[i].series.id}>{text}</span>
+				))}
+			</div>
+			<div className={styles.line}>
+				<Button
+					hierarchy="tertiary"
+					data-strata-choose=""
+					aria-pressed={choosing}
+					onClick={() => {
+						if (choosing) cancel();
+						else {
+							scene.hold?.();
+							setChoosing(true);
+							chart.current?.focus();
+						}
+					}}
+				>
+					{t(choosing ? "cancel" : "choose")}
+				</Button>
+				<span className={styles.secondary} id={help} role="status">
+					{anchor !== undefined
+						? t("endHelp", clock(times[limit(anchor)]))
+						: t(choosing ? "intervalHelp" : "pointHelp")}
+				</span>
+			</div>
+		</>
+	);
+}
+
+function TimeForm({
+	interval,
+	window,
+	select,
+	hold,
+}: {
+	hold?: () => void;
+	interval: Interval;
+	window: Interval;
+	select: (interval: Interval) => void;
+}) {
+	const { t } = useMessages(viewMessages);
+	const show = instant(window.from).slice(0, 10) === instant(window.to).slice(0, 10) ? clock : instant;
+	const [start, setStart] = useState(() => show(interval.from));
+	const [end, setEnd] = useState(() => show(interval.to));
+	const [error, invalid] = useState(false);
+	const identity = `${interval.from}/${interval.to}`;
+	const [shown, setShown] = useState(identity);
+	if (identity !== shown) {
+		setShown(identity);
+		setStart(show(interval.from));
+		setEnd(show(interval.to));
+		invalid(false);
+	}
+	return (
+		<form
+			onFocus={() => hold?.()}
+			className={plot.form}
+			onSubmit={(event) => {
+				event.preventDefault();
+				const range = typedInterval(start, end, window);
+				invalid(!range);
+				if (range) select(range);
+			}}
+		>
+			<label>
+				{t("from")}
+				<Input data-strata-from="" aria-invalid={error} value={start} onValueChange={setStart} />
+			</label>
+			<label>
+				{t("to")}
+				<Input data-strata-to="" aria-invalid={error} value={end} onValueChange={setEnd} />
+			</label>
+			<Button type="submit" data-strata-times="" hierarchy="secondary">
+				{t("apply")}
+			</Button>
+			{error && <ErrorLine text={t("timeError")} />}
+		</form>
+	);
+}
+
+function Values({ line }: { line: Line }) {
+	const { t } = useMessages(viewMessages);
+	const [count, show] = useState(50);
+	const [open, setOpen] = useState(false);
+	return (
+		<div>
+			<Button hierarchy="tertiary" aria-expanded={open} onClick={() => setOpen(!open)}>
+				{t("values")} · {line.series.label}
+			</Button>
+			{open && (
+				<>
+					<Table.Container>
+						<Table.Root>
+							<Table.Head>
+								<Table.Row>
+									<Table.HeaderCell>{t("time")}</Table.HeaderCell>
+									<Table.HeaderCell align="end">
+										{line.series.aggregation} ({line.series.unit})
+									</Table.HeaderCell>
+								</Table.Row>
+							</Table.Head>
+							<Table.Body>
+								{line.series.samples.slice(line.start, Math.min(line.end, line.start + count)).map((item) => (
+									<Table.Row key={item.at}>
+										<Table.Cell>{instant(item.at)}</Table.Cell>
+										<Table.Cell align="end">{item.value ?? t("missingValue")}</Table.Cell>
+									</Table.Row>
+								))}
+							</Table.Body>
+						</Table.Root>
+					</Table.Container>
+					{line.end - line.start > count && (
+						<Button hierarchy="secondary" onClick={() => show(count + 50)}>
+							{t("more")}
+						</Button>
+					)}
+				</>
+			)}
+		</div>
+	);
+}
