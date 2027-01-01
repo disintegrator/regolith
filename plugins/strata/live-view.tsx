@@ -36,6 +36,7 @@ import { compactFocus, instant, period } from "./inspection.ts";
 import layout from "./layout.module.css";
 import { liveMessages } from "./live-messages.ts";
 import type { Capture, Definition, Focus } from "./model.ts";
+import { PreviewOnce } from "./once-view.tsx";
 import { validateDefinition } from "./planner.ts";
 import { boardRoute, type CaptureSpot, type QuerySpot } from "./route.ts";
 import { viewMessages } from "./view-messages.ts";
@@ -522,6 +523,7 @@ export function Feed({ board, read, original, Content, engine }: FeedProps) {
 				</>
 			)}
 			<History board={board} />
+			{capture && <PreviewOnce board={board} hold={fixed ? undefined : hold} />}
 			<BoardActions {...board} />
 		</div>
 	);

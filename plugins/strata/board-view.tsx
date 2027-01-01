@@ -1,4 +1,4 @@
-// Only an explicit live or comparison route can read a source. Frozen visits watch discussion revisions.
+// Frozen visits watch discussion revisions. The separate one-off read requires a person's approval.
 import { IconButton, Button, SkeletonText } from "@earendil-works/elanor-react";
 import { useRead } from "./use-read.ts";
 import {
@@ -25,6 +25,7 @@ import { Feed, History, LiveLinks, type Preview, SavePreview } from "./live-view
 import { liveMessages } from "./live-messages.ts";
 import layout from "./layout.module.css";
 import { type PlotCursor, plotCursor } from "./plot.ts";
+import { PreviewOnce } from "./once-view.tsx";
 import { PanelGroups } from "./panel-groups.tsx";
 import { LogPanel, Waterfall } from "./panels.tsx";
 import type { BoardSpot, CaptureSpot } from "./route.ts";
@@ -56,6 +57,7 @@ export function Board(props: Props) {
 		return (
 			<div className={styles.empty}>
 				<p>{t("noCapture")}</p>
+				<PreviewOnce board={props} />
 				<BoardActions {...props} />
 			</div>
 		);
@@ -457,6 +459,7 @@ function Header(props: InvestigationProps & { meta: Metadata }) {
 				<LiveLinks board={props} capture={capture} />
 				<History board={props} />
 				<Rerun {...props} />
+				<PreviewOnce board={props} />
 				<BoardActions {...props} />
 			</div>
 			<ErrorLine text={pin.error} />
@@ -482,6 +485,7 @@ function Rerun({ held, route, capture }: InvestigationProps) {
 	const scope = capture.definition.scope;
 	if (
 		!edit ||
+		!capture.definition.binding ||
 		!manifest.definition.binding ||
 		revision !== manifest.revision ||
 		saved.window.from !== scope.window.from ||
