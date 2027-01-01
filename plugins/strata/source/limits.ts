@@ -7,3 +7,5 @@ export const limits = {
 	buckets: 15,
 	stepMs: 60000,
 } as const;
+
+export const endpoint = { method: "GET", path: "/v1/event-count" } as const;

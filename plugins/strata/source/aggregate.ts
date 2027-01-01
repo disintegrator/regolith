@@ -17,6 +17,8 @@ const decodeWindow = Schema.decodeUnknownEffect(Schema.Struct({ from: minute, to
 	onExcessProperty: "error",
 });
 const count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_000_000 }));
+// Require unsigned decimal tokens before JSON conversion can silently round fractions or underflow.
+const decimalJson = Schema.decodeUnknownEffect(Schema.String.check(Schema.isPattern(/^[0-9,[\] \t\r\n]+$/)));
 const decodeCounts = Schema.decodeUnknownEffect(
 	Schema.fromJsonString(Schema.Array(count).check(Schema.isBetweenLength(limits.buckets, limits.buckets))),
 );
@@ -30,10 +32,19 @@ const scope = {
 } as const;
 type Request = typeof scope & { readonly from: number; readonly to: number };
 // Pull only: no queued chunks. null ends the reply; the signal ends the attempt.
-type Transport = (request: Request, signal: AbortSignal) => () => Promise<Uint8Array | null>;
+type Pull = (request: Request, signal: AbortSignal) => () => Promise<Uint8Array | null>;
+// HTTPS feeds each network chunk directly to the same byte counter, without an intermediate queue.
+export type StreamTransport = {
+	stream(
+		window: Pick<Request, "from" | "to">,
+		signal: AbortSignal,
+		accept: (chunk: Uint8Array) => void,
+	): Promise<void>;
+};
+type Transport = Pull | StreamTransport;
 class Source extends Context.Service<Source, Transport>()("regolith/strata/source/Aggregate") {}
 
-const local: Transport = ({ from, to, stepMs }) => {
+const local: Pull = ({ from, to, stepMs }) => {
 	let at = from;
 	const encoder = new TextEncoder();
 	return async () => {
@@ -45,7 +56,12 @@ const local: Transport = ({ from, to, stepMs }) => {
 	};
 };
 
-async function receive(open: Transport, request: Request, interrupted: AbortSignal, deadline: number) {
+async function receive(
+	open: Transport,
+	window: Pick<Request, "from" | "to">,
+	interrupted: AbortSignal,
+	deadline: number,
+) {
 	const attempt = new AbortController();
 	const signal = AbortSignal.any([interrupted, attempt.signal]);
 	// A blocking pull can starve the timeout timer. Check elapsed time before accepting any bytes.
@@ -55,19 +71,27 @@ async function receive(open: Transport, request: Request, interrupted: AbortSign
 	};
 	try {
 		check();
-		const pull = open(request, signal);
 		const buffer = new Uint8Array(limits.bytes);
 		let used = 0;
-		// No empty chunks: even one-byte fragmentation costs at most bytes + 1 pulls.
-		for (;;) {
+		const accept = (chunk: Uint8Array) => {
 			check();
-			const chunk = await pull();
-			check();
-			if (chunk === null) break;
 			if (!chunk.byteLength || chunk.byteLength > buffer.length - used) throw new Error("Invalid aggregate chunk");
 			buffer.set(chunk, used);
 			used += chunk.byteLength;
+		};
+		if (typeof open === "function") {
+			const pull = open({ ...scope, ...window }, signal);
+			// No empty chunks: even one-byte fragmentation costs at most bytes + 1 pulls.
+			for (;;) {
+				check();
+				const chunk = await pull();
+				if (chunk === null) break;
+				accept(chunk);
+			}
+		} else {
+			await open.stream(window, signal, accept);
 		}
+		check();
 		return new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, used));
 	} finally {
 		attempt.abort();
@@ -79,13 +103,13 @@ const read = Effect.fnUntraced(function* (window: Interval, deadline: number) {
 	if (to - from !== limits.buckets * limits.stepMs) return yield* refusal("Invalid aggregate window.");
 	const open = yield* Source;
 	const text = yield* Effect.tryPromise({
-		try: (signal) => receive(open, { ...scope, from, to }, signal, deadline),
+		try: (signal) => receive(open, { from, to }, signal, deadline),
 		catch: () => refusal("Aggregate unavailable."),
 	});
-	return [...(yield* decodeCounts(text))];
+	return [...(yield* decodeCounts(yield* decimalJson(text)))];
 });
 
-/** Only tests supply a different transport. Never forward a reply or transport error on failure. */
+/** Only trusted server code supplies a transport. Never forward a reply or transport error on failure. */
 export async function readAggregate(
 	window: Interval,
 	signal: AbortSignal,
