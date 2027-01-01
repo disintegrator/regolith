@@ -10,7 +10,7 @@ import { createOnce, OnceAccess } from "../once.ts";
 import { BoardKind, BoardKindV1 } from "../contract.ts";
 import type { Interval } from "../model.ts";
 import { strataPlugin } from "../plugin.ts";
-import { server } from "../server.ts";
+import { server } from "../server-factory.ts";
 import { limits } from "../source/limits.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));

@@ -134,7 +134,12 @@ export const Store = strataPlugin.local("store", {
 const Reaper = strataPlugin.local("reaper", { version: 1, params: {}, members: {} });
 const never = Number.MAX_SAFE_INTEGER;
 
-export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effect<number>, once: Once) {
+export function serveStore(
+	host: FacetHost<PiRoamPrincipal>,
+	clock: Effect.Effect<number>,
+	once: Once,
+	pilot: Pick<Once, "clear">,
+) {
 	host.serve(Store, (_params, self) => {
 		const previews = new Previews();
 		const records = self.table(Records),
@@ -251,6 +256,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effec
 			clear: ({ board }, ctx) =>
 				self.tx(async (tx) => {
 					once.clear(board);
+					pilot.clear(board);
 					previews.clear(board);
 					tx.delete(records, { board });
 					tx.deleteWhere(evidence, (r) => eq(r.board, board));
@@ -305,7 +311,12 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effec
 						);
 					}),
 					Stream.runDrain,
-					Effect.ensuring(Effect.sync(() => once.clear())),
+					Effect.ensuring(
+						Effect.sync(() => {
+							once.clear();
+							pilot.clear();
+						}),
+					),
 				),
 				ctx,
 			),

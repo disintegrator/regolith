@@ -1,4 +1,7 @@
 export const en = {
+	tickPilot:
+		"Preview synthetic counts and share a confirmed snapshot, or privately preview a separately authorized source",
+	pilotUnavailable: "The private pilot is unavailable. Check the authorization before starting a new preview.",
 	tickOnce: "Preview synthetic counts privately and share a confirmed snapshot",
 	onceUnavailable: "This one-time preview is unavailable. Start a new preview to try again.",
 	tickAsk: "Request an answer from a session",
@@ -20,6 +23,8 @@ export const en = {
 	noAuthor: "Only people and session agents can add to a discussion.",
 };
 export const de = {
+	tickPilot: "Synthetische Zählwerte ansehen und bestätigt teilen oder eine separat autorisierte Quelle privat prüfen",
+	pilotUnavailable: "Die private Pilotvorschau ist nicht verfügbar. Prüfe die Berechtigung vor einem neuen Versuch.",
 	tickOnce: "Synthetische Zählwerte privat ansehen und eine bestätigte Aufnahme teilen",
 	onceUnavailable: "Diese einmalige Vorschau ist nicht verfügbar. Starte eine neue Vorschau.",
 	tickAsk: "Eine Sitzung um eine Antwort bitten",

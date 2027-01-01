@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import { checkout, demo } from "../checkout.ts";
 import { BoardKind } from "../contract.ts";
 import { strataPlugin } from "../plugin.ts";
-import { server } from "../server.ts";
+import { server } from "../server-factory.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 let k: KindServer<typeof BoardKind>;

@@ -22,6 +22,7 @@ interface Owner {
 export class OnceAccess extends Context.Service<
 	OnceAccess,
 	Owner & {
+		person?: string;
 		check: Effect.Effect<{ home: string; revision: number }, RoamError>;
 		publish: (id: string, bindHome: (current: CurrentHome) => void) => Effect.Effect<{ id: string }, RoamError>;
 	}
@@ -40,18 +41,27 @@ type Ticket = Owner & {
 };
 
 // The entire preview is also the disclosure projection. No fields come from a board definition or a source envelope.
-function project({ base, window, stepMs, service, region }: OncePlan, counts: number[], now: number): Capture {
+export function project(plan: OncePlan, counts: readonly number[], now: number): Capture {
+	const { base, window, stepMs, service, region } = plan;
+	const synthetic = plan.source === limits.source;
 	return {
 		id: randomUUID(),
 		revision: base,
 		createdAt: epochOf(now),
 		definition: {
 			scope: { window, stepMs, service, region },
-			panels: [{ kind: "plot", input: "series", id: "events", title: "Synthetic event counts" }],
+			panels: [
+				{
+					kind: "plot",
+					input: "series",
+					id: "events",
+					title: synthetic ? "Synthetic event counts" : "Event counts",
+				},
+			],
 			links: [],
 		},
 		frames: {
-			version: "synthetic-counts.v1",
+			version: synthetic ? "synthetic-counts.v1" : "counts.v1",
 			coverage: window,
 			truncated: false,
 			logs: [],
@@ -60,7 +70,7 @@ function project({ base, window, stepMs, service, region }: OncePlan, counts: nu
 			series: [
 				{
 					id: "counts",
-					label: "Synthetic events",
+					label: synthetic ? "Synthetic events" : "Events",
 					unit: "count",
 					aggregation: "count",
 					stepMs,

@@ -1,6 +1,6 @@
 // What this repository's tests share.
 import { constants } from "node:fs";
-import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
@@ -33,6 +33,10 @@ export async function pluginRepository(name: string): Promise<string> {
 		.map(([path]) => path);
 	for (const entry of ["package.json", "package-lock.json", "shared", join("plugins", name), ...packages])
 		await cp(join(repository, entry), join(folder, entry), { recursive: true, mode: constants.COPYFILE_FICLONE });
+	// A disposable app can inject its own server configuration without reading or changing the host environment.
+	const plugin = join(folder, "plugins", name);
+	if ((await readdir(join(plugin, "test"))).includes("server-entry.ts"))
+		await writeFile(join(plugin, "server.ts"), 'export { default } from "./test/server-entry.ts";\n');
 	return folder;
 }
 

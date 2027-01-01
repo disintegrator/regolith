@@ -57,7 +57,7 @@ export const Resolve = obj({ capture: Key, thread: Key, resolved: bool() });
 export const Pin = obj({ capture: Key, pinned: bool() });
 export const Revise = obj({ base: int({ min: 1 }), definition: Definition });
 export const Revision = obj({ applied: bool(), revision: int({ min: 1 }), definition: Definition });
-export const OncePlan = obj({
+const planFields = {
 	id: Key,
 	base: int({ min: 1 }),
 	board: str({ min: 1, max: 128 }),
@@ -72,7 +72,10 @@ export const OncePlan = obj({
 	stepMs: int(),
 	service: Key,
 	region: Key,
-});
+};
+export const OncePlan = obj(planFields);
+export const PilotPlan = obj({ ...planFields, origin: str({ min: 1, max: 512 }), revision: Key });
+export type PilotPlan = Static<typeof PilotPlan>;
 export type OncePlan = Static<typeof OncePlan>;
 export const Receipt = obj({ id: Key });
 export const Supply = obj({
@@ -146,7 +149,7 @@ export const BoardKindV1 = strataPlugin.thing("board", {
 		},
 	},
 });
-export const BoardKind = BoardKindV1.evolve(
+export const BoardKindV2 = BoardKindV1.evolve(
 	(e) =>
 		e
 			.addMembers({
@@ -162,6 +165,33 @@ export const BoardKind = BoardKindV1.evolve(
 				gives: ["read", "prepareOnce", "approveOnce", "revokeOnce", "shareOnce"],
 			}),
 	{ for: { previewOnce: "people" }, atLeast: { previewOnce: editor } },
+);
+export const BoardKind = BoardKindV2.evolve((e) =>
+	e
+		.addMembers({
+			methods: {
+				pilotCurrent: method(Receipt, bool()),
+				pilotAvailable: method(obj({}), bool()),
+				preparePilot: method(obj({ base: int({ min: 1 }) }), PilotPlan),
+				approvePilot: method(obj({ plan: PilotPlan }), obj({ snapshot: Capture })),
+				revokePilot: method(Receipt),
+			},
+		})
+		.changeTick("previewOnce", {
+			label: messages.message("tickPilot"),
+			gives: [
+				"read",
+				"prepareOnce",
+				"approveOnce",
+				"revokeOnce",
+				"shareOnce",
+				"pilotAvailable",
+				"pilotCurrent",
+				"preparePilot",
+				"approvePilot",
+				"revokePilot",
+			],
+		}),
 );
 export type BoardId = IdOf<typeof BoardKind>;
 export const BoardId = str<BoardId>();
