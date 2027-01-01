@@ -53,18 +53,18 @@
 			--semantic-color-focus-halo: light-dark(#20744ab3, #7ccba099);
 		}
 
-		/* Only the new session screen, not the sidebar or a project's embedded composer. Shade the
+		/* Both new session screens, never the sidebar or an open session. Shade the
 		 * shared title row and the middle of the falls where the labels sit. */
-		.theme [data-coding-app] > main:has([data-coding-start]) {
+		.theme [data-coding-app] > main:has([data-coding-start], [data-coding-project]) {
 			background:
 				linear-gradient(#000a, transparent) top / 100% calc(3 * var(--title-row-block-size, 0px)) no-repeat,
 				radial-gradient(ellipse 38rem 42% at 50% 35%, #0009 32%, light-dark(transparent, #0002)),
 				url("./images/waterfall.webp") 48% center / cover no-repeat;
 		}
 
-		.theme [data-frame]:has([data-coding-start]) > [data-top-bar="row"],
+		.theme [data-frame]:has([data-coding-start], [data-coding-project]) > [data-top-bar="row"],
 		.theme
-			[data-coding-start]
+			:is([data-coding-start], [data-coding-project])
 			:is(h2, [data-coding-start-places], [data-coding-start-denied], [data-composer-footer]) {
 			--semantic-color-text-primary: #fff;
 			--semantic-color-text-secondary: #ededee;
@@ -72,7 +72,7 @@
 			text-shadow: 0 1px 4px #000c;
 		}
 
-		.theme [data-coding-start] :is([data-coding-start-login], [data-error-line]) {
+		.theme :is([data-coding-start], [data-coding-project]) :is([data-coding-start-login], [data-error-line]) {
 			background-color: var(--regolith-panel);
 		}
 

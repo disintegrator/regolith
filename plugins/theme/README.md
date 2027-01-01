@@ -3,7 +3,7 @@
 Paseo’s Light and Pure black palettes for Pi Roam. Light has a white page and a cool grey sidebar. Dark has a black
 page and sidebar, with fields and panels just above black. Both use green for primary actions and links.
 
-The new session screen shows [Federica Galli’s Iceland waterfall](./images/waterfall.md). The photo loads from
+Both New and the project start screen show [Federica Galli’s Iceland waterfall](./images/waterfall.md). The photo loads from
 Pi Roam, not Unsplash. The sidebar and open conversations keep their plain backgrounds.
 
 Right-click and ⋯ menus take their cues from shadcn/ui: rounded panels, inset highlights, full-width dividers and

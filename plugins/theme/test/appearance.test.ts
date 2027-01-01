@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { DESKTOP, openPage, owner, thingsStore } from "@earendil-works/pi-roam/v1/testing";
+import { DESKTOP, ids, openPage, owner, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { pluginRepository } from "../../../shared/testing.ts";
 
 const plugins = [await pluginRepository("theme")];
@@ -94,6 +95,19 @@ it("follows System and explicit overrides across the page, row menus and Prefere
 		await browser.click("[data-coding-row]");
 		await browser.wait(`document.querySelector('[data-coding-session]')`);
 		assert.equal(await browser.evaluate(backdrop), "none", "open conversations keep the plain canvas");
+		const project = await things.makeWorkspace(
+			{
+				kind: Project.name,
+				workspace: things.pi,
+				name: "Example",
+				input: { folder: ids.folder(process.cwd()) },
+				by,
+			},
+			context,
+		);
+		await browser.click(`[data-coding-row="${project}"]`);
+		await browser.wait(`document.querySelector('[data-coding-project] [data-composer-send]')`);
+		assert.ok((await browser.evaluate<string>(backdrop)).includes(photo), "the project shows the same photograph");
 		await browser.click("[data-account]");
 		await browser.click('[data-me-section="preferences"]');
 		const choice = '[data-preference-choice="pi.chrome.theme"]';
