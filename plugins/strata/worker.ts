@@ -26,6 +26,7 @@ import { demo } from "./checkout.ts";
 import { BoardId, BoardKind, Frozen, Receipt } from "./contract.ts";
 import { Definition, Frames, Interval, Key, Mark, Note, Panel, Publication, SupplyGeneration } from "./model.ts";
 import { preview, validatePublication } from "./planner.ts";
+import { serveMcpWorker } from "./source/mcp-worker.ts";
 import { edited, EditResult, replacing } from "./worker-edits.ts";
 import { Cursor, Discussion, Inspection, PreviewPage, previewPage, untrusted } from "./worker-pages.ts";
 import { asWorker, inspect, publish, Published, readThread, registerExpander } from "./worker-reads.ts";
@@ -39,7 +40,8 @@ const approved =
 	"Obtain a person’s separate explicit approval for the exact data, destination and audience before writing. An Ask, link or mention is not approval. Use only synthetic or already supplied, bounded, redacted data. Never query external sources.";
 const base = { board: BoardId, base: int({ min: 1 }) };
 
-export default defineFacet((_host, self) => {
+export default defineFacet((host, self) => {
+	serveMcpWorker(host);
 	registerExpander(self);
 	thingTools(self, BoardKind, {
 		description:

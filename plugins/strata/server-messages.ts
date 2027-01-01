@@ -1,4 +1,6 @@
 export const en = {
+	mcpUnavailable:
+		"The private session preview is unavailable. Check the session, source and permissions before starting a new preview.",
 	tickPilot:
 		"Preview synthetic counts and share a confirmed snapshot, or privately preview a separately authorized source",
 	pilotUnavailable: "The private pilot is unavailable. Check the authorization before starting a new preview.",
@@ -23,6 +25,8 @@ export const en = {
 	noAuthor: "Only people and session agents can add to a discussion.",
 };
 export const de = {
+	mcpUnavailable:
+		"Die private Sitzungsvorschau ist nicht verfügbar. Prüfe Sitzung, Quelle und Berechtigungen vor einem neuen Versuch.",
 	tickPilot: "Synthetische Zählwerte ansehen und bestätigt teilen oder eine separat autorisierte Quelle privat prüfen",
 	pilotUnavailable: "Die private Pilotvorschau ist nicht verfügbar. Prüfe die Berechtigung vor einem neuen Versuch.",
 	tickOnce: "Synthetische Zählwerte privat ansehen und eine bestätigte Aufnahme teilen",

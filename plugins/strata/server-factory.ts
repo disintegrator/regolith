@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import {
 	callerKeyOf,
+	sessionOf,
 	ThingPlace,
 	until,
 	contribute,
@@ -18,6 +19,8 @@ import {
 	Things,
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
+import { McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
+import { serveMcp, McpSession, mcpUnavailable, validMcpId } from "./source/mcp-server.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { denial, fromRoam, runRoam, type RoamError } from "../../shared/roam.ts";
@@ -48,14 +51,16 @@ export function server(
 	read = readAggregate,
 	beforeAppend?: (home: () => string | undefined) => Promise<void>,
 	provider?: PilotProvider,
+	trustedMcp?: () => string | undefined,
 ) {
 	return defineFacet((host) => {
 		contribute(host, strataPlugin.id("page-wasm"), (self) => self.contribute(Http, { csp: WASM_CSP }));
 		const once = createOnce(clock, read);
 		const pilot = createPilot(clock, provider);
+		const mcp = serveMcp(host, clock, trustedMcp);
 		serveStore(host, clock, once, pilot);
 		thingServer(host, BoardKind, {
-			accepts: { 1: {}, 2: {} },
+			accepts: { 1: {}, 2: {}, 3: {} },
 			making: async ({ thing: board, input, by }, ctx) => {
 				// The make hook's principal is the server. Only `by` says who supplied the publication.
 				const maker = callerOf(by);
@@ -70,6 +75,7 @@ export function server(
 				await (await ctx.get(Store, {})).make({ board, input, author }, ctx);
 			},
 			deleted: async (board, ctx) => {
+				mcp.clear(board);
 				await (await ctx.get(Store, {})).clear({ board }, ctx);
 			},
 			implement: ({ thing: board, workspace, caller, self }) => {
@@ -77,7 +83,7 @@ export function server(
 				const things = self.get(Things, {});
 				const runtime = self.registry(ServerRuntime);
 				function privateCall<A>(
-					action: Effect.Effect<A, RoamError, OnceAccess>,
+					action: Effect.Effect<A, RoamError, OnceAccess | McpSession>,
 					ctx: Context & { readonly principal?: PiRoamPrincipal },
 				) {
 					if (
@@ -87,8 +93,33 @@ export function server(
 					)
 						return Promise.reject(unavailable().cause);
 					const actor = callerKeyOf(caller);
+					const session = sessionOf(workspace);
+					const authorize = McpSession.of({
+						session,
+						authorize: (source) =>
+							fromRoam(async (call) => {
+								const send = await runtime.value.host.root(async (root) => {
+									const { answer } = await root.get(SessionAccess, { session, callerKey: actor });
+									return (await until(answer, (x) => x !== undefined, call))?.ticks.includes("send");
+								}, call);
+								if (!send) throw mcpUnavailable().cause;
+								const agent = callerKeyOf({ kind: "agent", session });
+								const [person, worker, editor] = await Promise.all([
+									things.answerOf({ workspace, thing: source, callerKey: actor }, call),
+									things.answerOf({ workspace, thing: source, callerKey: agent }, call),
+									things.answerOf({ workspace, thing: board, callerKey: agent }, call),
+								]);
+								if (
+									person?.kind !== McpServerKind.name ||
+									!person.ticks.includes("configure") ||
+									!worker?.ticks.includes("use") ||
+									!editor?.ticks.includes("edit")
+								)
+									throw mcpUnavailable().cause;
+								return person.name;
+							}).pipe(Effect.timeout(2000), Effect.mapError(mcpUnavailable)),
+					});
 					const check = fromRoam(async (call) => {
-						const revision = await store.revision({ board }, call);
 						const answer = await things.answerOf({ workspace, thing: board, callerKey: actor }, call);
 						if (!answer?.ticks.includes("previewOnce") || !answer.ticks.includes("edit"))
 							throw unavailable().cause;
@@ -97,10 +128,11 @@ export function server(
 							if (place.state.value.kind !== "live" || !place.workspace.value) throw unavailable().cause;
 							return place.workspace.value;
 						}, call);
+						const revision = await store.revision({ board }, call);
 						return { home, revision };
 					}).pipe(Effect.timeout(2000), Effect.mapError(unavailable));
 					return runRoam(
-						Effect.provideService(action, OnceAccess, {
+						Effect.provideService(Effect.provideService(action, McpSession, authorize), OnceAccess, {
 							board,
 							actor,
 							hold: workspace,
@@ -124,6 +156,12 @@ export function server(
 					);
 				}
 				return {
+					mcpEnabled: (_, ctx) => privateCall(Effect.succeed(trustedMcp !== undefined), ctx),
+					mcpSources: (_, ctx) => privateCall(mcp.sources, ctx),
+					mcpCurrent: ({ id }, ctx) => privateCall(mcp.current(id), ctx),
+					prepareMcp: (input, ctx) => privateCall(mcp.prepare(input), ctx),
+					approveMcp: ({ plan }, ctx) => privateCall(mcp.approve(plan), ctx),
+					revokeMcp: ({ id }, ctx) => privateCall(mcp.revoke(id), ctx),
 					pilotAvailable: (_, ctx) => privateCall(pilot.available, ctx),
 					pilotCurrent: ({ id }, ctx) => privateCall(pilot.current(id), ctx),
 					preparePilot: ({ base }, ctx) => privateCall(pilot.prepare(base), ctx),
@@ -197,10 +235,12 @@ export function server(
 
 interface ServerConfig {
 	readonly pilotDirectory?: string;
+	readonly datadogMcpId?: string;
 }
 
 // Pure startup validation. The gate checks actual ownership, modes and symlinks on every use.
-export function serverConfig(platform: NodeJS.Platform, directory: string | undefined): ServerConfig {
+export function serverConfig(platform: NodeJS.Platform, directory: string | undefined, source?: string): ServerConfig {
+	const mcp = validMcpId(source) ? { datadogMcpId: source } : {};
 	if (
 		platform !== "linux" ||
 		!directory ||
@@ -211,11 +251,20 @@ export function serverConfig(platform: NodeJS.Platform, directory: string | unde
 		!directory.isWellFormed() ||
 		Buffer.byteLength(`${directory}/credential.sock`) > 107
 	)
-		return {};
-	return { pilotDirectory: directory };
+		return mcp;
+	return { ...mcp, pilotDirectory: directory };
 }
 
-export function configuredServer({ pilotDirectory }: ServerConfig, transport?: Parameters<typeof operator>[2]) {
+export function configuredServer(
+	{ pilotDirectory, datadogMcpId }: ServerConfig,
+	transport?: Parameters<typeof operator>[2],
+) {
 	const provider = pilotDirectory ? operator(withCredential, pilotDirectory, transport) : undefined;
-	return server(Clock.currentTimeMillis, readAggregate, undefined, provider);
+	return server(
+		Clock.currentTimeMillis,
+		readAggregate,
+		undefined,
+		provider,
+		datadogMcpId ? () => datadogMcpId : undefined,
+	);
 }

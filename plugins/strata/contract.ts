@@ -166,7 +166,7 @@ export const BoardKindV2 = BoardKindV1.evolve(
 			}),
 	{ for: { previewOnce: "people" }, atLeast: { previewOnce: editor } },
 );
-export const BoardKind = BoardKindV2.evolve((e) =>
+export const BoardKindV3 = BoardKindV2.evolve((e) =>
 	e
 		.addMembers({
 			methods: {
@@ -193,5 +193,60 @@ export const BoardKind = BoardKindV2.evolve((e) =>
 			],
 		}),
 );
-export type BoardId = IdOf<typeof BoardKind>;
+// Keep the v3 nominal id: the v4 method contract itself contains it.
+export type BoardId = IdOf<typeof BoardKindV3>;
 export const BoardId = str<BoardId>();
+const mcpName = str({ max: 512 });
+export const McpPlan = obj({
+	id: Key,
+	session: SessionId,
+	source: Key,
+	name: mcpName,
+	fingerprint: Key,
+	board: BoardId,
+	base: int({ min: 1 }),
+	home: Key,
+	database: Key,
+	window: Interval,
+	query: str({ max: 512 }),
+	tool: Key,
+	expiresAt: int(),
+	bytes: int(),
+	timeoutMs: int(),
+	stepMs: int(),
+	buckets: int(),
+});
+export type McpPlan = Static<typeof McpPlan>;
+export const BoardKind = BoardKindV3.evolve((e) =>
+	e
+		.addMembers({
+			methods: {
+				mcpEnabled: method(obj({}), bool()),
+				mcpSources: method(obj({}), arr(obj({ id: Key, name: mcpName }), { max: 1 })),
+				mcpCurrent: method(Receipt, bool()),
+				prepareMcp: method(obj({ base: int({ min: 1 }), source: Key, database: Key }), McpPlan),
+				approveMcp: method(obj({ plan: McpPlan }), obj({ snapshot: Capture })),
+				revokeMcp: method(Receipt),
+			},
+		})
+		.changeTick("previewOnce", {
+			gives: [
+				"read",
+				"prepareOnce",
+				"approveOnce",
+				"revokeOnce",
+				"shareOnce",
+				"pilotAvailable",
+				"pilotCurrent",
+				"preparePilot",
+				"approvePilot",
+				"revokePilot",
+				"mcpEnabled",
+				"mcpSources",
+				"mcpCurrent",
+				"prepareMcp",
+				"approveMcp",
+				"revokeMcp",
+			],
+		}),
+);
