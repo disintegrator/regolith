@@ -15,7 +15,19 @@ import {
 	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
-import { Capture, Definition, Frames, Interval, Key, Manifest, Mark, Note, Publication, Review } from "./model.ts";
+import {
+	Capture,
+	Definition,
+	Frames,
+	Interval,
+	Key,
+	Manifest,
+	Mark,
+	Note,
+	Publication,
+	Review,
+	SupplyGeneration,
+} from "./model.ts";
 import { strataPlugin } from "./plugin.ts";
 
 export const BoardView = strataPlugin.view("board");
@@ -46,7 +58,13 @@ export const Pin = obj({ capture: Key, pinned: bool() });
 export const Revise = obj({ base: int({ min: 1 }), definition: Definition });
 export const Revision = obj({ applied: bool(), revision: int({ min: 1 }), definition: Definition });
 export const Receipt = obj({ id: Key });
-export const Supply = obj({ base: int({ min: 1 }), frames: Frames, marks: opt(arr(Mark, { max: 32 })), request: Key });
+export const Supply = obj({
+	base: int({ min: 1 }),
+	supplyGeneration: SupplyGeneration,
+	frames: Frames,
+	marks: opt(arr(Mark, { max: 32 })),
+	request: Key,
+});
 export type Supply = Static<typeof Supply>;
 
 // A template starts with no evidence or notes. Omitting both opens the built-in example.

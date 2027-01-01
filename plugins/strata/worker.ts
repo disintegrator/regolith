@@ -24,7 +24,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { demo } from "./checkout.ts";
 import { BoardId, BoardKind, Frozen, Receipt } from "./contract.ts";
-import { Definition, Frames, Interval, Key, Mark, Note, Panel, Publication } from "./model.ts";
+import { Definition, Frames, Interval, Key, Mark, Note, Panel, Publication, SupplyGeneration } from "./model.ts";
 import { preview, validatePublication } from "./planner.ts";
 import { edited, EditResult, replacing } from "./worker-edits.ts";
 import { Cursor, Discussion, Inspection, PreviewPage, previewPage, untrusted } from "./worker-pages.ts";
@@ -77,8 +77,14 @@ export default defineFacet((_host, self) => {
 			}),
 			defineTool({
 				name: "supply",
-				description: `Append one complete snapshot to an existing board without a binding (Edit required; ${boardFrom}). ${approved} Use base = manifest.revision from inspect. Preflight the current definition with frames and optional marks (≤32). The server checks them together; stale or bound boards reject new writes. Returns new capture id; old evidence and marks stay frozen. No agent is notified. ${request}`,
-				parameters: obj({ ...base, frames: Frames, marks: opt(arr(Mark, { max: 32 })), request: Key }),
+				description: `Append one complete snapshot to an existing board without a binding (Edit required; ${boardFrom}). ${approved} Use base = manifest.revision and supplyGeneration = manifest.supplyGeneration from the same inspect. Retry with those exact values; never refresh them automatically. Preflight the current definition with frames and optional marks (≤32). The server checks them together; stale or bound boards reject new writes. Returns new capture id; old evidence and marks stay frozen. No agent is notified. ${request}`,
+				parameters: obj({
+					...base,
+					supplyGeneration: SupplyGeneration,
+					frames: Frames,
+					marks: opt(arr(Mark, { max: 32 })),
+					request: Key,
+				}),
 				structuredOutputSchema: Receipt,
 				execute: async ({ board, ...input }, _api, context) =>
 					answered(

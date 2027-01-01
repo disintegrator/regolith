@@ -160,6 +160,7 @@ it("promotes a session recipe to Project and Global without the source evidence 
 			const board = withTicks(await ctx.get(BoardKind.contract, { workspace, thing }), "read")!;
 			assert.deepEqual(board.manifest.value, {
 				dashboard: true,
+				supplyGeneration: 0,
 				revision: 1,
 				definition: template,
 				captures: [],

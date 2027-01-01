@@ -356,7 +356,7 @@ it("appends supplied evidence once without changing old anchors, accepting bound
   const {manifest}=await tools.regolith__strata__board__inspect({board});
   const first=await tools.regolith__strata__board__inspect(original);
   const anchor=first.rows[0].anchors[0];
-  const input={board,base:manifest.revision,frames:frames('new'),marks:marks('new'),request:'approved1'};
+  const input={board,base:manifest.revision,supplyGeneration:manifest.supplyGeneration,frames:frames('new'),marks:marks('new'),request:'approved1'};
   const reject=async change=>{
    try {await tools.regolith__strata__board__supply({...input,...change});} catch {return;}
    throw Error('Expected supply refusal');
@@ -380,7 +380,7 @@ it("appends supplied evidence once without changing old anchors, accepting bound
   await reject({request:'stale'});
   await reject({base:edit.revision});
   const {manifest:after}=await tools.regolith__strata__board__inspect({board});
-  if(after.latest!==id||after.captures.length!==2)throw Error('Unexpected extra capture');
+  if(after.latest!==id||after.captures.length!==2||after.supplyGeneration!==manifest.supplyGeneration+1)throw Error('Unexpected extra capture');
   return board;
  `);
 	await role(board, "participant");
@@ -388,7 +388,7 @@ it("appends supplied evidence once without changing old anchors, accepting bound
   const board='${board}';
   const {manifest}=await tools.regolith__strata__board__inspect({board});
   const frames={coverage:manifest.definition.scope.window,version:'deny',truncated:false,logs:[],series:[],spans:[],events:[]};
-  try {await tools.regolith__strata__board__supply({board,base:manifest.revision,frames,request:'new'});} catch(error){return String(error);}
+  try {await tools.regolith__strata__board__supply({board,base:manifest.revision,supplyGeneration:manifest.supplyGeneration,frames,request:'new'});} catch(error){return String(error);}
  `);
 	assert.match(denied, /may read .* but not edit/);
 });

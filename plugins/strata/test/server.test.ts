@@ -240,6 +240,7 @@ it("starts templates empty, follows complete steps and freezes exactly the versi
 		const initial = ref.manifest!.value;
 		assert.deepEqual(initial, {
 			dashboard: true,
+			supplyGeneration: 0,
 			definition: template,
 			revision: 1,
 			captures: [],
@@ -400,7 +401,7 @@ it("appends only compatible supplied evidence and keeps prior receipts and ancho
 	const board = await k.thingIn(k.pi, "Snapshots", { publication: { definition, frames } });
 	const mark = { focus: { selection: { span: "payment" } }, note: "Check the child" };
 	const updates = { ...checkout(bound, true), version: "second" };
-	const input = { base: 1, frames: updates, marks: [mark], request: "replace" };
+	const input = { base: 1, supplyGeneration: 0, frames: updates, marks: [mark], request: "replace" };
 	const receipt = await k.holding(ann, k.pi, board, async (ref, ctx) => {
 		const capture = ref.manifest!.value.latest!;
 		const prior = { capture, mark, request: "prior" };
@@ -450,3 +451,36 @@ it("appends only compatible supplied evidence and keeps prior receipts and ancho
 		assert.equal(ref.manifest!.value.captures.length, 2);
 	});
 });
+
+for (const sweep of [false, true])
+	it(`does not republish supplied data on a delayed retry ${sweep ? "after a startup sweep" : "on the first write at expiry"}`, async () => {
+		const ann = await k.person("Ann");
+		const { definition: source } = demo();
+		const { binding: _, ...definition } = source;
+		const frames = checkout(source, false);
+		const board = await k.thingIn(k.pi, "Snapshot sequence", { publication: { definition, frames } });
+		const request = { base: 1, supplyGeneration: 0, frames, request: "append" };
+		const id = await k.holding(ann, k.pi, board, async (ref, ctx) => {
+			const receipt = await ref.supply!(request, ctx);
+			await assert.rejects(ref.supply!({ ...request, request: "concurrent" }, ctx), /staleSupply/);
+			assert.deepEqual(await ref.supply!(request, ctx), receipt);
+			return receipt.id;
+		});
+		now += 7 * 86400000;
+		if (sweep) await k.reload();
+		await k.holding(ann, k.pi, board, async (ref, ctx) => {
+			if (sweep) await until(ref.manifest!, (m) => !m.latest, within("expired evidence after sweep", ctx));
+			await assert.rejects(ref.supply!(request, ctx), /staleSupply/);
+			assert.equal(await ref.capture!({ capture: id }, ctx), null);
+			const empty = await until(ref.manifest!, (m) => !m.latest, within("no new publication", ctx));
+			assert.equal(empty.supplyGeneration, 1);
+			assert.equal(empty.captures.length, 0);
+			const next = await ref.supply!(
+				{ ...request, supplyGeneration: empty.supplyGeneration, request: "fresh" },
+				ctx,
+			);
+			assert.notEqual(next.id, id);
+			await until(ref.manifest!, (m) => m.supplyGeneration === 2, within("a separately approved publication", ctx));
+			await assert.rejects(ref.supply!(request, ctx), /staleSupply/);
+		});
+	});

@@ -170,12 +170,19 @@ export const make = Effect.fnUntraced(function* ({ template, publication: input 
 		if (input) return yield* fail("invalidBoard", "Choose a template or a publication, not both.");
 		yield* check(validatePublication({ definition: template }));
 		const board = yield* Board;
-		board.save({ dashboard: true, definition: template, revision: 1, latest: null, captures: [] });
+		board.save({
+			dashboard: true,
+			definition: template,
+			revision: 1,
+			supplyGeneration: 0,
+			latest: null,
+			captures: [],
+		});
 		return null;
 	}
 	const publication = input ?? demo();
 	yield* publish(
-		{ definition: publication.definition, revision: 1, latest: null, captures: [] },
+		{ definition: publication.definition, revision: 1, supplyGeneration: 0, latest: null, captures: [] },
 		publication,
 		input === undefined ? { kind: "example" } : author,
 		false,
@@ -245,8 +252,11 @@ export const supply = Effect.fnUntraced(function* (input: Supply, author: Author
 	}
 	if (base !== current.revision) return yield* fail("staleRevision");
 	if (current.definition.binding) return yield* fail("invalidBoard", "Only an unbound board accepts supplied frames.");
+	// Expiry purges the receipt itself. An old call without a receipt must never republish its
+	// frames, even when no one edited the definition and every capture is gone.
+	if (input.supplyGeneration !== current.supplyGeneration) return yield* fail("staleSupply");
 	const receipt = yield* publish(
-		current,
+		{ ...current, supplyGeneration: current.supplyGeneration + 1 },
 		{ definition: current.definition, frames, ...(marks ? { marks } : {}) },
 		author,
 		false,

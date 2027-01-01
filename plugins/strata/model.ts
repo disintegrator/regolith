@@ -171,8 +171,11 @@ export const Capture = obj({
 	frames: Frames,
 });
 export type Capture = Static<typeof Capture>;
+// A separate append generation survives expiry without keeping receipt keys, evidence or authors.
+export const SupplyGeneration = int({ min: 0 });
 /** Only small metadata is watched. The evidence and its mutable discussion are separate reads. */
 export const Manifest = obj({
+	supplyGeneration: SupplyGeneration,
 	dashboard: opt(bool()),
 	revision: int({ min: 1 }),
 	definition: Definition,
