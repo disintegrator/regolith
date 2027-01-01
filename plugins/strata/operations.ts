@@ -457,3 +457,15 @@ export const freeze = Effect.fnUntraced(function* (input: Freeze, author: Author
 	board.remember({ actor, request, capture: id, id: anchor ?? id, payload });
 	return anchor ? { id, anchor } : { id };
 });
+
+/** An independently confirmed projection, not a supply against the board definition or a live preview. */
+export const appendOnce = Effect.fnUntraced(function* (snapshot: Capture) {
+	const board = yield* Board;
+	const current = yield* live;
+	if (!current || current.revision !== snapshot.revision) return yield* fail("staleRevision");
+	if (current.captures.length >= 16) return yield* fail("fullBoard");
+	yield* check(validatePublication({ definition: snapshot.definition, frames: snapshot.frames }));
+	const id = uuidv7();
+	insert(board, current, { ...snapshot, id }, { anchors: [], threads: [] });
+	return { id };
+});

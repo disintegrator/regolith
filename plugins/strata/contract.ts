@@ -57,6 +57,23 @@ export const Resolve = obj({ capture: Key, thread: Key, resolved: bool() });
 export const Pin = obj({ capture: Key, pinned: bool() });
 export const Revise = obj({ base: int({ min: 1 }), definition: Definition });
 export const Revision = obj({ applied: bool(), revision: int({ min: 1 }), definition: Definition });
+export const OncePlan = obj({
+	id: Key,
+	base: int({ min: 1 }),
+	board: str({ min: 1, max: 128 }),
+	home: str({ min: 1, max: 128 }),
+	window: Interval,
+	expiresAt: int(),
+	source: Key,
+	operation: Key,
+	bytes: int(),
+	timeoutMs: int(),
+	buckets: int(),
+	stepMs: int(),
+	service: Key,
+	region: Key,
+});
+export type OncePlan = Static<typeof OncePlan>;
 export const Receipt = obj({ id: Key });
 export const Supply = obj({
 	base: int({ min: 1 }),
@@ -89,7 +106,7 @@ export const Frozen = obj({ id: Key, anchor: opt(Key) });
 export type Frozen = Static<typeof Frozen>;
 
 /** A board is content in any workspace. Access to evidence comes from the board, never a source grant or a link. */
-export const BoardKind = strataPlugin.thing("board", {
+export const BoardKindV1 = strataPlugin.thing("board", {
 	version: 1,
 	make: { atLeast: editor },
 	// + New opens an explicitly synthetic example. A worker can instead supply its own bounded publication.
@@ -129,5 +146,22 @@ export const BoardKind = strataPlugin.thing("board", {
 		},
 	},
 });
+export const BoardKind = BoardKindV1.evolve(
+	(e) =>
+		e
+			.addMembers({
+				methods: {
+					prepareOnce: method(obj({ base: int({ min: 1 }) }), OncePlan),
+					approveOnce: method(obj({ plan: OncePlan }), obj({ snapshot: Capture, confirmation: Key })),
+					revokeOnce: method(Receipt),
+					shareOnce: method(obj({ id: Key, confirmation: Key }), Receipt),
+				},
+			})
+			.addTick("previewOnce", {
+				label: messages.message("tickOnce"),
+				gives: ["read", "prepareOnce", "approveOnce", "revokeOnce", "shareOnce"],
+			}),
+	{ for: { previewOnce: "people" }, atLeast: { previewOnce: editor } },
+);
 export type BoardId = IdOf<typeof BoardKind>;
 export const BoardId = str<BoardId>();

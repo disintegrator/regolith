@@ -1,4 +1,6 @@
 export const en = {
+	tickOnce: "Preview synthetic counts privately and share a confirmed snapshot",
+	onceUnavailable: "This one-time preview is unavailable. Start a new preview to try again.",
 	tickAsk: "Request an answer from a session",
 	cannotAsk: "You need permission to send to that session, and its agent needs discussion access to this board.",
 	cannotAnswer: "Only the requested session can answer an open question once.",
@@ -18,6 +20,8 @@ export const en = {
 	noAuthor: "Only people and session agents can add to a discussion.",
 };
 export const de = {
+	tickOnce: "Synthetische Zählwerte privat ansehen und eine bestätigte Aufnahme teilen",
+	onceUnavailable: "Diese einmalige Vorschau ist nicht verfügbar. Starte eine neue Vorschau.",
 	tickAsk: "Eine Sitzung um eine Antwort bitten",
 	cannotAsk: "Du musst an die Sitzung senden dürfen und ihr Agent muss auf diesem Board diskutieren dürfen.",
 	cannotAnswer: "Nur die angefragte Sitzung kann eine offene Frage einmal beantworten.",

@@ -5,6 +5,7 @@ import {
 	contribute,
 	defineFacet,
 	type PiRoamPrincipal,
+	type Context,
 } from "@earendil-works/pi-roam/v1";
 import {
 	callerOf,
@@ -18,7 +19,9 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { denial, fromRoam, runRoam } from "../../shared/roam.ts";
+import { denial, fromRoam, runRoam, type RoamError } from "../../shared/roam.ts";
+import { createOnce, OnceAccess, unavailable } from "./once.ts";
+import { readAggregate } from "./source/aggregate.ts";
 import { messages } from "./messages.ts";
 import { BoardKind } from "./contract.ts";
 import type { Author } from "./model.ts";
@@ -36,11 +39,13 @@ function authorOf(principal: PiRoamPrincipal | undefined): Author | null {
 			return null;
 	}
 }
-export function server(clock: Effect.Effect<number>) {
+export function server(clock: Effect.Effect<number>, read = readAggregate) {
 	return defineFacet((host) => {
 		contribute(host, strataPlugin.id("page-wasm"), (self) => self.contribute(Http, { csp: WASM_CSP }));
-		serveStore(host, clock);
+		const once = createOnce(clock, read);
+		serveStore(host, clock, once);
 		thingServer(host, BoardKind, {
+			accepts: { 1: {} },
 			making: async ({ thing: board, input, by }, ctx) => {
 				// The make hook's principal is the server. Only `by` says who supplied the publication.
 				const maker = callerOf(by);
@@ -57,11 +62,58 @@ export function server(clock: Effect.Effect<number>) {
 			deleted: async (board, ctx) => {
 				await (await ctx.get(Store, {})).clear({ board }, ctx);
 			},
-			implement: ({ thing: board, self }) => {
+			implement: ({ thing: board, workspace, caller, self }) => {
 				const store = self.get(Store, {});
 				const things = self.get(Things, {});
 				const runtime = self.registry(ServerRuntime);
+				function privateCall<A>(
+					action: Effect.Effect<A, RoamError, OnceAccess>,
+					ctx: Context & { readonly principal?: PiRoamPrincipal },
+				) {
+					if (
+						caller.kind !== "person" ||
+						ctx.principal?.kind !== "person" ||
+						ctx.principal.person !== caller.person
+					)
+						return Promise.reject(unavailable().cause);
+					const actor = callerKeyOf(caller);
+					const check = fromRoam(async (call) => {
+						const revision = await store.revision({ board }, call);
+						const answer = await things.answerOf({ workspace, thing: board, callerKey: actor }, call);
+						if (!answer?.ticks.includes("previewOnce") || !answer.ticks.includes("edit"))
+							throw unavailable().cause;
+						const home = await runtime.value.host.root(async (root) => {
+							const place = await root.get(ThingPlace, { thing: board });
+							if (place.state.value.kind !== "live" || !place.workspace.value) throw unavailable().cause;
+							return place.workspace.value;
+						}, call);
+						return { home, revision };
+					}).pipe(Effect.timeout(2000), Effect.mapError(unavailable));
+					return runRoam(
+						Effect.provideService(action, OnceAccess, {
+							board,
+							actor,
+							hold: workspace,
+							check,
+							// Keep a live view of the destination through commit. This is a last
+							// home check, not a transaction over the things layer's permissions.
+							publish: (id, bindHome) =>
+								fromRoam((call) =>
+									runtime.value.host.root(async (root) => {
+										const place = await root.get(ThingPlace, { thing: board });
+										bindHome(() => (place.state.value.kind === "live" ? place.workspace.value : undefined));
+										return store.appendOnce({ board, id }, call);
+									}, call),
+								),
+						}),
+						ctx,
+					);
+				}
 				return {
+					prepareOnce: ({ base }, ctx) => privateCall(once.prepare(base), ctx),
+					approveOnce: ({ plan }, ctx) => privateCall(once.approve(plan), ctx),
+					shareOnce: ({ id, confirmation }, ctx) => privateCall(once.share(id, confirmation), ctx),
+					revokeOnce: ({ id }, ctx) => privateCall(once.revoke(id), ctx),
 					manifest: () =>
 						self.derive([self.liveQuery(store.manifests.one, { board }, { first: 1 })], ([{ rows }]) => rows[0]!),
 					poll: (input, ctx) =>

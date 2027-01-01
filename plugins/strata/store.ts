@@ -21,9 +21,11 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { fromRoam, type RoamError, runRoam } from "../../shared/roam.ts";
 import { valuesOf } from "../../shared/watching.ts";
+import type { Once } from "./once.ts";
 import { Previews } from "./previews.ts";
 import {
 	Board,
+	appendOnce,
 	type SavedRequest,
 	freeze,
 	planRead,
@@ -102,12 +104,14 @@ const Receipts = strataPlugin.table("receipts", {
 });
 const which = obj({ board: BoardId });
 export const Store = strataPlugin.local("store", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
 		manifests: queries(Manifest, { one: which }),
 		deadlines: queries(obj({ board: BoardId, due: int() }), { next: obj({}) }),
 		sweep: method(which),
+		revision: method(which, int()),
+		appendOnce: method(obj({ board: BoardId, id: str() }), Receipt),
 		clear: method(which),
 		make: method(obj({ board: BoardId, input: Make, author: nullable(Author) })),
 		poll: method(obj({ board: BoardId, input: LiveInput, actor: CallerKey }), Poll),
@@ -130,7 +134,7 @@ export const Store = strataPlugin.local("store", {
 const Reaper = strataPlugin.local("reaper", { version: 1, params: {}, members: {} });
 const never = Number.MAX_SAFE_INTEGER;
 
-export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effect<number>) {
+export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effect<number>, once: Once) {
 	host.serve(Store, (_params, self) => {
 		const previews = new Previews();
 		const records = self.table(Records),
@@ -138,11 +142,16 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effec
 			discussions = self.table(Discussions),
 			receipts = self.table(Receipts),
 			invitations = self.table(Invitations);
-		function run<A>(board: BoardId, action: Effect.Effect<A, RoamError, Board>, ctx: Context) {
+		function run<A>(board: BoardId, action: Effect.Effect<A, RoamError, Board>, ctx: Context, guard?: () => void) {
 			return self.tx(
 				(tx) =>
 					runRoam(
 						Effect.flatMap(clock, (now) => {
+							if (guard)
+								tx.check(() => {
+									ctx.abortSignal?.throwIfAborted();
+									guard();
+								});
 							// Chord forbids reads after a bulk delete. Hide expired receipts from this operation,
 							// then purge them before writing a replacement with the same principal/request key.
 							const expired = new Set<string>();
@@ -226,9 +235,22 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effec
 				{ map: ({ board, due }) => ({ board, due }), reads: ["board", "due"] },
 				{ next: (_args: Record<string, never>) => query(Records).orderBy((r) => r.due, "asc") },
 			),
+			revision: ({ board }, ctx) =>
+				run(
+					board,
+					Effect.gen(function* () {
+						return (yield* (yield* Board).manifest)?.revision ?? 0;
+					}),
+					ctx,
+				),
+			appendOnce: ({ board, id }, ctx) => {
+				const { snapshot, check } = once.committing(board, id);
+				return run(board, appendOnce(snapshot), ctx, check);
+			},
 			sweep: ({ board }, ctx) => run(board, Effect.as(live, null), ctx),
 			clear: ({ board }, ctx) =>
 				self.tx(async (tx) => {
+					once.clear(board);
 					previews.clear(board);
 					tx.delete(records, { board });
 					tx.deleteWhere(evidence, (r) => eq(r.board, board));
@@ -283,6 +305,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effec
 						);
 					}),
 					Stream.runDrain,
+					Effect.ensuring(Effect.sync(() => once.clear())),
 				),
 				ctx,
 			),
