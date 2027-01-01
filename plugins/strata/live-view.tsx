@@ -419,16 +419,22 @@ function Refresh({
 // relative age is the time since this reader's last success, even on an unchanged response.
 function Age({ checked, created }: { checked: RefObject<number>; created: number }) {
 	const { t } = useMessages(liveMessages);
-	const [age, setAge] = useState(0);
+	const [{ age, last }, setAge] = useState(() => ({ age: 0, last: checked.current }));
 	useEffect(() => {
-		const update = () => setAge(Math.max(0, Math.floor((Date.now() - checked.current) / 1000)));
+		const update = () => {
+			const last = checked.current;
+			setAge({ last, age: Math.max(0, Math.floor((Date.now() - last) / 1000)) });
+		};
 		update();
 		const id = setInterval(update, 1000);
 		return () => clearInterval(id);
 	}, [checked, created]);
 	return (
 		<span>
-			{t("age", age)} · <time dateTime={new Date(created).toISOString()}>{instant(created)} UTC</time>
+			<time data-strata-checked="" dateTime={new Date(last).toISOString()}>
+				{t("age", age)}
+			</time>{" "}
+			· <time dateTime={new Date(created).toISOString()}>{t("produced", instant(created))}</time>
 		</span>
 	);
 }
