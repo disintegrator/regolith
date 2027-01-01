@@ -211,3 +211,37 @@ it("checks the byte cap on the wrapper including metadata, not just the data row
 	item.text = item.text.replace("path", "pathx");
 	assert.throws(() => parseDatadogResponse(full, window, database), { message: "Invalid metric reply." });
 });
+
+it("discards standard top-level MCP metadata without changing series validation", () => {
+	const _meta = { "fixture.invalid/trace": { private: "not returned", tags: [true, false, null, 1] } };
+	assert.deepEqual(parseDatadogResponse({ ...reply(), _meta }, window, database), counts);
+	assert.deepEqual(parseDatadogResponse({ ...reply(), _meta: {} }, window, database), counts);
+	const block = reply().content[0]!;
+	for (const invalid of [
+		{ ...reply(), _meta, isError: true },
+		{ ...reply(), _meta, extra: {} },
+		{ content: [{ ...block, _meta }] },
+		{ ...reply([{ ...series, scope: "other" }]), _meta },
+	])
+		assert.throws(() => parseDatadogResponse(invalid, window, database), { message: "Invalid metric reply." });
+});
+
+it("rejects non-object, non-JSON, cyclic and deeply nested MCP metadata", () => {
+	const cycle: unknown[] = [];
+	cycle.push(cycle);
+	let deep: unknown = null;
+	for (let i = 0; i < 20; i++) deep = { nested: [deep] };
+	for (const _meta of [null, [], 42, "private", { invalid: NaN }, { undefined }, { cycle }, { deep }])
+		assert.throws(() => parseDatadogResponse({ ...reply(), _meta }, window, database), {
+			message: "Invalid metric reply.",
+		});
+});
+
+it("includes discarded MCP metadata in the full UTF-8 byte budget", () => {
+	const result = { ...reply(), _meta: { note: "" } };
+	const remaining = 65536 - Buffer.byteLength(JSON.stringify(result));
+	result._meta.note = "é".repeat(Math.floor(remaining / 2)) + "x".repeat(remaining % 2);
+	assert.deepEqual(parseDatadogResponse(result, window, database), counts);
+	result._meta.note += "x";
+	assert.throws(() => parseDatadogResponse(result, window, database), { message: "Invalid metric reply." });
+});

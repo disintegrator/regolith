@@ -1,6 +1,7 @@
 // Pure request preparation. There is no tool discovery, dispatch or credential handling here.
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type { Interval } from "../model.ts";
 import { datadogOptions, datadogQuery, mcpLimits } from "./datadog-template.ts";
@@ -36,9 +37,30 @@ export function datadogRequest(database: string, window: Interval, now: number) 
 
 export type DatadogRequest = ReturnType<typeof datadogRequest>;
 
+// Direct MCP calls keep protocol metadata that code mode strips. Bound recursion and the
+// minimum encoded size before serializing the whole reply for the exact UTF-8 budget.
+const metadata = Schema.Json.check(
+	Schema.makeFilter((value) => {
+		let remaining: number = mcpLimits.bytes;
+		function fits(item: Schema.Json, depth: number): boolean {
+			if (depth > 12 || --remaining < 0) return false;
+			if (typeof item === "string") return (remaining -= item.length) >= 0;
+			if (item === null || typeof item !== "object") return true;
+			if (Array.isArray(item)) return item.every((child) => fits(child, depth + 1));
+			for (const [key, child] of Object.entries(item)) {
+				remaining -= key.length;
+				if (!fits(child, depth + 1)) return false;
+			}
+			return true;
+		}
+		return Predicate.isObject(value) && fits(value, 0);
+	}),
+);
+
 const decodeReply = Schema.decodeUnknownSync(
 	Schema.Struct({
 		isError: Schema.optionalKey(Schema.Literal(false)),
+		_meta: Schema.optionalKey(metadata),
 		content: Schema.Tuple([
 			Schema.Struct({
 				type: Schema.Literal("text"),
