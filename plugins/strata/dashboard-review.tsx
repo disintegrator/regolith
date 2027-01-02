@@ -51,6 +51,7 @@ export function ReviewDashboard({
 	cancel,
 	confirm,
 	saving = false,
+	proposal = false,
 	error = false,
 }: {
 	place: Destination;
@@ -61,6 +62,7 @@ export function ReviewDashboard({
 	cancel: () => void;
 	confirm: () => void;
 	saving?: boolean;
+	proposal?: boolean;
 	error?: boolean;
 }) {
 	const { t } = useMessages(dashboardMessages);
@@ -76,7 +78,7 @@ export function ReviewDashboard({
 	return (
 		<Stack gap="medium" className={preview.sheet}>
 			<h3 className={preview.title}>{recipe.title}</h3>
-			<p>{plan ? t("permission") : t("storage")}</p>
+			<p>{plan ? t("permission") : t(proposal ? "proposalStorage" : "storage")}</p>
 			<dl className={preview.facts}>
 				<dt>{t("scope")}</dt>
 				<dd>

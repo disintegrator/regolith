@@ -4,6 +4,22 @@ export const dashboardMessages = strataPlugin.messages(
 	{
 		en: {
 			entry: "Live dashboard",
+			reviewProposal: "Review proposed dashboard",
+			proposed: "Proposed dashboard",
+			simulated: "SIMULATED",
+			proposalHelp:
+				"Check the layout with invented data. Finding sources checks this session’s connected tools. Saving and running require separate approval.",
+			findCompatible: "Find compatible sources",
+			matched: "One matching Datadog tool in this listing. Verify the server and tool before saving.",
+			chooseMatch: "Several servers offer the same Datadog tool. Choose which server to use.",
+			noMatch: "No connected server offers this Datadog tool. Check your session and try again.",
+			showLayout: "Show layout",
+			dismissProposal: "Dismiss proposal",
+			dismissError: "Couldn’t dismiss the proposal. Check your connection and try again.",
+			proposalLost:
+				"The proposal changed, expired or is no longer available. Return to evidence and reopen this board to check.",
+			proposalStorage:
+				"Save the recipe, queries, filter values and trusted tools privately for this board. An existing registration cannot be replaced here. Never include credentials. Saving runs no queries and grants no live access.",
 			synthetic: "Open synthetic dashboard",
 			back: "Back to evidence",
 			private: "Private dashboard",
@@ -101,6 +117,23 @@ export const dashboardMessages = strataPlugin.messages(
 		},
 		de: {
 			entry: "Live-Dashboard",
+			reviewProposal: "Vorgeschlagenes Dashboard prüfen",
+			proposed: "Vorgeschlagenes Dashboard",
+			simulated: "SIMULIERT",
+			proposalHelp:
+				"Prüfe das Layout mit erfundenen Daten. Die Quellensuche prüft die verbundenen Werkzeuge dieser Sitzung. Speichern und Ausführen benötigen getrennte Freigaben.",
+			findCompatible: "Passende Quellen suchen",
+			matched: "Ein passendes Datadog-Werkzeug in dieser Liste. Prüfe Server und Werkzeug vor dem Speichern.",
+			chooseMatch: "Mehrere Server bieten dasselbe Datadog-Werkzeug an. Wähle den gewünschten Server.",
+			noMatch:
+				"Kein verbundener Server bietet dieses Datadog-Werkzeug an. Prüfe die Sitzung und versuche es erneut.",
+			showLayout: "Layout anzeigen",
+			dismissProposal: "Vorschlag verwerfen",
+			dismissError: "Vorschlag konnte nicht verworfen werden. Prüfe die Verbindung und versuche es erneut.",
+			proposalLost:
+				"Der Vorschlag wurde geändert, ist abgelaufen oder nicht mehr verfügbar. Kehre zu den Belegen zurück und öffne das Board erneut, um dies zu prüfen.",
+			proposalStorage:
+				"Rezept, Abfragen, Filterwerte und vertrauenswürdige Werkzeuge privat für dieses Board speichern. Eine bestehende Registrierung kann hier nicht ersetzt werden. Gib niemals Zugangsdaten ein. Das Speichern führt keine Abfragen aus und gewährt keinen Live-Zugriff.",
 			synthetic: "Synthetisches Dashboard öffnen",
 			back: "Zurück zu Belegen",
 			private: "Privates Dashboard",

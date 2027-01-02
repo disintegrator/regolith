@@ -2,6 +2,8 @@
 
 ### Added
 
+- Review an agent-prepared dashboard privately, preview its layout with simulated charts, and connect a project board through a running session. No proposal grants access or makes a source call.
+- Inspect dense grouped charts without losing long series labels, empty buckets or missing tails. A dashboard can now show up to 512 series and 24,576 samples.
 - Build a private live dashboard on a session board. Each panel selects its own MCP source and query. Panels share a rolling window and a manual, one-minute or five-minute refresh policy.
 - Edit grouped charts and filters, import and export portable dashboard recipes, and convert supported Datadog dashboard JSON. Agents can draft recipes offline, without reading sources or saved queries.
 - Register read-only tools privately. Live permission is separate, expires and stops on loss of access. Results are not published with the board.

@@ -6,7 +6,7 @@ A **board** holds a shared definition: groups, panels, transforms, links, time w
 
 ## Build a live dashboard
 
-Open a board **in a running session** and choose **Live dashboard**. On a new board, the checkout example is synthetic evidence, not your dashboard. **Back to evidence** leaves the private dashboard and returns to that shared view.
+Open a board **in a running session** and choose **Live dashboard**. For a project board, use a running session with access to the board. The board stays in the project; the session supplies the worker and its connected sources. On a new board, the checkout example is synthetic evidence, not your dashboard. **Back to evidence** leaves the private dashboard and returns to that shared view.
 
 1. Add panels or use **Import JSON**. Choose a source alias per panel. An alias is a name you give a connection, not a credential. For example, give two panels the same alias to use the same tool, and give a third a different alias to read from another server. All panels use the same UTC window.
 2. Pick a 15-, 30- or 60-minute window, and manual, one-minute or five-minute refresh. Set the chart type, group, unit and aggregation. Unit and aggregation describe the data returned by the tool; they do not change the query. Filters are literal substitutions, not executable expressions.
@@ -21,7 +21,11 @@ You need Edit and Preview once on the board, Send on the session and Configure o
 
 For **JSON**, map a supported read-only metrics tool’s arguments and response, not a script. For example, a tool accepting millisecond time bounds could take `{"start":"${from}","end":"${to}"}`. For `{"points":[{"time":0,"value":3}]}`, choose rows `points`, time `time`, value `value`, timestamp `ms`. The example shows the shape only; live timestamps must fall on the requested minute grid. Use `${fromSeconds}` and `${toSeconds}` for epoch seconds or `${fromIso}` and `${toIso}` for ISO timestamps. For grouped results, use a label path or a nested series path. The editor supports a bounded subset of JSON schemas and fields, not arbitrary MCP calls.
 
-For **Datadog**, use a metric query and optionally a supported single-query formula. Import a dashboard **JSON definition**, not its URL. Review any warnings: some widgets, overlays and expressions cannot be converted. Replace wildcard template defaults with explicit filter values. Review chart units and aggregation before running. A dashboard supports up to 16 panels, 100 series and 4,096 samples across the result.
+For **Datadog**, use a metric query and optionally a supported single-query formula. Import a dashboard **JSON definition**, not its URL. Review any warnings: some widgets, overlays and expressions cannot be converted. Replace wildcard template defaults with explicit filter values. Review chart units and aggregation before running.
+
+**Live dashboard limits:** up to 16 panels, 512 series and 24,576 samples per refresh, including gaps. Each panel can have up to 100 series and 6,000 samples. Each MCP reply must fit in 64 KiB. A longer window uses more samples per series; if the result exceeds the limit, shorten the window or narrow the filters.
+
+**Review a draft from an agent.** An editor in a session can use `propose_dashboard({board,base,person,recipe})` to suggest a portable recipe to one person. The agent must already have the template; never put credentials, private results or sensitive configuration in a call. The tool acknowledges submission, not delivery. A proposal is available for up to one hour, only in that session, and can disappear on restart, permission loss or a board change. It cannot replace a saved dashboard. Simulated charts illustrate the layout, not source readings. Check the filters, queries and destination tools before registering. Registration and starting a read are separate decisions. Dismissing a draft leaves the board alone.
 
 **Export recipe** includes queries, aliases and filter values. Redact it before sharing. It does not include MCP server connections, access grants or results. Importing it elsewhere requires choosing sources again. An agent can draft a two-source starter offline with `tools.regolith__strata__board__dashboard({})` or validate already redacted input with `{json}`. Never send private recipes or results to an agent for conversion.
 

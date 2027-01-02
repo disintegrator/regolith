@@ -17,9 +17,11 @@ import {
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Props } from "./board-view.tsx";
 import boardStyles from "./board.module.css";
+import type { DashboardProposal } from "./contract.ts";
 import { DashboardControls } from "./dashboard-controls.tsx";
 import { type DashboardClock, useDashboardCycle, wallClock } from "./dashboard-cycle.ts";
 import { dashboardMessages } from "./dashboard-messages.ts";
+import { useDashboardProposal } from "./dashboard-proposal.ts";
 import { DashboardPanels } from "./dashboard-panels.tsx";
 import { type Destination, ReviewDashboard, SourceName } from "./dashboard-review.tsx";
 import styles from "./dashboard.module.css";
@@ -30,8 +32,9 @@ import { Time } from "./preview-details.tsx";
 import { type DashboardBinding, validBinding } from "./source/dashboard-recipe.ts";
 
 export type { DashboardClock } from "./dashboard-cycle.ts";
+type PreviewAccess = NonNullable<Props["held"]["can"]["previewOnce"]>;
 export type DashboardCalls = Pick<
-	NonNullable<Props["held"]["can"]["previewOnce"]>,
+	PreviewAccess,
 	| "dashboardSources"
 	| "dashboardTools"
 	| "loadDashboard"
@@ -43,7 +46,13 @@ export type DashboardCalls = Pick<
 	| "dashboardCurrent"
 	| "pauseDashboard"
 	| "revokeDashboard"
->;
+> &
+	Partial<
+		Pick<
+			PreviewAccess,
+			"dashboardProposal" | "dashboardProposalSession" | "dismissDashboardProposal" | "registerDashboardProposal"
+		>
+	>;
 export type DashboardAccess = DashboardCalls & Owned;
 export type DashboardOptions = {
 	board: Pick<Props, "workspace" | "thing">;
@@ -52,17 +61,34 @@ export type DashboardOptions = {
 	clock?: DashboardClock;
 	onBack?: () => void;
 	legacy?: ReactNode;
+	proposal?: DashboardProposal;
+	onForget?: () => void;
 };
 
-export function DashboardEntry({ open }: { open?: () => void }) {
+export function DashboardEntry({ open, review }: { open?: () => void; review?: () => void }) {
 	const { t } = useMessages(dashboardMessages);
 	return (
-		open && (
-			<Button hierarchy="primary" data-strata-dashboard-open="" onClick={open}>
-				{t("entry")}
-			</Button>
-		)
+		<>
+			{review && (
+				<Button hierarchy="primary" data-strata-proposal-open="" onClick={review}>
+					{t("reviewProposal")}
+				</Button>
+			)}
+			{open && (
+				<Button hierarchy={review ? "secondary" : "primary"} data-strata-dashboard-open="" onClick={open}>
+					{t("entry")}
+				</Button>
+			)}
+		</>
 	);
+}
+
+// An explicit project-session choice has exactly the same entry as opening that session's board.
+export function SessionDashboard(props: DashboardOptions & { home: string }) {
+	const { t } = useMessages(dashboardMessages);
+	const offer = useDashboardProposal({ ...props, session: true });
+	if (offer.pending) return <p role="status">{t("loading")}</p>;
+	return <Dashboard {...props} proposal={offer.proposal} onForget={offer.forget} />;
 }
 
 export function Dashboard(props: DashboardOptions) {
@@ -91,7 +117,7 @@ export function Dashboard(props: DashboardOptions) {
 	return <Visit key={`${workspace}:${thing}:${place.home}:${base}`} {...props} place={place} />;
 }
 
-type Screen = "loading" | "loadError" | "edit" | "ready";
+type Screen = "loading" | "loadError" | "edit" | "ready" | "proposal" | "stale";
 function Visit(props: DashboardOptions & { place: Destination }) {
 	const { place, access, board, base, onBack, legacy, clock = wallClock } = props;
 	const { t } = useMessages(dashboardMessages);
@@ -102,12 +128,14 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 	const root = useRef<HTMLDivElement>(null);
 	const { state, stop, review, approve, hold, reviewing } = useDashboardCycle(props, place, root, online);
 	const { phase, plan, result, expanded, issue } = state;
-	const [screen, display] = useState<Screen>("loading");
+	// Snapshot the entry only once. A later arrival cannot replace a local draft, a save or a running visit.
+	const [proposal] = useState(props.proposal);
+	const [screen, display] = useState<Screen>(proposal ? "proposal" : "loading");
 	const [saved, setSaved] = useState<DashboardBinding>();
 	const [notice, notify] = useState<"saved" | "removed" | "removeError">();
 	const { run: read } = useAction(access);
 	const deletion = useAction(access);
-	const loaded = useRef(false);
+	const loaded = useRef(!!proposal);
 	const load = useCallback(async () => {
 		display("loading");
 		notify(undefined);
@@ -140,6 +168,7 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 	}, [screen]);
 	const ready = screen === "ready" && saved;
 	const editing = screen === "edit";
+	const proposed = screen === "proposal" ? proposal : undefined;
 	const label = phase === "reading" && result ? "updating" : (phase ?? "ready");
 	const actions = (
 		<div className={styles.actions}>
@@ -230,9 +259,15 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 					</div>
 					<div className={styles.toolbar}>
 						<h2 ref={heading} tabIndex={-1}>
-							{editing ? t(saved ? "edit" : "new") : ready ? ready.recipe.title : t("entry")}
+							{proposed
+								? t("proposed")
+								: editing
+									? t(saved ? "edit" : "new")
+									: ready
+										? ready.recipe.title
+										: t("entry")}
 						</h2>
-						{!editing && actions}
+						{!editing && !proposed && actions}
 					</div>
 					{!online && <p role="alert">{t("offline")}</p>}
 					{notice && <p role="status">{t(notice)}</p>}
@@ -291,14 +326,25 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 					</div>
 				)}
 				{screen === "loadError" && <p role="alert">{t("loadError")}</p>}
-				{editing && (
+				{screen === "stale" && <p role="alert">{t("proposalLost")}</p>}
+				{(editing || proposed) && (
 					<DashboardControls
 						{...{ access, board, base, place, saved, clock, online }}
+						proposal={proposed}
+						onStale={() => {
+							props.onForget?.();
+							display("stale");
+						}}
+						onDismiss={() => {
+							props.onForget?.();
+							onBack?.();
+						}}
 						cancel={() => {
 							notify(undefined);
 							display("ready");
 						}}
 						onSave={(binding) => {
+							props.onForget?.();
 							setSaved(binding);
 							notify("saved");
 							display("ready");
@@ -321,7 +367,7 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 				)}
 				{phase === "reading" && !result && <SkeletonText lines={5} />}
 				{ready && result && <DashboardPanels recipe={ready.recipe} result={result} hold={hold} />}
-				{!phase && legacy && (
+				{!phase && !proposed && screen !== "loading" && screen !== "stale" && legacy && (
 					<details className={styles.legacy}>
 						<summary>{t("legacy")}</summary>
 						{legacy}

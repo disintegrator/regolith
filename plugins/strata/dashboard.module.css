@@ -149,3 +149,18 @@
 		inline-size: 100%;
 	}
 }
+.proposal {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+.simulated {
+	display: inline-block;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	margin-inline-end: var(--semantic-dimension-space-gap-small);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+	font-variant-numeric: tabular-nums;
+	color: var(--semantic-color-text-warning);
+	border: var(--semantic-dimension-border-width-small) solid currentColor;
+}
