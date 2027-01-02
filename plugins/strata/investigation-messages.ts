@@ -1,0 +1,41 @@
+import { strataPlugin } from "./plugin.ts";
+
+export const investigationMessages = strataPlugin.messages(
+	{
+		en: {
+			done: "Prepared an investigation",
+			running: "Preparing an investigation",
+			preview: "Snapshot checked. No evidence was published.",
+			unavailable: "This investigation is unavailable.",
+			example: "Synthetic example",
+			open: "Open full evidence",
+			notes: "Findings",
+			moreNotes: (n: number) => `Show all ${n} findings`,
+			moreCharts: (n: number) => `Show all ${n} charts`,
+			less: "Show less",
+			inspect: (name: string) => `Inspect ${name}`,
+			help: "Choose a time on any chart or use the arrow keys.",
+			logs: (n: number) => `Logs (${n})`,
+			spans: (n: number) => `Trace spans (${n})`,
+			noMatches: "No captured logs or spans match this selection.",
+		},
+		de: {
+			done: "Untersuchung vorbereitet",
+			running: "Untersuchung wird vorbereitet",
+			preview: "Aufnahme geprüft. Es wurden keine Belege veröffentlicht.",
+			unavailable: "Diese Untersuchung ist nicht verfügbar.",
+			example: "Synthetisches Beispiel",
+			open: "Alle Belege öffnen",
+			notes: "Beobachtungen",
+			moreNotes: (n: number) => `Alle ${n} Beobachtungen zeigen`,
+			moreCharts: (n: number) => `Alle ${n} Diagramme zeigen`,
+			less: "Weniger anzeigen",
+			inspect: (name: string) => `${name} untersuchen`,
+			help: "Zeit in einem Diagramm oder mit den Pfeiltasten wählen.",
+			logs: (n: number) => `Protokolle (${n})`,
+			spans: (n: number) => `Trace-Spans (${n})`,
+			noMatches: "Keine erfassten Protokolle oder Spans passen zur Auswahl.",
+		},
+	},
+	"investigation",
+);

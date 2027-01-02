@@ -1,0 +1,122 @@
+.card {
+	--rule: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	container-type: inline-size;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	padding: var(--semantic-dimension-space-padding-large);
+	border: var(--rule);
+	border-radius: var(--semantic-dimension-radius-large);
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	overflow-wrap: anywhere;
+	min-inline-size: 0;
+}
+
+.card strong {
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+.card header,
+.notes,
+.records {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.line {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-medium);
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+	color: var(--semantic-color-text-secondary);
+}
+
+.line strong,
+.value {
+	color: var(--semantic-color-text-primary);
+}
+
+.card header .line:first-child {
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.card a {
+	color: var(--semantic-color-text-link);
+	text-underline-offset: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.card .example,
+.warning,
+.words [data-status="warn"] {
+	color: var(--semantic-color-text-warning);
+}
+
+.words [data-status="error"] {
+	color: var(--semantic-color-text-negative);
+}
+
+.card button.finding {
+	padding-block: var(--semantic-dimension-space-padding-small);
+	padding-inline: var(--semantic-dimension-space-padding-medium);
+	border-inline-start: var(--semantic-dimension-border-width-medium) solid transparent;
+	block-size: auto;
+	min-inline-size: 0;
+	justify-content: flex-start;
+	text-align: start;
+	white-space: normal;
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.card button.finding[aria-pressed="true"] {
+	border-inline-start-color: var(--semantic-color-text-link);
+	background: color-mix(in srgb, var(--semantic-color-text-link) 9%, var(--semantic-color-background-canvas));
+}
+
+.words {
+	min-inline-size: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.words time,
+.value {
+	font: var(--semantic-typography-code-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.words time {
+	color: var(--semantic-color-text-secondary);
+	margin-inline-end: var(--semantic-dimension-space-gap-x-small);
+}
+
+.notes time,
+.plot[data-highlighted] strong {
+	color: var(--semantic-color-text-link);
+}
+
+.plot,
+.records {
+	border-block-start: var(--rule);
+	padding-block-start: var(--semantic-dimension-space-padding-medium);
+}
+
+.plot .frame {
+	grid-template-columns: 9ch minmax(0, 1fr);
+	padding-block-start: var(--semantic-dimension-space-padding-large);
+}
+
+.frame .chart {
+	block-size: calc(3 * var(--semantic-dimension-size-large));
+}
+
+@container (width < 20rem) {
+	.plot .frame {
+		grid-template-columns: auto minmax(0, 1fr);
+	}
+}

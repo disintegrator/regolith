@@ -30,6 +30,7 @@ import { serveDashboardWorker } from "./source/dashboard-worker.ts";
 import { serveMcpWorker } from "./source/mcp-worker.ts";
 import { dashboardTool, proposeDashboardTool } from "./worker-dashboard.ts";
 import { edited, EditResult, replacing } from "./worker-edits.ts";
+import { investigationTool } from "./worker-investigation.ts";
 import { Cursor, Discussion, Inspection, PreviewPage, previewPage, untrusted } from "./worker-pages.ts";
 import { asWorker, inspect, publish, Published, readThread, registerExpander } from "./worker-reads.ts";
 
@@ -48,8 +49,9 @@ export default defineFacet((host, self) => {
 	registerExpander(self);
 	thingTools(self, BoardKind, {
 		description:
-			"Strata: publish boards, preview synthetic signals, freeze and inspect metrics, traces and logs, mark evidence and answer questions. Synthetic or supplied data only.",
+			"Strata: explain investigations with interactive frozen plots, logs, traces and notes, publish boards, preview synthetic signals, freeze and inspect metrics, traces and logs, mark evidence and answer questions. Synthetic or supplied data only.",
 		tools: ({ here }) => [
+			investigationTool(here, approved),
 			dashboardTool,
 			proposeDashboardTool,
 			defineTool({
