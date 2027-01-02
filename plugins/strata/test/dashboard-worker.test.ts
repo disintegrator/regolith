@@ -31,7 +31,7 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { pluginRepository } from "../../../shared/testing.ts";
-import { BoardKind, BoardKindV8, type BoardId, type DashboardResult } from "../contract.ts";
+import { BoardKind, BoardKindV7, BoardKindV8, type BoardId, type DashboardResult } from "../contract.ts";
 import { DashboardChannel } from "../source/dashboard-channel.ts";
 import { dashboardViews } from "../source/dashboard-views.ts";
 import type { DashboardBinding, DashboardRecipe } from "../source/dashboard-recipe.ts";
@@ -573,8 +573,10 @@ it("keeps automatic startup private to a person and binding, and checks opt-in a
 		const grant = await ref.approveDashboardAuto!({ plan }, ctx);
 		await assert.rejects(ref.approveDashboardAuto!({ plan }, ctx));
 		await onBoard(async (peer, call) => {
-			const duplicate = await peer.prepareDashboard!({ base, binding }, call);
-			await assert.rejects(peer.approveDashboardAuto!({ plan: duplicate }, call));
+			const independent = await peer.prepareDashboard!({ base, binding }, call);
+			const secondVisit = await peer.approveDashboardAuto!({ plan: independent }, call);
+			assert.notEqual(secondVisit.id, grant.id);
+			await peer.revokeDashboard!(secondVisit, call);
 		});
 		const manual = await ref.approveDashboard!({ plan: await prepare() }, ctx);
 		const pending = await prepare();
@@ -1338,111 +1340,30 @@ async function enableVisits(ref: Board, ctx: Context) {
 }
 async function visit(ref: Board, ctx: Context, binding: DashboardBinding) {
 	const plan = await ref.prepareDashboard!({ base: 1, binding }, ctx);
-	const { id, following } = await ref.approveDashboardVisit!({ plan }, ctx);
-	assert.equal(id, plan.id);
-	const ticket = { id };
+	const ticket = { id: plan.id };
+	assert.deepEqual(await ref.approveDashboardVisit!({ plan }, ctx), { ...ticket, following: false });
 	return {
 		ref,
 		ctx,
-		plan,
 		ticket,
-		following,
 		current: () => ref.dashboardCurrent!(ticket, ctx),
 		refresh: (signal?: AbortSignal) => ref.refreshDashboard!(ticket, signal ? withAbortSignal(signal, ctx) : ctx),
 		pause: () => ref.pauseDashboard!(ticket, ctx),
 		revoke: () => ref.revokeDashboard!(ticket, ctx),
-		follow: (signal?: AbortSignal) => ref.followDashboard!(ticket, signal ? withAbortSignal(signal, ctx) : ctx),
 	};
 }
 type Visit = Awaited<ReturnType<typeof visit>>;
-async function withVisits(
-	run: (primary: Visit, follower: Visit, binding: DashboardBinding) => Promise<void>,
-	later = 0,
-) {
-	const phone = await server.client(ann, context);
+async function withVisits(run: (desktop: Visit, phone: Visit, binding: DashboardBinding) => Promise<void>) {
+	const mobile = await server.client(ann, context);
 	await onBoard(async (ref, ctx) => {
 		const binding = await enableVisits(ref, ctx);
-		const primary = await visit(ref, ctx, binding);
-		assert.equal(primary.following, false);
-		if (later) await setTime(start + later);
 		await onBoard(async (peer, call) => {
-			const follower = await visit(peer, call, binding);
-			assert.equal(follower.following, true);
-			assert.notEqual(follower.ticket.id, primary.ticket.id);
-			await run(primary, follower, binding);
-		}, phone);
+			const [desktop, phone] = await Promise.all([visit(ref, ctx, binding), visit(peer, call, binding)]);
+			assert.notEqual(desktop.ticket.id, phone.ticket.id);
+			await run(desktop, phone, binding);
+		}, mobile);
 	});
 }
-// Attach a rejection handler immediately: revoke and page release can settle a blocked call before its caller resumes.
-function listening(view: Visit, signal?: AbortSignal) {
-	const limit = AbortSignal.timeout(2000);
-	const pending = view.follow(signal ? AbortSignal.any([signal, limit]) : limit);
-	void pending.catch(() => {});
-	return {
-		async result() {
-			try {
-				return await pending;
-			} finally {
-				assert.ok(!limit.aborted, "waiting for a live snapshot or handoff");
-			}
-		},
-		async denied() {
-			await assert.rejects(pending);
-			assert.ok(!limit.aborted, "the server must withdraw a blocked follow without relying on the test deadline");
-		},
-	};
-}
-
-it("live visits elect one primary under concurrent approvals and fan out exactly one complete read to three clients", async () => {
-	const phone = await server.client(ann, context),
-		tablet = await server.client(ann, context);
-	await onBoard(async (ref, ctx) => {
-		const binding = await enableVisits(ref, ctx);
-		const initial = ref.manifest!.value;
-		await onBoard(
-			(peer, call) =>
-				onBoard(async (third, thirdCall) => {
-					const visits = await Promise.all([
-						visit(ref, ctx, binding),
-						visit(peer, call, binding),
-						visit(third, thirdCall, binding),
-					]);
-					assert.equal(new Set(visits.map((v) => v.ticket.id)).size, 3);
-					const primary = visits.find((v) => !v.following);
-					assert.ok(primary);
-					const followers = visits.filter((v) => v.following);
-					assert.equal(followers.length, 2);
-					for (const [i, at] of [start, start + 60_000].entries()) {
-						if (i) await setTime(at);
-						const waits = followers.map((v) => listening(v));
-						for (const follower of followers) {
-							assert.equal(await follower.current(), true);
-							await assert.rejects(follower.refresh());
-							await listening(follower).denied();
-						}
-						const attempts: PromiseSettledResult<DashboardResult>[] = await Promise.allSettled([
-							primary.refresh(),
-							primary.refresh(),
-						]);
-						const live = attempts.filter((x) => x.status === "fulfilled");
-						assert.equal(live.length, 1);
-						checkCycle(live[0]!.value, at, i);
-						for (const wait of waits)
-							assert.deepEqual(await wait.result(), {
-								snapshot: live[0]!.value,
-								serverNow: at,
-								nextAt: at + 60_000,
-							});
-						assert.equal(left.calls.length, i + 1);
-						assert.equal(right.calls.length, i + 1);
-					}
-					assert.deepEqual(ref.manifest!.value, initial);
-					assert.equal(worker.sections().size, 0);
-				}, tablet),
-			phone,
-		);
-	});
-});
 
 it("live visits require opt-in and private tickets bound to one page, not merely the person or session", async () => {
 	await onBoard(async (ref, ctx) => {
@@ -1450,19 +1371,20 @@ it("live visits require opt-in and private tickets bound to one page, not merely
 		const plan = await register(ref, ctx, binding);
 		await assert.rejects(ref.approveDashboardVisit!({ plan }, ctx));
 		await ref.setDashboardAuto!({ base: 1, binding, enabled: true }, ctx);
-		const primary = await visit(ref, ctx, binding);
+		const desktop = await visit(ref, ctx, binding);
 		await onBoard(
 			async (peer, call) => {
 				const prepared = await peer.prepareDashboard!({ base: 1, binding }, call);
 				await assert.rejects(ref.approveDashboardVisit!({ plan: prepared }, ctx));
-				const follower = await peer.approveDashboardVisit!({ plan: prepared }, call);
-				assert.ok(follower.following);
-				const ticket = { id: follower.id };
+				const phone = await peer.approveDashboardVisit!({ plan: prepared }, call);
+				assert.equal(phone.following, false);
+				const ticket = { id: phone.id };
 				await assert.rejects(peer.approveDashboardVisit!({ plan: prepared }, call));
-				await assert.rejects(peer.refreshDashboard!(primary.ticket, call));
+				await assert.rejects(peer.refreshDashboard!(desktop.ticket, call));
 				for (const client of [page, other])
 					await onBoard(async (foreign, c) => {
 						assert.equal(await foreign.dashboardCurrent!(ticket, c), false);
+						await assert.rejects(foreign.refreshDashboard!(ticket, c));
 						await assert.rejects(foreign.followDashboard!(ticket, c));
 						await assert.rejects(foreign.revokeDashboard!(ticket, c));
 						await assert.rejects(foreign.pauseDashboard!(ticket, c));
@@ -1478,7 +1400,7 @@ it("live visits require opt-in and private tickets bound to one page, not merely
 						await assert.rejects(agent.approveDashboardVisit({ plan: prepared }, c));
 				});
 				assert.equal(await peer.dashboardCurrent!(ticket, call), true);
-				assert.equal(await primary.current(), true);
+				assert.equal(await desktop.current(), true);
 			},
 			await server.client(ann, context),
 		);
@@ -1486,316 +1408,280 @@ it("live visits require opt-in and private tickets bound to one page, not merely
 	assert.deepEqual([left.calls, right.calls], [[], []]);
 });
 
-it("live visits never replay an earlier frame or return another ticket’s manual and historical reads", async () => {
-	await withVisits(async (primary, follower, binding) => {
-		const { ref, ctx } = primary;
-		checkCycle(await primary.refresh(), start, 0);
-		const wait = listening(follower);
-		assert.equal(await follower.current(), true);
-		const plan = await ref.prepareDashboard!({ base: 1, binding }, ctx);
-		const manual = await ref.approveDashboard!({ plan }, ctx);
-		await assert.rejects(ref.followDashboard!(manual, ctx));
-		checkCycle(await ref.refreshDashboard!(manual, ctx), start, 1);
-		const to = ids.epochMs(start - 3_600_000);
-		const history = await ref.readDashboardRange!({ base: 1, binding, minutes: 15, to }, ctx);
-		checkCycle(history.snapshot, to, 2);
-		await assert.rejects(ref.followDashboard!({ id: history.id }, ctx));
-		await setTime(start + 60_000);
-		const latest = await primary.refresh();
-		checkCycle(latest, start + 60_000, 3);
-		assert.deepEqual(await wait.result(), { snapshot: latest, serverNow: start + 60_000, nextAt: start + 120_000 });
-		assert.equal(left.calls.length, 4);
-		assert.equal(right.calls.length, 4);
-	});
-});
-
-it("live visits promote only one of two waiting followers; a late arrival gets no replay", async () => {
-	await withVisits(async (primary, follower, binding) => {
-		checkCycle(await primary.refresh(), start, 0);
-		await onBoard(
-			async (ref, ctx) => {
-				const late = await visit(ref, ctx, binding);
-				assert.ok(late.following);
-				const candidates = [follower, late].map((view) => ({ view, wait: listening(view) }));
-				for (const { view } of candidates) assert.ok(await view.current());
-				await primary.revoke();
-				const promoted = await Promise.race(
-					candidates.map(async ({ view, wait }) => ({ view, reply: await wait.result() })),
+it("live visits for v7, v8 and v9 clients each read immediately, without joining or replaying a result", async () => {
+	const phone = await server.client(ann, context),
+		tablet = await server.client(ann, context);
+	await onBoard(async (ref, ctx) => {
+		const binding = await enableVisits(ref, ctx);
+		const target = { thing: board, workspace: worker.workspace };
+		await phone.root(
+			async (a) => {
+				const old = await a.get(BoardKindV7.contract, target);
+				const first = await old.approveDashboardAuto!(
+					{ plan: await old.prepareDashboard!({ base: 1, binding }, a) },
+					a,
 				);
-				assert.deepEqual(promoted.reply, { snapshot: null, serverNow: start, nextAt: start + 60_000 });
-				const remaining = candidates.find(({ view }) => view !== promoted.view)!;
-				await setTime(start + 60_000);
-				await assert.rejects(remaining.view.refresh());
-				const snapshot = await promoted.view.refresh();
-				checkCycle(snapshot, start + 60_000, 1);
-				assert.deepEqual(await remaining.wait.result(), {
-					snapshot,
-					serverNow: start + 60_000,
-					nextAt: start + 120_000,
-				});
-				assert.deepEqual(order, ["left", "right", "left", "right"]);
+				checkCycle(await old.refreshDashboard!(first, a), start, 0);
+				await tablet.root(
+					async (b) => {
+						const previous = await b.get(BoardKindV8.contract, target);
+						for (const legacy of [old, previous]) {
+							assert.equal(Reflect.get(legacy, "approveDashboardVisit"), undefined);
+							assert.equal(Reflect.get(legacy, "followDashboard"), undefined);
+						}
+						const next = await previous.approveDashboardAuto!(
+							{ plan: await previous.prepareDashboard!({ base: 1, binding }, b) },
+							b,
+						);
+						const desktop = await visit(ref, ctx, binding);
+						assert.equal(new Set([first.id, next.id, desktop.ticket.id]).size, 3);
+						const deadline = AbortSignal.timeout(1000);
+						await assert.rejects(ref.followDashboard!(desktop.ticket, withAbortSignal(deadline, ctx)));
+						assert.ok(!deadline.aborted, "retired follow must reject, not wait");
+						checkCycle(await previous.refreshDashboard!(next, b), start, 1);
+						checkCycle(await desktop.refresh(), start, 2);
+						await old.pauseDashboard!(first, a);
+						await desktop.revoke();
+						await setTime(start + 60_000);
+						await assert.rejects(old.refreshDashboard!(first, a));
+						await assert.rejects(desktop.refresh());
+						checkCycle(await previous.refreshDashboard!(next, b), start + 60_000, 3);
+					},
+					within("v8 visit", context),
+				);
 			},
-			await server.client(ann, context),
+			within("v7 visit", context),
 		);
 	});
-});
-
-for (const action of ["pause", "revoke", "expire"] as const) {
-	it(`live visits hand off on primary ${action} without resetting the cadence`, async () => {
-		// The worker checks real wall time: keep the grant valid there while the server simulates expiry.
-		if (action === "expire") {
-			start = Date.now() + 20_000 - 3_600_000;
-			await setTime(start);
-		}
-		await withVisits(
-			async (primary, follower) => {
-				const at = action === "expire" ? primary.plan.expiresAt - 50_000 : start;
-				await setTime(at);
-				const first = listening(follower);
-				assert.equal(await follower.current(), true);
-				const snapshot = await primary.refresh();
-				checkCycle(snapshot, Math.floor(at / 60_000) * 60_000, 0);
-				assert.deepEqual(await first.result(), { snapshot, serverNow: at, nextAt: at + 60_000 });
-				const next = listening(follower);
-				assert.equal(await follower.current(), true);
-				if (action === "pause") await primary.pause();
-				else if (action === "revoke") await primary.revoke();
-				else {
-					await setTime(primary.plan.expiresAt);
-					assert.equal(await follower.current(), true);
-				}
-				assert.deepEqual(await next.result(), {
-					snapshot: null,
-					serverNow: action === "expire" ? primary.plan.expiresAt : at,
-					nextAt: at + 60_000,
-				});
-				assert.equal(await primary.current(), action === "pause");
-				await setTime(at + 59_999);
-				await assert.rejects(follower.refresh());
-				await assert.rejects(primary.refresh());
-				// The worker checks its own clock: a fresh window after the injected expiry can be in its future.
-				if (action === "expire") {
-					assert.deepEqual(order, ["left", "right"]);
-					return;
-				}
-				await setTime(at + 60_000);
-				checkCycle(await follower.refresh(), Math.floor((at + 60_000) / 60_000) * 60_000, 1);
-				assert.deepEqual(order, ["left", "right", "left", "right"]);
-			},
-			action === "expire" ? 120_000 : 0,
-		);
-	});
-}
-
-for (const action of ["pause", "revoke", "abort", "disable", "replace", "permission loss"] as const) {
-	it(`live visits withdraw a waiting follower on ${action}, even during the last input`, async () => {
-		const { reply } = right.behavior;
-		try {
-			await withVisits(async (primary, follower, binding) => {
-				const stop = new AbortController();
-				const wait = listening(follower, stop.signal);
-				assert.equal(await follower.current(), true);
-				const { ref, ctx } = primary;
-				const global = action === "disable" || action === "replace" || action === "permission loss";
-				const entered = Promise.withResolvers<void>();
-				const release = Promise.withResolvers<void>();
-				right.behavior.reply = async (cancelled) => {
-					entered.resolve();
-					await Promise.race([release.promise, delay(2500, undefined, { ref: false })]);
-					return reply(cancelled);
-				};
-				const reading = Promise.allSettled([primary.refresh()]);
-				try {
-					assert.ok(
-						await Promise.race([
-							entered.promise.then(() => true),
-							reading.then(() => false),
-							delay(1500, false, { ref: false }),
-						]),
-						"waiting for second source",
-					);
-					if (action === "pause") await follower.pause();
-					else if (action === "revoke") await follower.revoke();
-					else if (action === "abort") stop.abort();
-					else if (action === "disable") await ref.setDashboardAuto!({ base: 1, binding, enabled: false }, ctx);
-					else if (action === "replace") await ref.saveDashboard!({ base: 1, binding, trustReadOnly: true }, ctx);
-					else await role(first, false, "viewer");
-				} finally {
-					release.resolve();
-				}
-				const [outcome] = await reading;
-				await wait.denied();
-				assert.equal(await follower.current(), action === "pause");
-				await listening(follower).denied();
-				await assert.rejects(follower.refresh());
-				if (global) {
-					assert.equal(outcome.status, "rejected");
-					assert.equal(await primary.current(), false);
-				} else {
-					assert.equal(outcome.status, "fulfilled");
-					checkCycle(outcome.value, start, 0);
-					assert.equal(await primary.current(), true);
-				}
-				assert.equal(left.calls.length, 1);
-				assert.equal(right.calls.length, 1);
-			});
-		} finally {
-			right.behavior.reply = reply;
-			if (action === "permission loss") await role(first, false, "editor");
-		}
-	});
-}
-
-it("live visits cancel an in-flight primary on hide and preserve cadence for its successor", async () => {
-	const { reply } = left.behavior;
-	try {
-		await withVisits(async (primary, follower) => {
-			const wait = listening(follower);
-			assert.equal(await follower.current(), true);
-			const entered = Promise.withResolvers<{ cancelled: Promise<void> }>();
-			const release = Promise.withResolvers<void>();
-			left.behavior.reply = async (cancelled) => {
-				entered.resolve({ cancelled });
-				await Promise.race([release.promise, delay(2500, undefined, { ref: false })]);
-				return reply(cancelled);
-			};
-			const stop = new AbortController();
-			const reading = Promise.allSettled([primary.refresh(stop.signal)]);
-			try {
-				const request = await Promise.race([
-					entered.promise,
-					reading.then(() => null),
-					delay(1500, null, { ref: false }),
-				]);
-				assert.ok(request, "waiting for primary MCP call");
-				stop.abort();
-				assert.equal(
-					await Promise.race([request.cancelled, delay(1500, true, { ref: false })]),
-					undefined,
-					"worker cancels primary MCP call",
-				);
-			} finally {
-				release.resolve();
-			}
-			assert.equal((await reading)[0].status, "rejected");
-			assert.deepEqual(await wait.result(), { snapshot: null, serverNow: start, nextAt: start + 60_000 });
-			assert.equal(await primary.current(), false);
-			assert.equal(left.calls.length, 1);
-			assert.equal(right.calls.length, 0);
-			await setTime(start + 59_999);
-			await assert.rejects(follower.refresh());
-			await setTime(start + 60_000);
-			const snapshot = await follower.refresh();
-			assert.equal(snapshot.window.to, start + 60_000);
-			assert.equal(left.calls.length, 2);
-			assert.equal(right.calls.length, 1);
-		});
-	} finally {
-		left.behavior.reply = reply;
-	}
-});
-
-it("live visits stop the group on source error without retrying, promoting or delivering partial data", async () => {
-	const { reply } = right.behavior;
-	try {
-		right.behavior.reply = async () => ({
-			isError: true,
-			content: [{ type: "text", text: "private fixture diagnostic" }],
-		});
-		await withVisits(async (primary, follower) => {
-			const wait = listening(follower);
-			assert.equal(await follower.current(), true);
-			await assert.rejects(primary.refresh(), (error) => {
-				assert.ok(isChordError(error));
-				assert.doesNotMatch(String(error), /private fixture diagnostic/);
-				return true;
-			});
-			await wait.denied();
-			await setTime(start + 60_000);
-			for (const view of [primary, follower]) {
-				assert.equal(await view.current(), false);
-				await assert.rejects(view.refresh());
-				await listening(view).denied();
-			}
-			assert.equal(left.calls.length, 1);
-			assert.equal(right.calls.length, 1);
-		});
-	} finally {
-		right.behavior.reply = reply;
-	}
-});
-
-it("live visits preserve v8 leader exclusivity and withhold follower methods from v8 and viewer clients", async () => {
-	const binding = await onBoard(enableVisits);
-	const legacy = await server.client(ann, context);
-	await legacy.root(
-		async (ctx) => {
-			const ref = await ctx.get(BoardKindV8.contract, { thing: board, workspace: worker.workspace });
-			assert.equal(Reflect.get(ref, "approveDashboardVisit"), undefined);
-			assert.equal(Reflect.get(ref, "followDashboard"), undefined);
-			const plan = await ref.prepareDashboard!({ base: 1, binding }, ctx);
-			const grant = await ref.approveDashboardAuto!({ plan }, ctx);
-			await onBoard(async (peer, call) => {
-				const duplicate = await peer.prepareDashboard!({ base: 1, binding }, call);
-				await assert.rejects(peer.approveDashboardAuto!({ plan: duplicate }, call));
-				const follower = await visit(peer, call, binding);
-				assert.ok(follower.following);
-				const waiting = listening(follower);
-				assert.equal(await follower.current(), true);
-				const snapshot = await ref.refreshDashboard!(grant, ctx);
-				checkCycle(snapshot, start, 0);
-				assert.deepEqual(await waiting.result(), { snapshot, serverNow: start, nextAt: start + 60_000 });
-			});
-			await ref.revokeDashboard!(grant, ctx);
-		},
-		withAbortSignal(AbortSignal.timeout(1800), within("v8 client completes live round trip", context)),
-	);
+	assert.equal(left.calls.length, 4);
+	assert.equal(right.calls.length, 4);
 	await role(board, false, "viewer");
 	await onBoard(async (ref, ctx) => {
 		await until(ref.state, () => !ref.revise, within("viewer board permissions", ctx));
 		assert.equal(ref.approveDashboardVisit, undefined);
 		assert.equal(ref.followDashboard, undefined);
 	});
-	assert.deepEqual(order, ["left", "right"]);
 });
 
-it("live visits release a closed primary page, promote the linked follower and refuse the stale id on return", async () => {
+it("live visits dispatch distinct same-window cycles, even under concurrent refresh and duplicate requests", async () => {
+	const { reply } = left.behavior;
+	try {
+		// Mark each physical read so shared or cached responses cannot masquerade as independent requests.
+		left.behavior.reply = async (cancelled) => {
+			const serial = left.calls.length;
+			await reply(cancelled);
+			return { content: [], structuredContent: { rows: [{ label: "local", t: start - 60_000, v: serial }] } };
+		};
+		await withVisits(async (desktop, phone) => {
+			const initial = desktop.ref.manifest!.value;
+			const read = async (view: Visit) => {
+				const results = await Promise.allSettled([view.refresh(), view.refresh()]);
+				const ok = results.filter((r) => r.status === "fulfilled");
+				assert.equal(ok.length, 1);
+				const snapshot = ok[0]!.value;
+				assert.deepEqual(snapshot.window, { from: start - 900_000, to: start });
+				assert.equal(snapshot.panels[1]!.series.length, 2);
+				return snapshot.panels[0]!.series[0]!.samples.at(-1)!.value;
+			};
+			const serials = await Promise.all([read(desktop), read(phone)]);
+			assert.deepEqual(new Set(serials), new Set([1, 2]));
+			assert.deepEqual(order, ["left", "right", "left", "right"]);
+			assert.deepEqual(desktop.ref.manifest!.value, initial);
+			assert.equal(worker.sections().size, 0);
+		});
+	} finally {
+		left.behavior.reply = reply;
+	}
+});
+
+it("live visits measure cadence from each dispatch and do not inherit another page’s pause or revocation", async () => {
+	// Keep both second-cycle windows at or before the worker clock.
+	start -= 30_000;
+	await setTime(start);
+	await withVisits(async (desktop, phone) => {
+		checkCycle(await desktop.refresh(), start - 30_000, 0);
+		await setTime(start + 30_000);
+		checkCycle(await phone.refresh(), start + 30_000, 1);
+		await setTime(start + 60_000);
+		await assert.rejects(phone.refresh());
+		checkCycle(await desktop.refresh(), start + 30_000, 2);
+		await desktop.pause();
+		assert.ok(await desktop.current());
+		await setTime(start + 90_000);
+		checkCycle(await phone.refresh(), start + 90_000, 3);
+		await phone.revoke();
+		assert.equal(await phone.current(), false);
+		await setTime(start + 150_000);
+		await assert.rejects(desktop.refresh());
+		await assert.rejects(phone.refresh());
+		assert.equal(left.calls.length, 4);
+		assert.equal(right.calls.length, 4);
+	});
+});
+
+it("live visits queued behind private history get a fresh current window, never the range or manual result", async () => {
+	const { reply } = left.behavior;
+	try {
+		await withVisits(async (desktop, phone, binding) => {
+			const { ref, ctx } = desktop;
+			const manual = await ref.approveDashboard!(
+				{ plan: await ref.prepareDashboard!({ base: 1, binding }, ctx) },
+				ctx,
+			);
+			checkCycle(await ref.refreshDashboard!(manual, ctx), start, 0);
+			const to = ids.epochMs(start - 3_600_000);
+			let automatic: Promise<DashboardResult> | undefined;
+			left.behavior.reply = async (cancelled) => {
+				if (left.calls.length === 2) {
+					automatic = phone.refresh();
+					void automatic.catch(() => {});
+					assert.ok(await phone.current());
+				}
+				return reply(cancelled);
+			};
+			const history = await ref.readDashboardRange!({ base: 1, binding, to, minutes: 15 }, ctx);
+			checkCycle(history.snapshot, to, 1);
+			assert.ok(automatic);
+			checkCycle(await automatic, start, 2);
+			checkCycle(await desktop.refresh(), start, 3);
+			assert.deepEqual(order, ["left", "right", "left", "right", "left", "right", "left", "right"]);
+		});
+	} finally {
+		left.behavior.reply = reply;
+	}
+});
+
+// Hold the first client's second source, so the second client has to wait for the real mailbox.
+// Always settle both RPCs: an abort may reject either one before the test resumes.
+for (const action of [
+	"advance clock",
+	"abort active",
+	"source error",
+	"abort queued",
+	"revoke queued",
+	"pause queued",
+	"disable",
+	"replace",
+	"lose access",
+] as const) {
+	it(`live visits isolate in-flight and queued automatic reads: ${action}`, async () => {
+		const { reply } = right.behavior;
+		const entered = Promise.withResolvers<{ cancelled: Promise<void> }>();
+		const release = Promise.withResolvers<void>();
+		try {
+			right.behavior.reply = async (cancelled) => {
+				if (right.calls.length !== 1) return reply(cancelled);
+				entered.resolve({ cancelled });
+				const result = await reply(cancelled);
+				await Promise.race([release.promise, delay(2500, undefined, { ref: false })]);
+				if (action === "source error")
+					return { isError: true, content: [{ type: "text", text: "private fixture diagnostic" }] };
+				return result;
+			};
+			await withVisits(async (desktop, phone, binding) => {
+				const { ref, ctx } = desktop;
+				const activeStop = new AbortController(),
+					queuedStop = new AbortController();
+				const active = Promise.allSettled([desktop.refresh(activeStop.signal)]);
+				const held = await Promise.race([
+					entered.promise,
+					active.then(() => null),
+					delay(1500, null, { ref: false }),
+				]);
+				assert.ok(held, "waiting for second source on desktop");
+				const queued = Promise.allSettled([phone.refresh(queuedStop.signal)]);
+				const cancelQueued = action.endsWith("queued");
+				const cancelBoth = action === "disable" || action === "replace" || action === "lose access";
+				try {
+					// A subsequent RPC on the same link must still complete while refresh is queued.
+					assert.ok(await phone.current());
+					assert.deepEqual([left.calls.length, right.calls.length], [1, 1]);
+					if (action === "advance clock") await setTime(start + 60_000);
+					if (action === "abort active") activeStop.abort();
+					if (action === "abort queued") queuedStop.abort();
+					if (action === "revoke queued") await phone.revoke();
+					if (action === "pause queued") await phone.pause();
+					if (action === "disable") await ref.setDashboardAuto!({ base: 1, binding, enabled: false }, ctx);
+					if (action === "replace") await ref.saveDashboard!({ base: 1, binding, trustReadOnly: true }, ctx);
+					if (action === "lose access") await role(first, false, "viewer");
+					if (cancelQueued || action === "disable" || action === "replace") {
+						const stopped = await Promise.race([queued, delay(1500, null, { ref: false })]);
+						assert.ok(stopped, "queued read must end without waiting for the active reply");
+						assert.equal(stopped[0].status, "rejected");
+					}
+					if (action === "abort active" || action === "disable" || action === "replace") {
+						assert.equal(
+							await Promise.race([held.cancelled, delay(1500, true, { ref: false })]),
+							undefined,
+							"MCP cancellation of the active request",
+						);
+					}
+				} finally {
+					release.resolve();
+				}
+				const [a] = await active,
+					[b] = await queued;
+				if (action === "abort active" || action === "source error" || cancelBoth) {
+					assert.equal(a.status, "rejected");
+					assert.doesNotMatch(String(a.reason), /private fixture diagnostic/);
+					assert.equal(await desktop.current(), false);
+				} else {
+					assert.equal(a.status, "fulfilled");
+					checkCycle(a.value, start, 0);
+					assert.ok(await desktop.current());
+				}
+				if (cancelQueued || cancelBoth) {
+					assert.equal(b.status, "rejected");
+					assert.deepEqual([left.calls.length, right.calls.length], [1, 1]);
+					await setTime(start + 60_000);
+					await assert.rejects(phone.refresh());
+					if (cancelBoth) {
+						assert.equal(await phone.current(), false);
+						await assert.rejects(desktop.refresh());
+						assert.deepEqual([left.calls.length, right.calls.length], [1, 1]);
+					} else checkCycle(await desktop.refresh(), start + 60_000, 1);
+				} else {
+					assert.equal(b.status, "fulfilled");
+					checkCycle(b.value, action === "advance clock" ? start + 60_000 : start, 1);
+					assert.ok(await phone.current());
+					await assert.rejects(phone.refresh());
+					assert.deepEqual([left.calls.length, right.calls.length], [2, 2]);
+				}
+			});
+		} finally {
+			release.resolve();
+			right.behavior.reply = reply;
+			if (action === "lose access") await role(first, false, "editor");
+		}
+	});
+}
+
+it("live visits reject closed-page tickets and read new results on return, independent of the other page", async () => {
 	const holds = server.host.references(BoardKind.contract);
-	const primary = await server.client(ann, context);
+	const mobile = await server.client(ann, context);
 	await onBoard(async (ref, ctx) => {
 		const binding = await enableVisits(ref, ctx);
-		const { ticket, follower, waiting } = await onBoard(async (peer, call) => {
-			const owner = await visit(peer, call, binding);
-			const follower = await visit(ref, ctx, binding);
-			assert.ok(follower.following);
-			const first = listening(follower);
-			assert.ok(await follower.current());
-			const snapshot = await owner.refresh();
-			assert.deepEqual(await first.result(), { snapshot, serverNow: start, nextAt: start + 60_000 });
-			const waiting = listening(follower);
-			assert.ok(await follower.current());
-			return { ticket: owner.ticket, follower, waiting };
-		}, primary);
+		const desktop = await visit(ref, ctx, binding);
+		const ticket = await onBoard(async (peer, call) => {
+			const phone = await visit(peer, call, binding);
+			checkCycle(await phone.refresh(), start, 0);
+			return phone.ticket;
+		}, mobile);
 		await until(
 			holds,
 			(rows) => rows.filter((r) => r.params.thing === board && r.principal?.kind === "person").length === 1,
-			within("primary board hold released", ctx),
+			within("phone releases its hold", ctx),
 		);
-		assert.deepEqual(await waiting.result(), { snapshot: null, serverNow: start, nextAt: start + 60_000 });
+		checkCycle(await desktop.refresh(), start, 1);
 		await onBoard(async (peer, call) => {
 			assert.equal(await peer.dashboardCurrent!(ticket, call), false);
 			await assert.rejects(peer.refreshDashboard!(ticket, call));
-			const replacement = await visit(peer, call, binding);
-			assert.ok(replacement.following);
-			assert.notEqual(replacement.ticket.id, ticket.id);
-			const next = listening(replacement);
-			assert.ok(await replacement.current());
-			await setTime(start + 60_000);
-			const snapshot = await follower.refresh();
-			checkCycle(snapshot, start + 60_000, 1);
-			assert.deepEqual(await next.result(), { snapshot, serverNow: start + 60_000, nextAt: start + 120_000 });
-		}, primary);
+			const fresh = await visit(peer, call, binding);
+			assert.notEqual(fresh.ticket.id, ticket.id);
+			checkCycle(await fresh.refresh(), start, 2);
+		}, mobile);
 	});
+	assert.deepEqual([left.calls.length, right.calls.length], [3, 3]);
 });
 
 // This case closes the shared harness. Keep it last: only the data directory survives the restart.

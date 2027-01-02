@@ -434,9 +434,8 @@ export const BoardKindV8 = BoardKindV7.evolve((e) =>
 		}),
 );
 
-// Each device keeps its own private receipt. A null snapshot signals promotion,
-// not an empty result. Both times use the server clock so a skewed device
-// can wait the remaining interval before refreshing.
+// Keep the published v9 wire shape for older pages. Visits now always return
+// following: false, so even those pages use their own refresh timer.
 export const BoardKind = BoardKindV8.evolve((e) =>
 	e
 		.addMembers({

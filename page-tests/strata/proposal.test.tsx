@@ -300,9 +300,6 @@ async function fixture(mode: Mode = "home") {
 			};
 		},
 		approveDashboard: async () => assert.fail("manual approval cannot start a live visit"),
-		// Mask the newer RPCs inherited from the real session hold for pre-v9 clients.
-		approveDashboardVisit: undefined,
-		followDashboard: undefined,
 		approveDashboardAuto: async ({ plan }) => {
 			state.events.push("approve");
 			assert.ok(state.enabled);
@@ -405,6 +402,7 @@ it("opens the proposed dashboard at project home and plots both series after one
 	assert.deepEqual(state.checked, [source.id]);
 	assert.ok(document.body.textContent!.includes(source.name));
 	assert.ok(document.body.textContent!.includes(tool.name));
+	assert.ok(page.screen.getByText(/Each visible screen runs its own 2 queries immediately and every 60 seconds/));
 	assert.equal(document.querySelectorAll(plot).length, 0);
 	assert.equal(document.querySelectorAll("[data-strata-panel][data-strata-waiting]").length, 2);
 	await page.user.click(button);
@@ -561,6 +559,11 @@ it("keeps a deep link on its capture until the dashboard is opened", async () =>
 	await ready(page);
 	page.setLanguage("de");
 	await page.screen.findByRole("button", { name: "Live-Dashboard aktivieren" });
+	assert.ok(
+		page.screen.getByText(
+			/Jeder sichtbare Bildschirm führt unabhängig von den anderen sofort und alle 60 Sekunden 2 Abfragen aus/,
+		),
+	);
 	await page.user.click(await page.screen.findByText("Einstellungen", { selector: "summary" }));
 	await press(page, "Vorschlag verwerfen");
 	await waitFor(() => assert.deepEqual(state.dismissed, [proposal.id]));

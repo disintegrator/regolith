@@ -38,7 +38,7 @@ export function LiveBoard(props: Props) {
 		online,
 		enabled ? saved : undefined,
 	);
-	const { phase, plan, result, issue, range, waiting } = state;
+	const { phase, plan, result, issue, range } = state;
 	// Keep an explicitly started connection just until the live visit has its own hold.
 	useEffect(() => {
 		if (enabled && (phase === "reading" || phase === "live" || issue)) release();
@@ -48,12 +48,12 @@ export function LiveBoard(props: Props) {
 	const window = dashboardWindow(minutes, range?.to ?? clock.now());
 	const expanded = useMemo(() => example(binding, now), [binding, now]);
 	const active = enabled && (phase === "live" || phase === "reading" || phase === "preparing");
-	const busy = pending || status === "checking" || (active && !waiting) || phase === "reading";
+	const busy = pending || status === "checking" || active || phase === "reading";
 	const label =
 		enabled || range
 			? phase === "reading" && result
 				? "updating"
-				: (waiting ?? phase ?? "paused")
+				: (phase ?? "paused")
 			: status === "checking"
 				? "checkingAccess"
 				: "off";
@@ -88,7 +88,7 @@ export function LiveBoard(props: Props) {
 							<bdi>{recipe.title}</bdi>
 						</h2>
 						<div className={styles.status}>
-							<strong role="status" data-active={(phase === "live" && !waiting) || undefined}>
+							<strong role="status" data-active={phase === "live" || undefined}>
 								{t(label)}
 							</strong>
 							<span>
@@ -116,7 +116,6 @@ export function LiveBoard(props: Props) {
 							)}
 						</div>
 					</div>
-					{waiting === "following" && <p className={styles.hint}>{t("followingHelp")}</p>}
 					<details className={styles.settings} onToggle={(event) => showSettings(event.currentTarget.open)}>
 						<summary>{t("settings")}</summary>
 						{settings && (

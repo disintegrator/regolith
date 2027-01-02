@@ -11,9 +11,10 @@ import {
 	type PiRoamPrincipal,
 	type ThingId,
 } from "@earendil-works/pi-roam/v1";
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import { RoamContext, fromRoam, refusal, type RoamError } from "../../../shared/roam.ts";
 import type { BoardId, DashboardPlan, DashboardResult, DashboardRange } from "../contract.ts";
@@ -51,11 +52,6 @@ export class DashboardAccess extends Context.Service<
 		remove: Effect.Effect<null, RoamError>;
 	}
 >()("regolith.strata/DashboardAccess") {}
-// A wake-up belongs to one outstanding call only. No grant stores a snapshot.
-type Notice = DashboardResult | "promote" | "stop";
-interface Listener {
-	wake?: (notice: Notice) => void;
-}
 interface Grant {
 	person: string;
 	tab: string;
@@ -64,14 +60,10 @@ interface Grant {
 	plan: DashboardPlan;
 	binding: DashboardBinding;
 	automatic: boolean;
-	// Active automatic grants point at the same primary (including itself).
-	// A successor still follows until its own RPC acknowledges promotion.
-	primary?: Grant;
-	following?: boolean;
-	listener?: Listener;
 	historicalTo?: DashboardResult["window"]["to"];
 	state: "prepared" | "approved" | "paused";
-	busy: boolean;
+	// At most one RPC (queued or running) per grant. Never contains results.
+	busy?: Deferred.Deferred<never, RoamError>;
 	remaining: number;
 	nextAt: number;
 	deadline: number;
@@ -112,14 +104,16 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 	const grants = new Map<string, Grant>();
 	const proposals = serveProposals(clock);
 	const { boxes, page } = serveInbox(host, () => {
-		for (const g of grants.values()) if (!present(g)) destroy(g, workerPresent(g));
+		for (const g of grants.values()) if (!present(g)) destroy(g);
 	});
-	function workerPresent(g: Grant) {
-		const { plan, box } = g;
-		return boxes.get(plan.session) === box && box.live() && g.selected.every((s) => box.sources.includes(s));
-	}
 	function present(g: Grant) {
-		return workerPresent(g) && page(g.plan.board, g.plan.session, g.person, g.tab);
+		const { plan, box } = g;
+		return (
+			boxes.get(plan.session) === box &&
+			box.live() &&
+			g.selected.every((s) => box.sources.includes(s)) &&
+			page(plan.board, plan.session, g.person, g.tab)
+		);
 	}
 	function end(g: Grant) {
 		const { box } = g;
@@ -128,52 +122,23 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 		delete box.cycle;
 		if (box.live()) box.pending.set(null);
 	}
-	function notify(g: Grant, notice: Notice) {
-		const listener = g.listener;
-		if (!listener?.wake) return;
-		const wake = listener.wake;
-		delete listener.wake;
-		wake(notice);
-	}
-	function detach(g: Grant, transfer: boolean) {
-		const primary = g.primary;
-		delete g.primary;
-		notify(g, "stop");
-		if (primary !== g) return;
-		// Reserve exactly one successor synchronously. It cannot read until
-		// follow() has rechecked its own permissions and returned the handoff.
-		const peers = Array.from(grants.values()).filter((peer) => peer.primary === g);
-		const eligible = (peer: Grant) => peer.remaining > 0 && performance.now() < peer.deadline && present(peer);
-		const next = transfer && (peers.find((peer) => peer.listener?.wake && eligible(peer)) ?? peers.find(eligible));
-		for (const peer of peers) {
-			if (next) peer.primary = next;
-			else destroy(peer);
-		}
-		if (next) notify(next, "promote");
-	}
-	function destroy(g: Grant, transfer = false) {
+	function destroy(g: Grant) {
 		if (!grants.delete(g.plan.id)) return;
 		clearTimeout(g.timer);
+		if (g.busy) Deferred.doneUnsafe(g.busy, Effect.fail(unavailable()));
 		end(g);
-		detach(g, transfer);
 	}
 	// A suspended machine may return with the wall clock past the deadline before
 	// its teardown timers run. An old visit cannot reserve a slot in the meantime.
-	function prune(now: number, scope: Pick<DashboardPlan, "base" | "board" | "home">, visit?: Grant) {
+	function prune(now: number, scope: Pick<DashboardPlan, "base" | "board" | "home">) {
 		for (const g of grants.values()) {
-			// Status and panel checks only need to maintain their own group.
-			if (visit && (visit.person !== g.person || scope.board !== g.plan.board)) continue;
 			if (
-				!workerPresent(g) ||
+				now >= g.plan.expiresAt ||
+				performance.now() >= g.deadline ||
+				!present(g) ||
 				(g.plan.board === scope.board && (g.plan.base !== scope.base || g.plan.home !== scope.home))
 			)
 				destroy(g);
-			else if (
-				now >= g.plan.expiresAt ||
-				performance.now() >= g.deadline ||
-				!page(g.plan.board, g.plan.session, g.person, g.tab)
-			)
-				destroy(g, true);
 		}
 	}
 	function invalidate(board: BoardId, person?: string) {
@@ -487,7 +452,7 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 	function expire(id: string, lifetime: number) {
 		return setTimeout(() => {
 			const grant = grants.get(id);
-			if (grant) destroy(grant, true);
+			if (grant) destroy(grant);
 		}, lifetime).unref();
 	}
 	// Registration edits still fail closed on conflict. Simultaneous prepares and
@@ -550,7 +515,6 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 					automatic: false,
 					...(range ? { historicalTo: window.to } : {}),
 					state: range ? "approved" : "prepared",
-					busy: false,
 					nextAt: now,
 					remaining: recipe.refresh === 0 ? 1 : 3600 / recipe.refresh,
 					deadline: performance.now() + lifetime,
@@ -574,7 +538,6 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 		const { plan } = g;
 		if (automatic && !(yield* preference(plan.base, g.binding, plan.home))) return yield* unavailable();
 		const { details, now } = yield* inspect({ base: plan.base, binding: g.binding });
-		if (g.primary) prune(now, details, g);
 		if (
 			grants.get(plan.id) !== g ||
 			!present(g) ||
@@ -594,18 +557,7 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 		},
 		Effect.orElseSucceed(() => false),
 	);
-	function sameVisit(g: Grant, primary: Grant) {
-		return (
-			g.box === primary.box &&
-			g.plan.session === primary.plan.session &&
-			g.plan.base === primary.plan.base &&
-			g.plan.home === primary.plan.home &&
-			isDeepStrictEqual(g.binding, primary.binding) &&
-			isDeepStrictEqual(g.plan.bindings, primary.plan.bindings)
-		);
-	}
-	const approve = Effect.fnUntraced(function* (plan: DashboardPlan, mode: "manual" | "exclusive" | "visit") {
-		const automatic = mode !== "manual";
+	const approve = Effect.fnUntraced(function* (plan: DashboardPlan, automatic = false) {
 		const g = yield* lookup(plan.id);
 		if (g.state !== "prepared") return yield* unavailable();
 		if (!isDeepStrictEqual(g.plan, plan)) {
@@ -615,137 +567,101 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 		const now = yield* verify(g, automatic).pipe(Effect.tapError(() => Effect.sync(() => destroy(g))));
 		prune(now, plan);
 		if (grants.get(plan.id) !== g || g.state !== "prepared") return yield* unavailable();
-		if (automatic) {
-			const leader = Array.from(grants.values()).find(
-				(other) => other.primary === other && other.person === g.person && other.plan.board === plan.board,
-			);
-			if (leader && (mode !== "visit" || !sameVisit(g, leader))) {
-				destroy(g);
-				return yield* unavailable();
-			}
-			g.primary = leader ?? g;
-			g.following = !!leader;
-			if (leader) {
-				g.nextAt = leader.nextAt;
-				if (leader.box.cycle?.plan === leader.plan) g.remaining--;
-			}
-		}
 		g.automatic = automatic;
 		g.state = "approved";
-		return { id: plan.id, following: !!g.following };
+		return { id: plan.id };
 	});
-	const follow = Effect.fnUntraced(function* (id: string) {
-		const g = yield* lookup(id);
-		if (!g.following || !g.primary || g.listener || g.state !== "approved") return yield* unavailable();
-		// Subscribe before the asynchronous permission check so a fast cycle
-		// cannot pass a waiting device. Only this call holds the promise, and
-		// its payload never leaves the server without a fresh delivery check.
-		const promoted = g.primary === g;
-		const signal = Promise.withResolvers<Notice>();
-		g.listener = { wake: signal.resolve };
-		return yield* Effect.gen(function* () {
-			let serverNow = epochOf(yield* verify(g));
-			if (!g.primary || g.state !== "approved") return yield* unavailable();
-			if (!promoted) {
-				const notice = yield* Effect.promise(() => signal.promise);
-				if (notice === "stop") return yield* unavailable();
-				serverNow = epochOf(yield* verify(g));
-				if (!g.primary || g.state !== "approved") return yield* unavailable();
-				if (notice !== "promote") return { snapshot: notice, nextAt: epochOf(g.nextAt), serverNow };
-			}
-			if (g.primary !== g) return yield* unavailable();
-			g.following = false;
-			return { snapshot: null, nextAt: epochOf(g.nextAt), serverNow };
-		}).pipe(
-			Effect.onError((cause) =>
-				Effect.sync(() => {
-					if (g.state !== "paused") destroy(g, Cause.hasInterruptsOnly(cause));
-				}),
-			),
-			Effect.ensuring(
-				Effect.sync(() => {
-					delete g.listener;
-				}),
-			),
+	const approveAuto = (plan: DashboardPlan) => arrival(exclusive(approve(plan, true)));
+	// A worker has only one pending nonce. Serialize requests, not grants:
+	// every automatic visit keeps its own caller, cancellation, budget and
+	// clock. Never reuse another tab's validation closure or returned values.
+	const slots = new WeakMap<Inbox, Semaphore.Semaphore>();
+	function slot(box: Inbox) {
+		let gate = slots.get(box);
+		if (!gate) {
+			gate = Semaphore.makeUnsafe(1);
+			slots.set(box, gate);
+		}
+		return gate;
+	}
+	const dispatch = Effect.fnUntraced(function* (g: Grant, deadline: number) {
+		const owner = yield* OnceAccess;
+		const session = yield* McpSession;
+		const access = yield* DashboardAccess;
+		const check = verify(g).pipe(
+			Effect.provideService(OnceAccess, owner),
+			Effect.provideService(McpSession, session),
+			Effect.provideService(DashboardAccess, access),
+			Effect.tapError(() => Effect.sync(() => destroy(g))),
 		);
+		const start = yield* check;
+		if (g.historicalTo !== undefined && !dashboardRangeEnd(g.historicalTo, start)) return yield* unavailable();
+		const window = yield* resolve({ ...g.binding, recipe: g.plan.recipe }, g.historicalTo ?? start);
+		const { box, plan } = g;
+		if (
+			grants.get(plan.id) !== g ||
+			box.cycle ||
+			box.pending.value !== null ||
+			g.state !== "approved" ||
+			start < g.nextAt ||
+			!present(g) ||
+			performance.now() >= deadline
+		)
+			return yield* unavailable();
+		g.remaining--;
+		g.nextAt = start + plan.recipe.refresh * 1000;
+		const cycle: Cycle = {
+			id: randomUUID(),
+			plan,
+			window,
+			...(g.historicalTo === undefined ? {} : { historicalTo: g.historicalTo }),
+			deadline,
+			next: -1,
+			check,
+			answer: Promise.withResolvers(),
+		};
+		box.cycle = cycle;
+		box.pending.set(cycle.id);
+		const panels = yield* Effect.promise(() => cycle.answer.promise);
+		if (!panels) return yield* unavailable();
+		const delivered = yield* check;
+		if (box.cycle !== cycle || performance.now() >= deadline || g.state !== "approved" || !present(g))
+			return yield* unavailable();
+		const valid = Array.isArray(panels) && projected(plan, window, panels);
+		if (!valid || !panels.some((p) => p.series.some((s) => s.samples.some((sample) => sample.value !== null)))) {
+			const key =
+				panels === "tool" ? "dashboardTool" : panels === "empty" || valid ? "dashboardEmpty" : "dashboardReply";
+			return yield* refusal("strata: dashboard refresh failed", { message: messages.message(key) });
+		}
+		return { createdAt: epochOf(delivered), window, panels };
 	});
 	const refresh = Effect.fnUntraced(function* (id: string) {
 		const g = yield* lookup(id);
 		const now = yield* clock;
-		if (g.following || g.busy || g.state !== "approved" || g.remaining <= 0 || now < g.nextAt)
+		if (grants.get(id) !== g || g.busy || g.state !== "approved" || g.remaining <= 0 || now < g.nextAt)
 			return yield* unavailable();
-		g.busy = true;
-		const deadline = performance.now() + timeoutMs;
-		return yield* Effect.gen(function* () {
-			const owner = yield* OnceAccess;
-			const session = yield* McpSession;
-			const access = yield* DashboardAccess;
-			const check = verify(g).pipe(
-				Effect.provideService(OnceAccess, owner),
-				Effect.provideService(McpSession, session),
-				Effect.provideService(DashboardAccess, access),
-				Effect.tapError(() => Effect.sync(() => destroy(g))),
-			);
-			const start = yield* check;
-			if (g.historicalTo !== undefined && !dashboardRangeEnd(g.historicalTo, start)) return yield* unavailable();
-			const window = yield* resolve({ ...g.binding, recipe: g.plan.recipe }, g.historicalTo ?? start);
-			const { box, plan } = g;
-			if (
-				grants.get(plan.id) !== g ||
-				box.cycle ||
-				box.pending.value !== null ||
-				g.state !== "approved" ||
-				start < g.nextAt ||
-				!present(g) ||
-				performance.now() >= deadline
-			)
-				return yield* unavailable();
-			g.remaining--;
-			g.nextAt = start + plan.recipe.refresh * 1000;
-			if (g.primary === g)
-				for (const peer of grants.values()) {
-					if (peer === g || peer.primary !== g) continue;
-					// A late join can consume its first slot mid-cycle. The last paid
-					// delivery is valid, but a successor's later dispatch is not.
-					if (peer.remaining <= 0) {
-						destroy(peer);
-						continue;
-					}
-					peer.nextAt = g.nextAt;
-					peer.remaining--;
-				}
-			const cycle: Cycle = {
-				id: randomUUID(),
-				plan,
-				window,
-				...(g.historicalTo === undefined ? {} : { historicalTo: g.historicalTo }),
-				deadline,
-				next: -1,
-				check,
-				answer: Promise.withResolvers(),
-			};
-			box.cycle = cycle;
-			box.pending.set(cycle.id);
-			const panels = yield* Effect.promise(() => cycle.answer.promise);
-			if (!panels) return yield* unavailable();
-			const delivered = yield* check;
-			if (box.cycle !== cycle || performance.now() >= deadline || g.state !== "approved" || !present(g))
-				return yield* unavailable();
-			const valid = Array.isArray(panels) && projected(plan, window, panels);
-			if (!valid || !panels.some((p) => p.series.some((s) => s.samples.some((sample) => sample.value !== null)))) {
-				const key =
-					panels === "tool" ? "dashboardTool" : panels === "empty" || valid ? "dashboardEmpty" : "dashboardReply";
-				return yield* refusal("strata: dashboard refresh failed", { message: messages.message(key) });
-			}
-			end(g);
-			g.busy = false;
-			const snapshot = { createdAt: epochOf(delivered), window, panels };
-			if (g.primary === g)
-				for (const peer of grants.values()) if (peer !== g && peer.primary === g) notify(peer, snapshot);
-			return snapshot;
-		}).pipe(
+		const gate = slot(g.box);
+		const stop = Deferred.makeUnsafe<never, RoamError>();
+		g.busy = stop;
+		// Include the wait in the original deadline. Recheck the grant and derive
+		// the UTC window only once our turn starts. Withdraw this nonce before
+		// releasing the permit on success, source failure, cancellation or timeout.
+		const read = dispatch(g, performance.now() + timeoutMs).pipe(Effect.ensuring(Effect.sync(() => end(g))));
+		const request = g.automatic
+			? gate.withPermit(read)
+			: gate
+					.withPermitsIfAvailable(1)(read)
+					.pipe(
+						Effect.flatMap(Option.match({ onNone: () => Effect.fail(unavailable()), onSome: Effect.succeed })),
+					);
+		return yield* Effect.raceFirst(request, Deferred.await(stop)).pipe(
 			Effect.timeoutOrElse({ duration: timeoutMs, orElse: unavailable }),
-			Effect.onError((cause) => Effect.sync(() => destroy(g, Cause.hasInterruptsOnly(cause)))),
+			Effect.onError(() => Effect.sync(() => destroy(g))),
+			Effect.ensuring(
+				Effect.sync(() => {
+					delete g.busy;
+				}),
+			),
 		);
 	});
 	const range = Effect.fnUntraced(function* (input: DashboardRange) {
@@ -756,15 +672,12 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 	});
 	const pause = Effect.fnUntraced(function* (id: string) {
 		const g = yield* lookup(id);
-		if (g.busy || g.state !== "approved") destroy(g, true);
-		else {
-			g.state = "paused";
-			detach(g, true);
-		}
+		if (g.busy || g.state !== "approved") destroy(g);
+		else g.state = "paused";
 		return null;
 	});
 	const revoke = Effect.fnUntraced(function* (id: string) {
-		destroy(yield* lookup(id), true);
+		destroy(yield* lookup(id));
 		return null;
 	});
 	return {
@@ -777,11 +690,11 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 		load,
 		prepare: (input: Registration) => arrival(prepare(input)),
 		current,
-		approve: (plan: DashboardPlan) => approve(plan, "manual").pipe(Effect.map(({ id }) => ({ id }))),
-		approveAuto: (plan: DashboardPlan) =>
-			exclusive(approve(plan, "exclusive")).pipe(Effect.map(({ id }) => ({ id }))),
-		approveVisit: (plan: DashboardPlan) => arrival(exclusive(approve(plan, "visit"))),
-		follow,
+		approve,
+		approveAuto,
+		// Preserve the v9 wire shape, but no visit waits on a peer.
+		approveVisit: (plan: DashboardPlan) => approveAuto(plan).pipe(Effect.map(({ id }) => ({ id, following: false }))),
+		follow: (_id: string) => Effect.fail(unavailable()),
 		auto,
 		setAuto,
 		hold,

@@ -2,7 +2,7 @@
 
 ### Changed
 
-- Watch a live dashboard from multiple devices on the same account. Each screen checks access independently and receives the next automatic refresh without running duplicate queries.
+- Open a live dashboard on multiple devices. Each visible screen requests its own readings immediately and refreshes independently, so additional screens can increase source queries.
 - Reuse time columns across linked selections and zooms on large investigations. Short dashboard series stay in JavaScript and skip unnecessary gap allocations.
 
 ### Added

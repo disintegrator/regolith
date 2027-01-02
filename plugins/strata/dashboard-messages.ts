@@ -24,11 +24,11 @@ export const dashboardMessages = strataPlugin.messages(
 			retry: "Retry",
 			advancedOnly: "Use Advanced dashboard setup in Settings for manual runs or to register a custom tool.",
 			enableNote: (calls: number, seconds: number) =>
-				`Enable to trust the listed tools for read-only use, save privately and run ${calls} ${calls === 1 ? "query" : "queries"} every ${seconds} seconds while visible, including on future visits.`,
+				`Enable to trust the listed tools for read-only use and save this dashboard privately. Each visible screen runs its own ${calls === 1 ? "query" : `${calls} queries`} immediately and every ${seconds} seconds, including on future visits. Hidden screens send no queries.`,
 			remembered:
 				"This permission applies only to these saved sources, queries, filters and refresh settings. Visits renew hourly while visible until you disable live access. Hiding the dashboard discards the results.",
 			pauseNote:
-				"Pause on this screen to inspect the current readings. Disable live access to prevent automatic refresh on future visits.",
+				"Pause on this screen to inspect the current readings. Disable live access to stop automatic refresh on all screens.",
 			enableFailed:
 				"Dashboard saved, but live access wasn’t confirmed. No query was sent. Check access before trying again.",
 			disableFailed:
@@ -99,10 +99,6 @@ export const dashboardMessages = strataPlugin.messages(
 			toolVersion: "Tool fingerprint",
 			policy: "Refresh policy",
 			manual: "Manual · one run",
-			following: "Live on another screen · Waiting for next update",
-			waiting: "Waiting for next update",
-			followingHelp:
-				"This screen will show the next refresh without extra source requests. Allow one refresh interval plus the time to read the sources.",
 			live: "Live",
 			paused: "Paused",
 			history: "Snapshot",
@@ -166,11 +162,11 @@ export const dashboardMessages = strataPlugin.messages(
 			advancedOnly:
 				"Für manuelle Abfragen oder eigene Werkzeuge öffne die erweiterte Dashboard-Einrichtung in den Einstellungen.",
 			enableNote: (calls: number, seconds: number) =>
-				`Mit der Aktivierung vertraust du den gezeigten Werkzeugen für reinen Lesezugriff und speicherst das Dashboard privat. Solange es sichtbar ist, laufen alle ${seconds} Sekunden ${calls} ${calls === 1 ? "Abfrage" : "Abfragen"}, auch bei künftigen Besuchen.`,
+				`Mit der Aktivierung vertraust du den gezeigten Werkzeugen für reinen Lesezugriff und speicherst das Dashboard privat. Jeder sichtbare Bildschirm führt unabhängig von den anderen sofort und alle ${seconds} Sekunden ${calls === 1 ? "eine Abfrage" : `${calls} Abfragen`} aus, auch bei künftigen Besuchen. Ausgeblendete Bildschirme senden keine Abfragen.`,
 			remembered:
 				"Die Freigabe gilt nur für diese gespeicherten Quellen, Abfragen, Filter und Intervalle. Bei sichtbarem Dashboard wird der Zugriff stündlich erneuert, bis du ihn deaktivierst. Beim Ausblenden werden die Ergebnisse verworfen.",
 			pauseNote:
-				"Pausiere auf diesem Bildschirm, um die aktuellen Werte zu prüfen. Deaktiviere den Live-Zugriff, um die automatische Aktualisierung bei künftigen Besuchen zu verhindern.",
+				"Pausiere auf diesem Bildschirm, um die aktuellen Werte zu prüfen. Deaktiviere den Live-Zugriff, um die automatische Aktualisierung auf allen Bildschirmen zu stoppen.",
 			enableFailed:
 				"Dashboard gespeichert, Live-Zugriff aber nicht bestätigt. Keine Abfrage gesendet. Prüfe die Berechtigung vor einem erneuten Versuch.",
 			disableFailed:
@@ -246,10 +242,6 @@ export const dashboardMessages = strataPlugin.messages(
 			toolVersion: "Fingerabdruck des Werkzeugs",
 			policy: "Aktualisierung",
 			manual: "Manuell · einmalig",
-			following: "Live auf einem anderen Bildschirm · Warte auf die nächste Aktualisierung",
-			waiting: "Warte auf die nächste Aktualisierung",
-			followingHelp:
-				"Dieser Bildschirm zeigt die nächste Aktualisierung ohne zusätzliche Abfragen an. Das kann ein Aktualisierungsintervall plus die Lesezeit der Quellen dauern.",
 			live: "Live",
 			paused: "Pausiert",
 			history: "Momentaufnahme",

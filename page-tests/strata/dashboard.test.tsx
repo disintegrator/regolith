@@ -1,14 +1,298 @@
 // roam-test: server page-tests/strata/server.ts
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import type { ComponentPage } from "@earendil-works/pi-roam/v1/testing/component";
-import { fireEvent, waitFor } from "@testing-library/dom";
-import type { DashboardPlan, DashboardResult } from "../../plugins/strata/contract.ts";
-import type { DashboardPresentation, DashboardRecipe } from "../../plugins/strata/source/dashboard-recipe.ts";
-import { fixture, press, servers } from "./dashboard-fixture.tsx";
+import { epochOf, sessionOf, type SessionId } from "@earendil-works/pi-roam/v1";
+import { Mentions } from "@earendil-works/pi-roam/v1/mentions";
+import { AgentConversation, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { componentPage, type ComponentPage } from "@earendil-works/pi-roam/v1/testing/component";
+import { useThing } from "@earendil-works/pi-roam/v1/web";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
+import { useState } from "react";
+import { BOARD_READ } from "../../plugins/strata/board-view.tsx";
+import { type BoardId, BoardKind, type DashboardPlan, type DashboardResult } from "../../plugins/strata/contract.ts";
+import {
+	Dashboard,
+	DashboardEntry,
+	type DashboardCalls,
+	type DashboardClock,
+} from "../../plugins/strata/dashboard-view.tsx";
+import { strataPlugin } from "../../plugins/strata/plugin.ts";
+import type {
+	DashboardBinding,
+	DashboardPresentation,
+	DashboardRecipe,
+} from "../../plugins/strata/source/dashboard-recipe.ts";
+import facet from "../../plugins/strata/web.tsx";
 
+const facets = [{ name: strataPlugin.name, facet }];
+const press = async (page: ComponentPage, name: string) =>
+	page.user.click(await page.screen.findByRole("button", { name }));
 const disabled = (button: Element) =>
 	button.hasAttribute("disabled") || button.getAttribute("aria-disabled") === "true";
+const servers = [
+	{ id: "fixture-east", name: "East fixture", tool: "read_metrics", alias: "east" },
+	{ id: "fixture-west", name: "West fixture", tool: "get_counts", alias: "west" },
+];
+function recipe(refresh: DashboardRecipe["refresh"]): DashboardRecipe {
+	return {
+		version: 1,
+		title: "Two skies",
+		minutes: 15,
+		refresh,
+		filters: [],
+		panels: servers.map(({ alias }) => ({
+			id: `samples-${alias}`,
+			title: `Samples ${alias}`,
+			group: "Weather",
+			source: alias,
+			display: "line",
+			unit: "count",
+			aggregation: "sum",
+			query: {
+				kind: "json",
+				args: JSON.stringify({ start: "${from}", end: "${to}" }),
+				rows: "points",
+				time: "stamp",
+				value: "amount",
+				timestamp: "ms",
+			},
+		})),
+	};
+}
+
+// Advance just the dashboard scheduler, not browser events, layout or Pi's runtime.
+function scheduler() {
+	let time = Date.UTC(2026, 0, 1, 12);
+	const timers = new Set<{ at: number; run: () => void }>();
+	const clock: DashboardClock = {
+		now: () => time,
+		schedule(run, ms) {
+			const pending = { at: time + ms, run };
+			timers.add(pending);
+			return () => timers.delete(pending);
+		},
+	};
+	return {
+		clock,
+		advance(ms: number) {
+			time += ms;
+			const due = [...timers].filter((timer) => timer.at <= time).sort((a, b) => a.at - b.at);
+			for (const pending of due) if (timers.delete(pending)) pending.run();
+		},
+	};
+}
+
+function Local({
+	session,
+	thing,
+	calls,
+	clock,
+	automatic,
+}: {
+	session: SessionId;
+	thing: BoardId;
+	calls: DashboardCalls;
+	clock: DashboardClock;
+	automatic: boolean;
+}) {
+	const [open, setOpen] = useState(false);
+	const board = useThing(BoardKind, session, thing, BOARD_READ);
+	if (board.kind !== "ready") return null;
+	const { can, data } = board.held;
+	const access = can.edit && can.previewOnce;
+	if (!open) return <DashboardEntry open={() => setOpen(true)} />;
+	return (
+		access && (
+			<Dashboard
+				autoRoute={automatic}
+				board={{ workspace: session, thing }}
+				base={data.manifest.revision}
+				access={{ ...access, ...calls }}
+				clock={clock}
+				onBack={() => setOpen(false)}
+			/>
+		)
+	);
+}
+
+// Real inherited session board and web facet. All discovery, private storage and reads stay in memory here.
+async function fixture(refresh: DashboardRecipe["refresh"] = 60, saved = true, automatic = false) {
+	const page = await componentPage({ as: "owner", facets, viewport: { width: 1440, height: 920, phone: false } });
+	const session = sessionOf(
+		await page.things.makeWorkspace({
+			kind: SessionWorkspace.name,
+			workspace: page.team,
+			name: "Local session",
+			input: { model: null, location: null },
+			by: { kind: "person", person: page.person },
+		}),
+	);
+	const thing = await page.make(BoardKind, { name: "Weather board", input: {} });
+	for (const type of [Mentions, AgentConversation]) page.calls.refuseHolds(type, "Dashboard must not wake a worker");
+	const { clock, advance } = scheduler();
+	const binding: DashboardBinding = {
+		session,
+		recipe: recipe(refresh),
+		bindings: servers.map(({ alias, id, tool }) => ({ alias, source: id, tool, fingerprint: `schema-${alias}` })),
+	};
+	function result(minutes = 15, to = epochOf(clock.now())): DashboardResult {
+		const from = epochOf(to - minutes * 60000);
+		return {
+			window: { from, to },
+			createdAt: epochOf(clock.now()),
+			panels: binding.recipe.panels.map(({ id, title, unit, aggregation }, index) => ({
+				id,
+				series: [
+					{
+						id: id + ".0",
+						label: title,
+						unit,
+						aggregation,
+						stepMs: 60000,
+						offsetMs: 0,
+						samples: Array.from({ length: minutes }, (_, i) => ({
+							at: epochOf(from + i * 60000),
+							value: i === 1 ? null : index * 100 + i,
+						})),
+					},
+				],
+			})),
+		};
+	}
+	const state = {
+		presentation: null as DashboardPresentation | null,
+		saved: saved ? binding : (null as DashboardBinding | null),
+		automatic,
+		ranges: [] as { minutes: number; to: number | null }[],
+		rangeLeases: [] as AbortSignal[],
+		rangeSignal: undefined as AbortSignal | undefined,
+		pendingRange: undefined as Promise<void> | undefined,
+		permissions: 0,
+		leases: [] as AbortSignal[],
+		autoApproved: [] as string[],
+		paused: [] as string[],
+		lists: 0,
+		tools: [] as string[],
+		changedTool: "",
+		prepared: [] as DashboardBinding[],
+		approved: [] as DashboardPlan[],
+		reads: [] as string[],
+		revoked: [] as string[],
+		current: true,
+		signal: undefined as AbortSignal | undefined,
+		answer: () => Promise.resolve(result()),
+		prepare: (input: DashboardBinding): Promise<DashboardPlan> =>
+			Promise.resolve({
+				...input,
+				id: `grant-${state.prepared.length}`,
+				board: thing,
+				home: page.team,
+				base: 1,
+				expiresAt: epochOf(clock.now() + 3600000),
+				timeoutMs: 30000,
+				bindings: input.bindings.map((item) => ({
+					...item,
+					name: servers.find((s) => s.id === item.source)!.name,
+					generation: "generation-one",
+				})),
+			}),
+	};
+	// The server may still advertise v9. Never use its shared-refresh protocol.
+	const obsolete = async () => assert.fail("unexpected shared dashboard visit");
+	const v9 = { approveDashboardVisit: obsolete, followDashboard: obsolete };
+	const calls: DashboardCalls = {
+		...v9,
+		dashboardAuto: async () => {
+			state.permissions++;
+			return state.automatic;
+		},
+		holdDashboard: async (input, ctx) => {
+			assert.equal(input.base, 1);
+			const signal = ctx.abortSignal;
+			assert.ok(signal);
+			(input.automatic ? state.leases : state.rangeLeases).push(signal);
+			if (!signal.aborted)
+				await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+			return null;
+		},
+		setDashboardAuto: async ({ enabled }) => {
+			state.automatic = enabled;
+			return null;
+		},
+		approveDashboardAuto: async ({ plan }) => {
+			state.autoApproved.push(plan.id);
+			return { id: plan.id };
+		},
+		readDashboardRange: async ({ base, binding: registered, minutes, to }, ctx) => {
+			assert.equal(base, 1);
+			assert.deepEqual(registered, binding);
+			state.ranges.push({ minutes, to });
+			state.rangeSignal = ctx.abortSignal;
+			const answer = {
+				id: `snapshot-${state.ranges.length}`,
+				snapshot: result(minutes, to ?? epochOf(clock.now())),
+			};
+			await state.pendingRange;
+			return answer;
+		},
+		loadDashboard: async () => structuredClone(state.saved),
+		dashboardPresentation: async () => structuredClone(state.presentation),
+		saveDashboardWithViews: async ({ binding, presentation, trustReadOnly }) => {
+			assert.equal(trustReadOnly, true);
+			state.saved = structuredClone(binding);
+			state.presentation = structuredClone(presentation);
+			return null;
+		},
+		saveDashboard: async ({ binding, trustReadOnly }) => {
+			assert.equal(trustReadOnly, true);
+			state.saved = structuredClone(binding);
+			return null;
+		},
+		removeDashboard: async () => {
+			state.saved = null;
+			return null;
+		},
+		dashboardSources: async () => {
+			state.lists++;
+			return servers.map(({ id, name }) => ({ id, name }));
+		},
+		dashboardTools: async ({ source }) => {
+			state.tools.push(source);
+			return servers
+				.filter((s) => s.id === source)
+				.map(({ alias, tool }) => ({
+					name: tool,
+					fingerprint: state.changedTool === alias ? "schema-changed" : `schema-${alias}`,
+					inputSchema: '{"type":"object","properties":{"start":{"type":"number"},"end":{"type":"number"}}}',
+				}));
+		},
+		prepareDashboard: ({ binding }) => {
+			state.prepared.push(binding);
+			return state.prepare(binding);
+		},
+		approveDashboard: async ({ plan }) => {
+			state.approved.push(plan);
+			return { id: plan.id };
+		},
+		refreshDashboard: ({ id }, ctx) => {
+			state.reads.push(id);
+			state.signal = ctx.abortSignal;
+			return state.answer();
+		},
+		dashboardCurrent: async () => state.current,
+		pauseDashboard: async ({ id }) => {
+			state.paused.push(id);
+			return null;
+		},
+		revokeDashboard: async ({ id }) => {
+			state.revoked.push(id);
+			return null;
+		},
+	};
+	const view = <Local session={session} thing={thing} calls={calls} clock={clock} automatic={automatic} />;
+	page.render(view);
+	return { page, state, advance, binding, result, view };
+}
 
 async function importRecipe(page: ComponentPage, draft: DashboardRecipe & { presentation?: DashboardPresentation }) {
 	await press(page, "Import JSON");
@@ -552,4 +836,64 @@ it("drops late historical replies after returning to live or hiding the dashboar
 	await page.loaded();
 	assert.deepEqual(state.reads, ["grant-1", "grant-2"]);
 	assert.deepEqual(state.revoked, ["grant-1", "snapshot-1", "grant-2", "snapshot-2"]);
+});
+
+it("reads immediately per visible dashboard and isolates refresh, hide and pause on the same board", async () => {
+	const { page, view, state, advance, result } = await fixture(300, true, true);
+	page.render(
+		<div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", height: "100%" }}>
+			<section aria-label="First screen">{view}</section>
+			<section aria-label="Second screen">{view}</section>
+		</div>,
+	);
+	const first = await page.screen.findByRole("region", { name: "First screen" });
+	const second = page.screen.getByRole("region", { name: "Second screen" });
+	const open = async (screen: HTMLElement) =>
+		page.user.click(await within(screen).findByRole("button", { name: "Live dashboard" }));
+	const plotted = async (screen: HTMLElement, value: number) =>
+		waitFor(() =>
+			assert.ok(
+				screen.querySelector<HTMLElement>("[data-strata-plot]")?.ariaValueText?.endsWith(`${value} count`),
+				`${screen.ariaLabel} shows ${value}`,
+			),
+		);
+	// The first screen's second read stalls while the other stays live.
+	const late = Promise.withResolvers<DashboardResult>();
+	state.answer = async () => {
+		if (state.reads.length === 3) return late.promise;
+		const snapshot = result();
+		snapshot.panels[0].series[0].samples[0].value = 700 + state.reads.length;
+		return snapshot;
+	};
+	await open(first);
+	await plotted(first, 701);
+	advance(60000);
+	await open(second);
+	await plotted(second, 702);
+	assert.deepEqual(state.autoApproved, ["grant-1", "grant-2"]);
+	assert.deepEqual(state.reads, state.autoApproved);
+	assert.doesNotMatch(document.body.innerText, /Live on another screen|Waiting for next update/);
+	advance(240000);
+	await waitFor(() => assert.deepEqual(state.reads, ["grant-1", "grant-2", "grant-1"]));
+	const pending = state.signal;
+	advance(60000);
+	await plotted(second, 704);
+	assert.ok(pending && !pending.aborted);
+	first.style.visibility = "hidden";
+	await waitFor(() => assert.ok(pending?.aborted, "only the hidden screen cancels"));
+	late.resolve(result());
+	assert.ok(!state.leases[1].aborted);
+	advance(300000);
+	await plotted(second, 705);
+	assert.ok(!first.querySelector("[data-strata-plot]"));
+	assert.deepEqual(state.revoked, ["grant-1"]);
+	await page.user.click(within(second).getByRole("button", { name: "Pause" }));
+	await waitFor(() => assert.deepEqual(state.paused, ["grant-2"]));
+	first.style.removeProperty("visibility");
+	await plotted(first, 706);
+	advance(300000);
+	await plotted(first, 707);
+	await plotted(second, 705);
+	assert.deepEqual(state.autoApproved, ["grant-1", "grant-2", "grant-3"]);
+	assert.deepEqual(state.reads, ["grant-1", "grant-2", "grant-1", "grant-2", "grant-2", "grant-3", "grant-3"]);
 });
