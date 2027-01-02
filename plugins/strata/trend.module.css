@@ -45,30 +45,36 @@
 	stroke: var(--semantic-color-border-secondary);
 }
 
+.key,
 .curve {
-	stroke: var(--semantic-color-text-link);
+	color: var(--semantic-color-text-link);
+	color: light-dark(
+		oklch(calc(0.52 + var(--series-tone)) 0.15 var(--series-hue)),
+		oklch(calc(0.77 + var(--series-tone)) 0.13 var(--series-hue))
+	);
+}
+.curve {
+	stroke: currentColor;
 	fill: none;
 	stroke-linejoin: round;
 	stroke-linecap: round;
 }
 
-.chart .curve[data-current] {
+.chart .curve[data-highlighted="true"] {
 	stroke-width: var(--semantic-dimension-border-width-medium);
 }
 
 .curve[data-offset] {
-	stroke: var(--semantic-color-text-secondary);
 	stroke-dasharray: 5 4;
 }
 
 .key {
 	display: inline-block;
 	inline-size: var(--semantic-dimension-size-x-small);
-	border-block-start: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-text-link);
+	border-block-start: var(--semantic-dimension-border-width-medium) solid currentColor;
 }
 
 .key[data-offset] {
-	border-block-start-color: var(--semantic-color-text-secondary);
 	border-block-start-style: dashed;
 }
 
@@ -193,41 +199,31 @@
 	stroke-width: var(--semantic-dimension-space-gap-x-small);
 	stroke-dasharray: none;
 }
-.frame[data-display="points"] .curve[data-current] {
+.frame[data-display="points"] .curve[data-highlighted="true"] {
 	stroke-width: var(--semantic-dimension-space-gap-small);
 }
-.curve[data-color="1"] {
-	stroke: var(--semantic-color-text-secondary);
-}
-.key[data-color="1"] {
-	border-block-start-color: var(--semantic-color-text-secondary);
-}
-.curve[data-color="2"] {
-	stroke: var(--semantic-color-text-positive);
-}
-.key[data-color="2"] {
-	border-block-start-color: var(--semantic-color-text-positive);
-}
-.curve[data-color="3"] {
-	stroke: var(--semantic-color-text-primary);
-}
-.key[data-color="3"] {
-	border-block-start-color: var(--semantic-color-text-primary);
+.curve[data-highlighted="false"] {
+	opacity: 0.45;
 }
 .readout {
 	overflow-wrap: anywhere;
 }
 
 @media (forced-colors: active) {
+	.curve[data-highlighted="false"] {
+		opacity: 1;
+	}
+	.curve[data-highlighted="true"] {
+		stroke: Highlight;
+	}
 	.preview {
 		opacity: 1;
 		border: var(--semantic-dimension-border-width-small) solid Highlight;
 		background: none;
 	}
-	.curve[data-color],
+	.curve,
 	.event,
-	.threshold,
-	.curve[data-offset] {
+	.threshold {
 		stroke: CanvasText;
 	}
 	.band,
@@ -255,8 +251,4 @@
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-small);
 	padding-block: var(--semantic-dimension-space-padding-small);
-}
-/* Fade as one group so overlapping lines never obscure the selection. */
-.context {
-	opacity: 0.45;
 }

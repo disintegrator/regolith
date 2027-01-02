@@ -14,6 +14,7 @@ import {
 import type { Scene } from "./board-view.tsx";
 import styles from "./board.module.css";
 import { channels, columns, type Line, measurement, path, ratio, sampleAt, scale, sourceSample } from "./plot.ts";
+import { plotColors } from "./plot-colors.ts";
 import { plotMessages } from "./plot-messages.ts";
 import { Markers } from "./evidence.tsx";
 import { boundedInterval, clock, duration, instant, period, typedInterval } from "./inspection.ts";
@@ -51,9 +52,25 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 			),
 		[blocks, series, panel.series, engine, window, scene.cursor.buffers],
 	);
+	const colors = useMemo(
+		() =>
+			plotColors(lines.map((line) => line.series)).map(({ rank, hue, tone }) => ({
+				"data-color": rank,
+				style: { "--series-hue": hue, "--series-tone": tone } as React.CSSProperties,
+			})),
+		[lines],
+	);
+	const swatch = (i: number) => (
+		<span
+			aria-hidden="true"
+			className={plot.key}
+			{...colors[i]}
+			data-offset={lines[i].series.offsetMs > 0 || undefined}
+		/>
+	);
 	const dense = "series" in scene && lines.length > 8;
 	const group = useId();
-	const selected = dense && focus.panel !== panel.id ? undefined : focus.selection.series;
+	const selected = "series" in scene && focus.panel !== panel.id ? undefined : focus.selection.series;
 	const active = lines.find(({ series }) => series.id === selected) ?? lines.find((line) => line.latest) ?? lines[0];
 	const choose = (id: string) => {
 		scene.hold?.();
@@ -96,7 +113,8 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 			{dense && active ? (
 				<details className={plot.legend} data-strata-display={display}>
 					<summary>
-						{label("series", lines.length)} · <strong>{active.series.label}</strong> ·{" "}
+						{label("series", lines.length)} · {swatch(lines.indexOf(active))}{" "}
+						<strong>{active.series.label}</strong> ·{" "}
 						{label("bucket", active.series.aggregation, duration(active.series.stepMs))}
 					</summary>
 					<div role="radiogroup" aria-label={label("series", lines.length)}>
@@ -108,8 +126,11 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 									checked={series === active.series}
 									data-strata-series={series.id}
 									onChange={() => choose(series.id)}
+									onClick={() => {
+										if (series === active.series && !selected) choose(series.id);
+									}}
 								/>
-								<span aria-hidden="true" className={plot.key} data-color={i % 4} />
+								{swatch(i)}
 								<span>
 									{series.label} ·{" "}
 									{label(
@@ -134,12 +155,7 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 									aria-pressed={line === active}
 									onClick={() => choose(series.id)}
 								>
-									<span
-										aria-hidden="true"
-										className={plot.key}
-										data-color={i % 4}
-										data-offset={series.offsetMs > 0 || undefined}
-									/>
+									{swatch(i)}
 									{series.label}
 								</Button>
 								<span className={styles.secondary}>
@@ -164,7 +180,8 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 			{timeline && active && (
 				<Plot
 					key={`${scene.reveal}/${active.series.id}`}
-					{...{ active, timeline, lines, dense, scene, window, select, display }}
+					{...{ active, timeline, lines, colors, dense, scene, window, select, display }}
+					highlighted={selected === active.series.id}
 					threshold={panel.threshold?.value}
 				/>
 			)}
@@ -212,6 +229,8 @@ type PlotProps = {
 	active: Line;
 	timeline: Line;
 	lines: Line[];
+	colors: { "data-color": number; style: React.CSSProperties }[];
+	highlighted: boolean;
 	dense: boolean;
 	window: Interval;
 	display: "points" | "value" | "line";
@@ -220,7 +239,7 @@ type PlotProps = {
 };
 
 function Plot(props: PlotProps) {
-	const { scene, lines, dense, window, threshold, display, active, select } = props;
+	const { scene, lines, colors, highlighted, window, threshold, display, active, select } = props;
 	const { engine, lights } = scene;
 	// Measure before paint instead of building and discarding a provisional path for every layer.
 	const [width, setWidth] = useState(0);
@@ -257,7 +276,9 @@ function Plot(props: PlotProps) {
 			key={line.series.id}
 			d={paths[i]}
 			className={plot.curve}
-			data-color={i % 4}
+			{...colors[i]}
+			data-strata-series-id={line.series.id}
+			data-highlighted={highlighted ? active === line : undefined}
 			data-offset={line.series.offsetMs > 0 || undefined}
 			data-current={active === line || undefined}
 		/>
@@ -278,9 +299,9 @@ function Plot(props: PlotProps) {
 			{events.map((item) => (
 				<line key={item.id} x1={percent(item.at)} x2={percent(item.at)} y2={100} className={plot.event} />
 			))}
-			{dense ? (
+			{highlighted ? (
 				<>
-					<g className={plot.context}>{lines.map((line, i) => line !== active && curve(line, i))}</g>
+					{lines.map((line, i) => line !== active && curve(line, i))}
 					{curve(active, lines.indexOf(active))}
 				</>
 			) : (

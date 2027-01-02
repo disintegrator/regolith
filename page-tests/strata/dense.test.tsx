@@ -10,10 +10,38 @@ import type { Series } from "../../plugins/strata/model.ts";
 import type { DashboardRecipe } from "../../plugins/strata/source/dashboard-recipe.ts";
 import facet from "../../plugins/strata/web.tsx";
 
-it("keeps all 50 curves in view and allows keyboard inspection of a long label on a narrow panel", async () => {
+// Compare the CSS the browser actually resolved, not palette indices. Gamut clipping and rounding
+// can make distinct OKLCH strings the same painted color on an sRGB display.
+function palette(slider: HTMLElement, radios: HTMLElement[], selected?: string) {
+	const canvas = document.createElement("canvas");
+	canvas.width = radios.length;
+	canvas.height = 1;
+	const paint = canvas.getContext("2d");
+	assert.ok(paint);
+	const colors = radios.map((radio, i) => {
+		const id = radio.dataset.strataSeries;
+		const path = slider.querySelector(`path[data-strata-series-id="${id}"]`);
+		const key = radio.closest("label")?.querySelector("span[data-color]");
+		assert.ok(path && path.getAttribute("d") && key, `curve and swatch for ${id}`);
+		const style = getComputedStyle(path);
+		assert.notEqual(style.stroke, "none", id);
+		assert.equal(style.stroke, getComputedStyle(key).borderBlockStartColor, id);
+		if (selected && selected !== id) assert.ok(+style.opacity > 0 && +style.opacity < 1, `dimmed ${id}`);
+		else assert.equal(style.opacity, "1", id);
+		paint.fillStyle = style.stroke;
+		paint.fillRect(i, 0, 1, 1);
+		return style.stroke;
+	});
+	const pixels = paint.getImageData(0, 0, radios.length, 1).data;
+	assert.equal(new Set(new Uint32Array(pixels.buffer)).size, radios.length, "distinct painted colors");
+	return colors;
+}
+
+it("keeps 50 distinct curves and matching legend keys in both themes during narrow-panel keyboard inspection", async () => {
 	const page = await componentPage({
 		facets: [{ name: "regolith.strata", facet }],
 		viewport: { width: 360, height: 800, phone: true },
+		colorScheme: "light",
 	});
 	const recipe: DashboardRecipe = {
 		version: 1,
@@ -77,13 +105,27 @@ it("keeps all 50 curves in view and allows keyboard inspection of a long label o
 	assert.equal(group.scrollWidth, group.clientWidth);
 	const radios = within(group).getAllByRole("radio");
 	assert.equal(radios.length, 50);
+	const light = palette(slider(), radios);
+	const last = () => slider().querySelector('path[data-strata-series-id="s49"]')!;
+	document.documentElement.dataset.colorScheme = "dark";
+	const dark = palette(slider(), radios);
+	const originalWidth = parseFloat(getComputedStyle(last()).strokeWidth);
+	assert.notDeepEqual(dark, light, "theme changes the plotted palette");
 	radios[0].focus();
 	await page.user.keyboard("{ArrowUp}");
 	await waitFor(() => assert.ok(summary.textContent?.includes(series[49].label)));
 	assert.equal(document.activeElement, radios[49]);
 	assert.equal(panel.scrollWidth, panel.clientWidth);
 	assert.equal(slider().querySelectorAll('path:not([d=""])').length, 50);
-	assert.equal(slider().querySelector("svg")?.lastElementChild?.getAttribute("data-current"), "true");
+	assert.ok(slider().querySelector("svg")?.lastElementChild === last());
+	assert.equal(last().getAttribute("data-current"), "true");
+	assert.ok(parseFloat(getComputedStyle(last()).strokeWidth) > originalWidth);
+	assert.deepEqual(palette(slider(), radios, "s49"), dark);
+	const key = summary.querySelector("span[data-color]");
+	assert.ok(key);
+	assert.equal(getComputedStyle(key).borderBlockStartColor, dark[49]);
+	document.documentElement.dataset.colorScheme = "light";
+	assert.deepEqual(palette(slider(), radios, "s49"), light);
 	slider().focus();
 	await page.user.keyboard("{End}");
 	await waitFor(() => assert.match(slider().ariaValueText ?? "", /sample-49-.*63/));
