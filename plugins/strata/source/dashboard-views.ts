@@ -75,9 +75,8 @@ function indexInputs(recipe: Layout, result: DashboardResult, times: DashboardRe
 				line.samples.length > times.length
 			)
 				return null;
-			// Never zip arbitrary rows by ordinal. Build a minute grid, rejecting duplicates and off-grid stamps.
-			const samples: Series["samples"] = times.map((at) => ({ at, value: null }));
-			const seen = new Set<number>();
+			// The grid doubles as the duplicate check. A sample with a null value still occupies its slot.
+			const samples: Series["samples"] = [];
 			for (const sample of line.samples) {
 				const slot = (sample.at - result.window.from) / limits.stepMs;
 				if (
@@ -85,13 +84,15 @@ function indexInputs(recipe: Layout, result: DashboardResult, times: DashboardRe
 					slot < 0 ||
 					slot >= times.length ||
 					times[slot] !== sample.at ||
-					seen.has(slot) ||
+					samples[slot] !== undefined ||
 					(sample.value !== null && !finite(sample.value))
 				)
 					return null;
-				seen.add(slot);
 				samples[slot] = sample;
 			}
+			// Full, distinct, in-range samples cover every minute, even if they arrived out of order.
+			if (line.samples.length < times.length)
+				for (let i = 0; i < times.length; i++) samples[i] ??= { at: times[i]!, value: null };
 			lines.set(line.label, { ...line, samples });
 		}
 		inputs.set(id, { title: spec.title, lines, ungrouped: ungrouped(spec.query) });

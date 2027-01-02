@@ -92,6 +92,24 @@ it("aligns sparse unordered samples by exact minute; gaps, zero denominators and
 	assert.equal(checkValue(DashboardResult, output), undefined);
 });
 
+it("validates every slot in full grids, even if reordered or containing nulls", () => {
+	const cells = Array.from({ length: 60 }, (_, i) => (i === 23 ? null : i));
+	const first = line("A", ...cells);
+	const second = line("A", ...cells);
+	const aligned = () => project(reading([first], [second], 60), view("sum"));
+	const expected = cells.map((value, i) => ({ at: i * 60000, value: value === null ? null : value * 2 }));
+	assert.deepEqual(aligned()!.panels[0]!.series[0]!.samples, expected);
+	first.samples.reverse();
+	assert.deepEqual(aligned()!.panels[0]!.series[0]!.samples, expected);
+	const last = second.samples.at(-1)!;
+	for (const at of [23 * 60000, last.at - 1, 60 * 60000]) {
+		second.samples[59] = { at: epochOf(at), value: 1 };
+		assert.equal(aligned(), null);
+	}
+	second.samples[59] = { ...last, value: NaN };
+	assert.equal(aligned(), null);
+});
+
 it("sums three inputs only where all three supplied the same minute", () => {
 	const result = reading([line("A", 0, 1)], [line("A", 2, 2)]);
 	const third = { ...recipe.panels[0]!, id: "third" };
