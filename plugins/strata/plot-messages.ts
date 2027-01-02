@@ -14,7 +14,9 @@ export const plotMessages = strataPlugin.messages(
 			noRank: "No values to rank in this range.",
 			unsafeMeans: (n: number) => `Skipped ${n} series: the sum exceeds the safe numeric range.`,
 			detailsFor: (panel: string) => `Inspect ${panel}`,
-			series: (n: number) => `Select series (${n})`,
+			series: (n: number) => `${n} series`,
+			multiple: "Toggle multiple series",
+			legendHelp: "Click to isolate, click again to restore all. Shift-click to toggle a series.",
 			bucket: (aggregation: string, step: string) => `${aggregation} every ${step}`,
 			firstPeak: (first: string, peak: string) => `First ${first} → peak ${peak}`,
 			latestValue: (value: string) => `Latest: ${value}`,
@@ -33,7 +35,10 @@ export const plotMessages = strataPlugin.messages(
 			unsafeMeans: (n: number) =>
 				`${n} Zeitreihen übersprungen: Die Summe liegt außerhalb des sicheren Zahlenbereichs.`,
 			detailsFor: (panel: string) => `Untersuchen: ${panel}`,
-			series: (n: number) => `Zeitreihe wählen (${n})`,
+			series: (n: number) => (n === 1 ? "1 Zeitreihe" : `${n} Zeitreihen`),
+			multiple: "Mehrere Zeitreihen umschalten",
+			legendHelp:
+				"Klicken, um eine Zeitreihe einzeln anzuzeigen, erneut klicken für alle. Umschalt-Klick zum Ein- oder Ausblenden.",
 			bucket: (aggregation: string, step: string) => `${aggregation} alle ${step}`,
 			firstPeak: (first: string, peak: string) => `Startwert ${first} → Höchstwert ${peak}`,
 			latestValue: (value: string) => `Letzter Wert: ${value}`,

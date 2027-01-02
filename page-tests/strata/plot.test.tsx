@@ -86,8 +86,10 @@ it("shares the inspector across distinct signals without carrying forward a miss
 	await waitFor(() => assert.match(plots[1].ariaValueText ?? "", /No sample/));
 	const empty = await page.screen.findByRole("button", { name: "absent" });
 	await page.user.click(empty);
-	await page.screen.findByText("absent · No samples in this interval.");
+	await waitFor(() => assert.equal(document.querySelectorAll("[data-strata-plot]").length, 1));
 	assert.equal(empty.getAttribute("aria-pressed"), "true");
+	await page.user.click(empty);
+	await waitFor(() => assert.equal(document.querySelectorAll("[data-strata-plot]").length, 2));
 	const current = document.querySelector<HTMLElement>("[data-strata-plot]");
 	assert.ok(current);
 	assert.match(current.ariaValueText ?? "", /output .* -3 bytes/);

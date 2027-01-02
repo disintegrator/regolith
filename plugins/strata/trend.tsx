@@ -1,6 +1,6 @@
 // Plot, keyboard cursor, editable range and tabular alternative all share the original, unthinned buckets.
 import { Button, Input, Table } from "@earendil-works/elanor-react";
-import { RestartAltIcon, ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { LayersIcon, RestartAltIcon, ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
 import {
 	type KeyboardEvent,
 	type PointerEvent,
@@ -69,22 +69,36 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 	const searchable = all.length > 8 && all.every((line) => line.series.unit === all[0].series.unit);
 	const dataset = blocks ?? series;
 	const summary = useRef<HTMLElement>(null);
-	const [query, setQuery] = useState<{ dataset: typeof dataset; reveal: number; filter: string; mode: SeriesMode }>();
+	const [query, setQuery] = useState<{
+		dataset: typeof dataset;
+		reveal: number;
+		filter: string;
+		mode: SeriesMode;
+		visible?: Set<string>;
+	}>();
 	// A new dataset may reuse every ID. Explicit restores must also reveal their
 	// original selection, whereas a zoom just recomputes the scores.
-	const current = query?.dataset === dataset && query.reveal === scene.reveal && searchable ? query : undefined;
+	const current = query?.dataset === dataset && query.reveal === scene.reveal ? query : undefined;
 	if (query && !current) setQuery(undefined);
 	const filter = current?.filter ?? "";
 	const mode = current?.mode ?? "all";
-	const change = (filter: string, mode: SeriesMode) => {
+	const change = (filter: string, mode: SeriesMode, visible?: Set<string>) => {
 		scene.hold?.();
-		setQuery({ dataset, reveal: scene.reveal, filter, mode });
+		setQuery({ dataset, reveal: scene.reveal, filter, mode, visible });
 	};
 	const {
-		visible: lines,
+		visible: legend,
 		matched,
 		unsafe,
 	} = useMemo(() => seriesView(all, filter, mode, engine), [all, filter, mode, engine]);
+	// The legend retains hidden buttons so they can be added back. A zoom can
+	// replace the entire top five; never leave an empty plot after reranking.
+	const visible = current?.visible;
+	const lines = useMemo(() => {
+		if (!visible) return legend;
+		const subset = legend.filter((line) => visible.has(line.series.id));
+		return subset.length ? subset : legend;
+	}, [legend, visible]);
 	// Keep the original palette even when a different subset wins after zooming.
 	const palette = useMemo(() => {
 		const colors = plotColors(all.map((line) => line.series));
@@ -99,25 +113,33 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 		);
 	}, [all]);
 	const colors = useMemo(() => lines.map((line) => palette.get(line)!), [lines, palette]);
-	const swatch = (i: number) => (
-		<span
-			aria-hidden="true"
-			className={plot.key}
-			{...colors[i]}
-			data-offset={lines[i].series.offsetMs > 0 || undefined}
-		/>
-	);
 	const dense = searchable || ("series" in scene && all.length > (scene.controls ? 2 : 8));
 	const compact = "series" in scene && scene.controls === "compact";
-	const group = useId();
 	const selected = "series" in scene && focus.panel !== panel.id ? undefined : focus.selection.series;
 	const active = lines.find(({ series }) => series.id === selected) ?? lines.find((line) => line.latest) ?? lines[0];
 	const hidden =
 		selected && active?.series.id !== selected ? all.find((line) => line.series.id === selected) : undefined;
-	const choose = (id: string) => {
-		scene.hold?.();
+	const choose = (id: string, toggle: boolean) => {
 		scene.cursor.move();
-		update({ ...focus, panel: panel.id, selection: { ...focus.selection, series: id } });
+		const next = new Set(lines.map((line) => line.series.id));
+		if (toggle) {
+			if (!next.delete(id)) next.add(id);
+		} else {
+			const restore = next.size === 1 && next.has(id);
+			next.clear();
+			if (!restore) next.add(id);
+		}
+		// Clicking the last visible series restores the full legend.
+		const subset = next.size && next.size < legend.length ? next : undefined;
+		change(filter, mode, subset);
+		const series =
+			next.has(id) || legend.length === 1
+				? id
+				: selected && subset?.has(selected)
+					? selected
+					: subset?.values().next().value;
+		const { series: _, ...selection } = focus.selection;
+		update({ ...focus, panel: panel.id, selection: series ? { ...selection, series } : selection });
 	};
 	// An empty selected layer remains selected. Borrow a populated layer's time
 	// axis for navigation only; never substitute its values for the selection.
@@ -139,15 +161,18 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 		<>
 			<div className={styles.between}>
 				<PanelTitle panel={panel} />
-				{display !== "value" && active?.first !== undefined && active.max !== undefined && (
-					<strong className={plot.headline}>
-						{label(
-							"firstPeak",
-							measurement(active.first, active.series.unit),
-							measurement(active.max, active.series.unit),
-						)}
-					</strong>
-				)}
+				{display !== "value" &&
+					(lines.length === 1 || selected === active?.series.id) &&
+					active?.first !== undefined &&
+					active.max !== undefined && (
+						<strong className={plot.headline}>
+							{label(
+								"firstPeak",
+								measurement(active.first, active.series.unit),
+								measurement(active.max, active.series.unit),
+							)}
+						</strong>
+					)}
 				{panel.threshold && (
 					<span className={styles.warning}>
 						{t("threshold", measurement(panel.threshold.value, panel.threshold.unit))}
@@ -182,7 +207,8 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 			{(filter.trim() || mode !== "all") && (
 				<div className={styles.line}>
 					<span role="status">
-						{label("countSeries", lines.length, all.length)} · {label(mode)}
+						{label("countSeries", lines.length, all.length)}
+						{mode !== "all" && ` · ${label(mode)}`}
 						{filter.trim() && (
 							<>
 								{" "}
@@ -203,100 +229,47 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 			)}
 			{hidden && <p className={styles.warning}>{label("hiddenSeries", hidden.series.label)}</p>}
 			{unsafe > 0 && <p className={styles.warning}>{label("unsafeMeans", unsafe)}</p>}
-			{dense ? (
+			{searchable && (
 				<details className={plot.legend} data-strata-display={display}>
 					<summary ref={summary}>
-						{label("series", all.length)}
-						{active && (
-							<>
-								{" "}
-								· {swatch(lines.indexOf(active))} <strong>{active.series.label}</strong> ·{" "}
-								{label("bucket", active.series.aggregation, duration(active.series.stepMs))}
-							</>
-						)}
+						{label("filterSeries")} · {label("series", all.length)}
 					</summary>
-					{searchable && (
-						<div className={plot.filters}>
-							<input
-								type="search"
-								data-sensitive=""
-								autoCapitalize="none"
-								autoCorrect="off"
-								autoComplete="off"
-								spellCheck={false}
-								aria-label={label("filterSeries")}
-								placeholder={label("filterSeries")}
-								value={filter}
-								onChange={(event) => change(event.target.value, mode)}
-							/>
-							<select
-								aria-label={label("showSeries")}
-								value={mode}
-								onChange={(event) => change(filter, event.target.value as SeriesMode)}
-							>
-								{(["all", "peak", "mean"] as const).map((value) => (
-									<option key={value} value={value}>
-										{label(value)}
-									</option>
-								))}
-							</select>
-						</div>
-					)}
-					{active && (
-						<div role="radiogroup" aria-label={label("series", lines.length)}>
-							{lines.map(({ series, latest }, i) => (
-								<label key={series.id}>
-									<input
-										type="radio"
-										name={group}
-										checked={series === active.series}
-										data-strata-series={series.id}
-										onChange={() => choose(series.id)}
-										onClick={() => {
-											if (series === active.series && selected !== series.id) choose(series.id);
-										}}
-									/>
-									{swatch(i)}
-									<span>
-										{series.label} ·{" "}
-										{label(
-											"latestValue",
-											latest?.value == null ? t("missingValue") : measurement(latest.value, series.unit),
-										)}
-									</span>
-								</label>
+					<div className={plot.filters}>
+						<input
+							type="search"
+							data-sensitive=""
+							autoCapitalize="none"
+							autoCorrect="off"
+							autoComplete="off"
+							spellCheck={false}
+							aria-label={label("filterSeries")}
+							placeholder={label("filterSeries")}
+							value={filter}
+							onChange={(event) => change(event.target.value, mode)}
+						/>
+						<select
+							aria-label={label("showSeries")}
+							value={mode}
+							onChange={(event) => change(filter, event.target.value as SeriesMode)}
+						>
+							{(["all", "peak", "mean"] as const).map((value) => (
+								<option key={value} value={value}>
+									{label(value)}
+								</option>
 							))}
-						</div>
-					)}
+						</select>
+					</div>
 				</details>
-			) : (
-				<div className={styles.line} data-strata-display={display}>
-					{lines.map((line, i) => {
-						const { series, latest } = line;
-						const value = latest?.value == null ? t("missingValue") : measurement(latest.value, series.unit);
-						return (
-							<div key={series.id} className={styles.meta}>
-								<Button
-									hierarchy="tertiary"
-									data-strata-series={series.id}
-									aria-pressed={line === active}
-									onClick={() => choose(series.id)}
-								>
-									{swatch(i)}
-									{series.label}
-								</Button>
-								<span className={styles.secondary}>
-									{label("bucket", series.aggregation, duration(series.stepMs))}
-								</span>
-								{display === "value" && (
-									<strong className={plot.headline} data-strata-value={series.id}>
-										{label("latestValue", value)}
-									</strong>
-								)}
-							</div>
-						);
-					})}
-				</div>
+			)}
+			{legend.length > 0 && (
+				<Legend
+					{...{ legend, lines, palette, dense, display, choose }}
+					reset={
+						!filter.trim() && mode === "all" && lines.length < legend.length
+							? () => change(filter, mode)
+							: undefined
+					}
+				/>
 			)}
 			{!active && searchable && unsafe === 0 && (
 				<p className={styles.empty}>{label(matched ? "noRank" : "noMatch")}</p>
@@ -330,6 +303,124 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 			)}
 			{!compact && active && active.end > active.start && <Values line={active} dense={dense} />}
 		</>
+	);
+}
+
+function Legend({
+	legend,
+	lines,
+	palette,
+	dense,
+	display,
+	choose,
+	reset,
+}: {
+	legend: Line[];
+	lines: Line[];
+	palette: Map<Line, PlotProps["colors"][number]>;
+	dense: boolean;
+	display: PlotProps["display"];
+	choose: (id: string, toggle: boolean) => void;
+	reset?: () => void;
+}) {
+	const { t: label } = useMessages(plotMessages);
+	const { t } = useMessages(viewMessages);
+	const [multiple, setMultiple] = useState(false);
+	const [focused, setFocused] = useState<string>();
+	const tabStop = legend.find((line) => line.series.id === focused) ?? legend[0];
+	const group = useRef<HTMLDivElement>(null);
+	const help = useId();
+	const visible = new Set(lines);
+	return (
+		<div className={plot.legendBar} data-strata-display={display}>
+			{legend.length > 1 && (
+				<>
+					<span hidden id={help}>
+						{label("legendHelp")}
+					</span>
+					<div className={plot.legendTools}>
+						<Action
+							label={label("multiple")}
+							aria-pressed={multiple}
+							semantic={multiple ? "information" : "neutral"}
+							onClick={() => setMultiple(!multiple)}
+						>
+							<LayersIcon />
+						</Action>
+						{reset && (
+							<Action
+								label={label("resetSeries")}
+								onClick={() => {
+									reset();
+									group.current?.querySelector<HTMLButtonElement>("[tabindex='0']")?.focus();
+								}}
+							>
+								<RestartAltIcon />
+							</Action>
+						)}
+					</div>
+				</>
+			)}
+			<div ref={group} className={plot.keys} role="group" aria-label={label("series", legend.length)}>
+				{legend.map((line, i) => {
+					const { series, latest } = line;
+					const value = latest?.value == null ? t("missingValue") : measurement(latest.value, series.unit);
+					const bucket = label("bucket", series.aggregation, duration(series.stepMs));
+					return (
+						<div className={plot.entry} key={series.id}>
+							<button
+								type="button"
+								tabIndex={line === tabStop ? 0 : -1}
+								onFocus={() => setFocused(series.id)}
+								data-strata-series={series.id}
+								aria-pressed={visible.has(line)}
+								aria-describedby={legend.length > 1 ? help : undefined}
+								title={[
+									series.label,
+									bucket,
+									label("latestValue", value),
+									...(legend.length > 1 ? [label("legendHelp")] : []),
+								].join("\n")}
+								onClick={(event) =>
+									choose(series.id, multiple || event.shiftKey || event.ctrlKey || event.metaKey)
+								}
+								onKeyDown={(event) => {
+									if (event.shiftKey && (event.key === "Enter" || event.key === " ")) {
+										event.preventDefault();
+										if (!event.repeat) choose(series.id, true);
+										return;
+									}
+									const step =
+										event.key === "ArrowUp" || event.key === "ArrowLeft"
+											? -1
+											: event.key === "ArrowDown" || event.key === "ArrowRight"
+												? 1
+												: 0;
+									if (!step) return;
+									event.preventDefault();
+									const buttons = group.current?.querySelectorAll<HTMLButtonElement>("[data-strata-series]");
+									buttons?.[(i + step + legend.length) % legend.length].focus();
+								}}
+							>
+								<span
+									aria-hidden="true"
+									className={plot.key}
+									{...palette.get(line)}
+									data-offset={series.offsetMs > 0 || undefined}
+								/>
+								<bdi>{series.label}</bdi>
+							</button>
+							{!dense && <span className={styles.secondary}>{bucket}</span>}
+							{display === "value" && visible.has(line) && (
+								<strong className={plot.headline} data-strata-value={series.id}>
+									{label("latestValue", value)}
+								</strong>
+							)}
+						</div>
+					);
+				})}
+			</div>
+		</div>
 	);
 }
 

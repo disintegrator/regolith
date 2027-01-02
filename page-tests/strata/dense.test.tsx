@@ -12,28 +12,27 @@ import facet from "../../plugins/strata/web.tsx";
 
 // Compare the CSS the browser actually resolved, not palette indices. Gamut clipping and rounding
 // can make distinct OKLCH strings the same painted color on an sRGB display.
-function palette(slider: HTMLElement, radios: HTMLElement[], selected?: string) {
+function palette(slider: HTMLElement, keys: HTMLElement[]) {
 	const canvas = document.createElement("canvas");
-	canvas.width = radios.length;
+	canvas.width = keys.length;
 	canvas.height = 1;
 	const paint = canvas.getContext("2d");
 	assert.ok(paint);
-	const colors = radios.map((radio, i) => {
-		const id = radio.dataset.strataSeries;
+	const colors = keys.map((keyButton, i) => {
+		const id = keyButton.dataset.strataSeries;
 		const path = slider.querySelector(`path[data-strata-series-id="${id}"]`);
-		const key = radio.closest("label")?.querySelector("span[data-color]");
+		const key = keyButton.querySelector("span[data-color]");
 		assert.ok(path && path.getAttribute("d") && key, `curve and swatch for ${id}`);
 		const style = getComputedStyle(path);
 		assert.notEqual(style.stroke, "none", id);
 		assert.equal(style.stroke, getComputedStyle(key).borderBlockStartColor, id);
-		if (selected && selected !== id) assert.ok(+style.opacity > 0 && +style.opacity < 1, `dimmed ${id}`);
-		else assert.equal(style.opacity, "1", id);
+		assert.equal(style.opacity, "1", id);
 		paint.fillStyle = style.stroke;
 		paint.fillRect(i, 0, 1, 1);
 		return style.stroke;
 	});
-	const pixels = paint.getImageData(0, 0, radios.length, 1).data;
-	assert.equal(new Set(new Uint32Array(pixels.buffer)).size, radios.length, "distinct painted colors");
+	const pixels = paint.getImageData(0, 0, keys.length, 1).data;
+	assert.equal(new Set(new Uint32Array(pixels.buffer)).size, keys.length, "distinct painted colors");
 	return colors;
 }
 
@@ -119,34 +118,47 @@ it("keeps 50 distinct curves and matching legend keys in both themes during narr
 	await waitFor(() => assert.equal(list.lastElementChild?.querySelector("strong")?.textContent, "63 count"));
 	chart.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, isPrimary: true }));
 	await waitFor(() => assert.ok(!list.isConnected));
-	summary.focus();
-	await page.user.keyboard("{Enter}");
-	const group = await within(panel).findByRole("radiogroup");
+	const group = within(panel).getByRole("group", { name: "50 series" });
 	assert.ok(group.scrollHeight > group.clientHeight);
 	assert.equal(group.scrollWidth, group.clientWidth);
-	const radios = within(group).getAllByRole("radio");
-	assert.equal(radios.length, 50);
-	const light = palette(slider(), radios);
+	const keys = within(group).getAllByRole("button", { pressed: true });
+	assert.equal(keys.length, 50);
+	const light = palette(slider(), keys);
 	const last = () => slider().querySelector('path[data-strata-series-id="s49"]')!;
 	document.documentElement.dataset.colorScheme = "dark";
-	const dark = palette(slider(), radios);
+	const dark = palette(slider(), keys);
 	const originalWidth = parseFloat(getComputedStyle(last()).strokeWidth);
 	assert.notDeepEqual(dark, light, "theme changes the plotted palette");
-	radios[0].focus();
+	keys[0].focus();
 	await page.user.keyboard("{ArrowUp}");
-	await waitFor(() => assert.ok(summary.textContent?.includes(series[49].label)));
-	assert.equal(document.activeElement, radios[49]);
-	assert.equal(panel.scrollWidth, panel.clientWidth);
-	assert.equal(slider().querySelectorAll('path:not([d=""])').length, 50);
-	assert.ok(slider().querySelector("svg")?.lastElementChild === last());
-	assert.equal(last().getAttribute("data-current"), "true");
+	assert.equal(document.activeElement, keys[49]);
+	await page.user.keyboard("{Enter}");
+	assert.equal(slider().querySelectorAll("path").length, 1);
+	assert.ok(last());
 	assert.ok(parseFloat(getComputedStyle(last()).strokeWidth) > originalWidth);
-	assert.deepEqual(palette(slider(), radios, "s49"), dark);
-	const key = summary.querySelector("span[data-color]");
-	assert.ok(key);
-	assert.equal(getComputedStyle(key).borderBlockStartColor, dark[49]);
+	assert.equal(keys[0].ariaPressed, "false");
+	await page.user.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
+	assert.equal(slider().querySelectorAll("path").length, 2);
+	assert.equal(keys[0].ariaPressed, "true");
+	await page.user.keyboard("{Shift>}");
+	await page.user.click(keys[0]);
+	await page.user.keyboard("{/Shift}");
+	assert.equal(slider().querySelectorAll("path").length, 1);
+	assert.ok(last());
+	assert.equal(panel.scrollWidth, panel.clientWidth);
+	await page.user.click(keys[49]);
+	assert.deepEqual(palette(slider(), keys), dark);
 	document.documentElement.dataset.colorScheme = "light";
-	assert.deepEqual(palette(slider(), radios, "s49"), light);
+	assert.deepEqual(palette(slider(), keys), light);
+	const multi = within(panel).getByRole("button", { name: "Toggle multiple series" });
+	await page.user.click(multi);
+	await page.user.click(keys[0]);
+	assert.equal(slider().querySelectorAll("path").length, 49);
+	assert.equal(keys[0].ariaPressed, "false");
+	await page.user.click(within(panel).getByRole("button", { name: "Reset series" }));
+	assert.equal(slider().querySelectorAll("path").length, 50);
+	await page.user.click(multi);
+	await page.user.click(keys[49]);
 	slider().focus();
 	await page.user.keyboard("{End}");
 	await waitFor(() => assert.match(slider().ariaValueText ?? "", /sample-49-.*63/));

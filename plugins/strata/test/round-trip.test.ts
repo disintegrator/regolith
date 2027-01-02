@@ -176,7 +176,7 @@ it("ranks large supplied series in the shipped Blood-backed evidence view", asyn
 	await page.open(`/at/w/${agent.workspace}/t/${board}/-/capture/${capture}?view=${BoardView}`);
 	await browser.wait(visible(`${blood} [data-strata-plot]`));
 	await browser.click(`${blood} details[data-strata-display] summary`);
-	const order = `Array.from(document.querySelectorAll('${blood} input[data-strata-series]'), node=>node.dataset.strataSeries)`;
+	const order = `Array.from(document.querySelectorAll('${blood} button[data-strata-series]'), node=>node.dataset.strataSeries)`;
 	for (const [mode, expected] of [
 		["peak", peak],
 		["mean", mean],
@@ -185,7 +185,7 @@ it("ranks large supplied series in the shipped Blood-backed evidence view", asyn
 			`(() => {const choice=document.querySelector('${blood} details[data-strata-display] select'); choice.value='${mode}';choice.dispatchEvent(new Event('change',{bubbles:true}));})()`,
 		);
 		await browser.wait(
-			`document.querySelector('${blood} input[data-strata-series]')?.dataset.strataSeries === '${expected[0]}'`,
+			`document.querySelector('${blood} button[data-strata-series]')?.dataset.strataSeries === '${expected[0]}'`,
 		);
 		assert.deepEqual(await browser.evaluate(order), expected);
 	}

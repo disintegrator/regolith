@@ -203,14 +203,8 @@
 .frame[data-display="points"] .curve[data-highlighted="true"] {
 	stroke-width: var(--semantic-dimension-space-gap-small);
 }
-.curve[data-highlighted="false"] {
-	opacity: 0.45;
-}
 
 @media (forced-colors: active) {
-	.curve[data-highlighted="false"] {
-		opacity: 1;
-	}
 	.curve[data-highlighted="true"] {
 		stroke: Highlight;
 	}
@@ -235,22 +229,67 @@
 	font: var(--semantic-typography-ui-secondary);
 	overflow-wrap: anywhere;
 }
-.legend summary,
-.legend label {
+.legend summary {
 	cursor: pointer;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
 }
-.legend [role="radiogroup"] {
-	max-block-size: 10lh;
-	overflow-y: auto;
-}
-.legend label {
-	display: grid;
-	grid-template-columns: auto auto minmax(0, 1fr);
+.legendBar,
+.keys,
+.entry,
+.entry button {
+	display: flex;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-small);
-	padding-block: var(--semantic-dimension-space-padding-small);
+	min-inline-size: 0;
 }
-
+.legendTools {
+	display: flex;
+	flex-direction: column;
+}
+.legendBar {
+	align-items: flex-start;
+}
+.keys,
+.entry {
+	flex-wrap: wrap;
+}
+.keys {
+	max-block-size: 5lh;
+	overflow-y: auto;
+	row-gap: var(--semantic-dimension-space-gap-x-small);
+}
+.entry {
+	max-inline-size: 100%;
+}
+.entry button {
+	background: transparent;
+	border: none;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	cursor: pointer;
+	border-radius: var(--semantic-dimension-radius-small);
+	padding: var(--semantic-dimension-space-padding-x-small);
+	text-align: start;
+}
+.entry button:hover,
+.entry button:focus-visible {
+	background: var(--semantic-color-background-surface);
+}
+.entry button:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-ring));
+}
+.entry button[aria-pressed="false"] {
+	color: var(--semantic-color-text-secondary);
+	text-decoration: line-through;
+}
+.entry button[aria-pressed="false"] .key {
+	opacity: 0.4;
+}
+.entry bdi {
+	overflow-wrap: anywhere;
+}
 .filters {
 	display: flex;
 	flex-wrap: wrap;

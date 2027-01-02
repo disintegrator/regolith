@@ -80,7 +80,7 @@ async function dashboard() {
 	return { page, series, draw };
 }
 
-const radios = () => [...document.querySelectorAll<HTMLInputElement>("input[data-strata-series]")];
+const legendKeys = () => [...document.querySelectorAll<HTMLButtonElement>("button[data-strata-series]")];
 const paths = () => [...document.querySelectorAll<SVGPathElement>("path[data-strata-series-id]")];
 const selection = () => document.querySelector<SVGPathElement>('path[data-highlighted="true"]')?.dataset.strataSeriesId;
 const reads = (page: ComponentPage) =>
@@ -110,7 +110,7 @@ async function open(page: ComponentPage) {
 	const shows = async (expected: string[]) => {
 		await waitFor(() =>
 			assert.deepEqual(
-				radios().map((node) => node.dataset.strataSeries),
+				legendKeys().map((node) => node.dataset.strataSeries),
 				expected,
 			),
 		);
@@ -140,8 +140,8 @@ async function open(page: ComponentPage) {
 it("ranks the dense dashboard by mean or peak, filters before ranking and restores the hidden choice", async () => {
 	const { page } = await dashboard();
 	const { summary, search, mode, shows, rank, filter } = await open(page);
-	radios()[0].focus();
-	await page.user.keyboard("{ArrowUp}");
+	legendKeys()[0].focus();
+	await page.user.keyboard("{ArrowUp}{Enter}");
 	assert.equal(selection(), "hidden");
 	await rank("peak");
 	await shows(peak);

@@ -37,7 +37,7 @@ it("freezes compact streams with the selected label and reopens the original off
 	await find('[data-strata-mode="paused"]');
 	const readouts = sliders.map((slider) => slider.ariaValueText ?? "");
 	const current = readouts[0].split(" · ");
-	const previous = readouts[1].split("; ")[1].split(" · ");
+	const previous = readouts[1].split(" · ");
 	assert.equal(current[0], "Current");
 	assert.equal(previous[0], "Previous hour");
 	assert.equal(
@@ -58,7 +58,7 @@ it("freezes compact streams with the selected label and reopens the original off
 	await find("[data-strata-review]");
 	await find('[data-strata-series="previous"][aria-pressed="true"]');
 	const selected = page.screen.getAllByRole("slider")[1];
-	assert.equal(selected.ariaValueText, readouts[1]);
+	assert.equal(selected.ariaValueText?.split("; ")[1], readouts[1]);
 	await page.user.click(await page.screen.findByRole("button", { name: /Exact values.*Previous hour/ }));
 	const rows = await page.screen.findAllByRole("row");
 	assert.ok(rows[2].textContent?.includes(previous[1]));
