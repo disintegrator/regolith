@@ -440,13 +440,13 @@ it("matches a mixed proposal by exact destinations, then projects only the reque
 	await waitFor(() => assert.match(slider.ariaValueText ?? "", /No sample/));
 });
 
-it("opens saved approval directly to charts, with setup behind Settings and a persistent opt-out", async () => {
+it("opens saved approval directly to charts, with a direct persistent opt-out", async () => {
 	const { page, state, path } = await fixture("saved");
 	await charts(page);
 	assert.deepEqual(state.events, ["prepare", "approve", "read"]);
 	assert.ok(!page.screen.queryByRole("button", { name: enable }));
-	assert.ok(!page.screen.queryByRole("button", { name: "Disable live dashboard" }));
-	await page.user.click(await page.screen.findByText("Settings", { selector: "summary" }));
+	assert.equal(page.screen.queryByText("Settings", { selector: "summary" }), null);
+
 	await press(page, "Disable live dashboard");
 	await waitFor(() => assert.equal(state.enabled, false));
 	navigate(path);
@@ -532,11 +532,10 @@ for (const [mode, notice] of [
 		assert.deepEqual(state.events, []);
 		assert.equal(state.registered, null);
 		if (mode === "ambiguous") {
-			await page.user.click(await page.screen.findByText("Settings", { selector: "summary" }));
 			const selector = '[data-strata-dashboard-server="sky"]';
 			const picker = await waitFor(() => {
 				const button = document.querySelector<HTMLElement>(`${selector}:is(button),${selector} button`);
-				assert.ok(button && !disabled(button), "server picker inside Settings");
+				assert.ok(button && !disabled(button), "inline server picker");
 				return button;
 			});
 			picker.focus();
@@ -564,7 +563,7 @@ it("keeps a deep link on its capture until the dashboard is opened", async () =>
 			/Jeder sichtbare Bildschirm führt unabhängig von den anderen sofort und alle 60 Sekunden 2 Abfragen aus/,
 		),
 	);
-	await page.user.click(await page.screen.findByText("Einstellungen", { selector: "summary" }));
+
 	await press(page, "Vorschlag verwerfen");
 	await waitFor(() => assert.deepEqual(state.dismissed, [proposal.id]));
 	await waitFor(() =>

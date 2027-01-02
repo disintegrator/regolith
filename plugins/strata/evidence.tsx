@@ -2,6 +2,7 @@
 import { Button, Checkbox, CopyButton, TextArea } from "@earendil-works/elanor-react";
 import { arr, obj, type Static, str } from "@earendil-works/pi-roam/v1";
 import {
+	CloseIcon,
 	ErrorLine,
 	LinkIcon,
 	plugin,
@@ -17,6 +18,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { copyMentionParts, dragMentions } from "@earendil-works/pi-roam/v1/web/mentions";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Action } from "./action.tsx";
 import { AskAgent } from "./ask-agent.tsx";
 import type { Scene } from "./board-view.tsx";
 import styles from "./board.module.css";
@@ -150,9 +152,9 @@ function SelectionDetails({ scene }: { scene: Scene }) {
 			<div className={styles.between}>
 				<h3 className={styles.heading}>{t("selection")}</h3>
 				{selected && (
-					<Button hierarchy="tertiary" onClick={() => update({ ...focus, selection: {} })}>
-						{t("clear")}
-					</Button>
+					<Action label={t("clear")} onClick={() => update({ ...focus, selection: {} })}>
+						<CloseIcon />
+					</Action>
 				)}
 			</div>
 			<p className={selected ? styles.selection : styles.secondary} role="status">
@@ -368,9 +370,9 @@ export function ReviewPanel({
 						{t("restore")}
 					</Button>
 					<EvidenceLink board={scene} spot={{ kind: "capture", capture: scene.capture.id, anchor: active.id }} />
-					<Button hierarchy="tertiary" onClick={scene.close}>
-						{t("close")}
-					</Button>
+					<Action label={t("close")} onClick={scene.close}>
+						<CloseIcon />
+					</Action>
 				</div>
 			</div>
 			<p className={styles.selection}>{summary(scene.capture, active.focus.selection)}</p>

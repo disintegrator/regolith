@@ -1,5 +1,10 @@
 import { Button, Stack, Text, TextArea } from "@earendil-works/elanor-react";
 import {
+	ArrowDownwardIcon,
+	ArrowUpwardIcon,
+	DeleteIcon,
+	LayersIcon,
+	RefreshIcon,
 	ErrorLine,
 	InputRow,
 	PickRow,
@@ -26,6 +31,7 @@ import {
 	panelField,
 	fields,
 } from "./authoring.ts";
+import { Action } from "./action.tsx";
 import { authorMessages } from "./author-messages.ts";
 import styles from "./author.module.css";
 import type { BoardProps } from "./catalog.tsx";
@@ -96,7 +102,9 @@ function Editor({ edit, current }: Editing) {
 			{stale && !action.pending && (
 				<>
 					<div role="alert">{t("conflict", base.revision, latest.revision)}</div>
-					<Button onClick={() => load(latest)}>{t("reload")}</Button>
+					<Action label={t("reload")} onClick={() => load(latest)}>
+						<RefreshIcon />
+					</Action>
 				</>
 			)}
 			{!review && (
@@ -272,18 +280,18 @@ function PanelEditor({
 						{t("clearDescription")}
 					</Button>
 				)}
-				<Button disabled={index === 0} onClick={() => change("up")}>
-					{t("up")}
-				</Button>
-				<Button disabled={index === count - 1} onClick={() => change("down")}>
-					{t("down")}
-				</Button>
-				<Button disabled={count >= 60} onClick={() => change("duplicate")}>
-					{t("duplicate")}
-				</Button>
-				<Button hierarchy="tertiary" disabled={count === 1} onClick={() => change("remove")}>
-					{t("remove")}
-				</Button>
+				<Action label={t("up")} disabled={index === 0} onClick={() => change("up")}>
+					<ArrowUpwardIcon />
+				</Action>
+				<Action label={t("down")} disabled={index === count - 1} onClick={() => change("down")}>
+					<ArrowDownwardIcon />
+				</Action>
+				<Action label={t("duplicate")} disabled={count >= 60} onClick={() => change("duplicate")}>
+					<LayersIcon />
+				</Action>
+				<Action label={t("remove")} disabled={count === 1} onClick={() => change("remove")}>
+					<DeleteIcon />
+				</Action>
 			</div>
 		</details>
 	);

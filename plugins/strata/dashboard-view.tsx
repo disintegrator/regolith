@@ -3,6 +3,11 @@ import { Button, SkeletonText } from "@earendil-works/elanor-react";
 import { type Context, sessionOf, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	ArrowBackIcon,
+	DeleteIcon,
+	EditIcon,
+	RefreshIcon,
+	StopCircleIcon,
 	ConfirmPopover,
 	locatedThing,
 	type Owned,
@@ -15,6 +20,7 @@ import {
 	useRegistry,
 } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Action, PlaybackIcon } from "./action.tsx";
 import type { Props } from "./board-view.tsx";
 import boardStyles from "./board.module.css";
 import type { DashboardProposal } from "./contract.ts";
@@ -138,13 +144,13 @@ function NotConfigured({ retry, back, failed }: { retry: () => void; back?: () =
 	return (
 		<div className={boardStyles.empty}>
 			<p role="alert">{t(failed ? "loadError" : "proposalLost")}</p>
-			<Button hierarchy="secondary" onClick={retry}>
-				{t("retry")}
-			</Button>
+			<Action label={t("retry")} onClick={retry}>
+				<RefreshIcon />
+			</Action>
 			{back && (
-				<Button hierarchy="tertiary" onClick={back}>
-					{t("back")}
-				</Button>
+				<Action label={t("back")} onClick={back}>
+					<ArrowBackIcon />
+				</Action>
 			)}
 		</div>
 	);
@@ -298,15 +304,15 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 							{t(phase === "paused" ? "resume" : "review")}
 						</Button>
 					) : phase === "live" ? (
-						<Button hierarchy="primary" onClick={hold}>
-							{t("pause")}
-						</Button>
+						<Action label={t("pause")} onClick={hold}>
+							<PlaybackIcon paused={false} />
+						</Action>
 					) : (
 						phase !== "review" &&
 						phase !== "once" && (
-							<Button hierarchy="primary" onClick={() => stop("stopped")}>
-								{t("stop")}
-							</Button>
+							<Action label={t("stop")} onClick={() => stop("stopped")}>
+								<StopCircleIcon />
+							</Action>
 						)
 					)}
 					{result && (
@@ -314,8 +320,8 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 							{t("discard")}
 						</Button>
 					)}
-					<Button
-						hierarchy="secondary"
+					<Action
+						label={t("edit")}
 						disabled={deletion.pending}
 						onClick={() => {
 							stop();
@@ -323,8 +329,8 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 							display("edit");
 						}}
 					>
-						{t("edit")}
-					</Button>
+						<EditIcon />
+					</Action>
 				</>
 			)}
 			{screen === "loadError" && (
@@ -335,9 +341,9 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 			{!phase && (ready || screen === "loadError") && (
 				<ConfirmPopover
 					trigger={
-						<Button hierarchy="tertiary" disabled={!online || deletion.pending}>
-							{t("remove")}
-						</Button>
+						<Action label={t("remove")} disabled={!online || deletion.pending}>
+							<DeleteIcon />
+						</Action>
 					}
 					title={t("removeConfirm")}
 					text={t("removeHelp")}
@@ -357,15 +363,15 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 							<bdi>{place.sessionPath}</bdi>
 						</div>
 						{onBack && (
-							<Button
-								hierarchy="tertiary"
+							<Action
+								label={t(props.autoRoute ? "backLive" : "back")}
 								onClick={() => {
 									stop();
 									onBack();
 								}}
 							>
-								{t(props.autoRoute ? "backLive" : "back")}
-							</Button>
+								<ArrowBackIcon />
+							</Action>
 						)}
 					</div>
 					<div className={styles.toolbar}>

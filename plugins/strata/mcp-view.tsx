@@ -3,6 +3,7 @@ import { Button, Stack } from "@earendil-works/elanor-react";
 import { isChordError, sessionOf, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	CloseIcon,
 	locatedThing,
 	messageOf,
 	type Owned,
@@ -16,6 +17,7 @@ import {
 	useSheet,
 } from "@earendil-works/pi-roam/v1/web";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Action } from "./action.tsx";
 import type { Props } from "./board-view.tsx";
 import type { McpPlan } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -260,7 +262,9 @@ function Launcher(props: Launch & Place) {
 								{step.text === "reading" ? (
 									<Button onClick={() => finish("cancelled")}>{common.t("cancel")}</Button>
 								) : (
-									<Button onClick={sheet.close}>{t("close")}</Button>
+									<Action label={t("close")} onClick={sheet.close}>
+										<CloseIcon />
+									</Action>
 								)}
 							</>
 						) : step.kind === "choose" ? (

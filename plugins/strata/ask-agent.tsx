@@ -14,6 +14,7 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { Mentions, type MentionPart } from "@earendil-works/pi-roam/v1/mentions";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	CloseIcon,
 	CheckRow,
 	ErrorLine,
 	PickRow,
@@ -34,6 +35,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Action } from "./action.tsx";
 import { askMessages } from "./ask-messages.ts";
 import type { Scene } from "./board-view.tsx";
 import styles from "./board.module.css";
@@ -79,7 +81,9 @@ export function AskAgent({ scene, anchor, thread, draft, currentDraft }: Props) 
 					{sent ? (
 						<Stack gap="medium">
 							<p role="status">{t("sent")}</p>
-							<Button onClick={sheet.close}>{t("close")}</Button>
+							<Action label={t("close")} onClick={sheet.close}>
+								<CloseIcon />
+							</Action>
 						</Stack>
 					) : (
 						<Destination scene={scene} anchor={anchor} target={target} done={() => setSent(true)} />

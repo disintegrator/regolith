@@ -85,7 +85,7 @@ it("keeps the same panel through a keyboard edit and move on a phone", async () 
 	await page.user.clear(title);
 	await page.user.type(title, "Timing");
 	await page.user.click(controls.getByText("Start collapsed"));
-	await page.user.click(controls.getByText("Move down"));
+	await page.user.click(controls.getByRole("button", { name: "Move down" }));
 	await page.screen.findByText(/2\. Timing · Series/);
 	await button(page, "Review revision");
 	await page.screen.findByText(/2\. Timing · Series · Full width · Start collapsed/);

@@ -2,6 +2,7 @@
 import { Button, Checkbox, CopyButton, Input, SkeletonText } from "@earendil-works/elanor-react";
 import { isChordError, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import {
+	RefreshIcon,
 	ErrorLine,
 	LinkIcon,
 	SheetFrame,
@@ -25,6 +26,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { Action, PlaybackIcon } from "./action.tsx";
 import { definitionOf, fields } from "./authoring.ts";
 import type { InvestigationProps, Props, Reader, Scene } from "./board-view.tsx";
 import styles from "./board.module.css";
@@ -121,7 +123,9 @@ function ReviewIndex({
 		return (
 			<div>
 				<ErrorLine text={error} />
-				<Button onClick={retry}>{view.t("retry")}</Button>
+				<Action label={view.t("retry")} onClick={retry}>
+					<RefreshIcon />
+				</Action>
 			</div>
 		);
 	if (!review) return <p role="status">{review === null ? view.t("missing") : view.t("loading")}</p>;
@@ -491,14 +495,14 @@ export function Feed({ board, read, original, Content }: FeedProps) {
 		<div className={styles.line}>
 			<DashboardEntry open={board.openDashboard} advanced={board.advancedDashboard} />
 			{!fixed && (
-				<Button data-strata-hold="" hierarchy="secondary" onClick={paused ? resume : hold}>
-					{t(paused ? "resume" : "hold")}
-				</Button>
+				<Action label={t(paused ? "resume" : "hold")} data-strata-hold="" onClick={paused ? resume : hold}>
+					<PlaybackIcon paused={paused} />
+				</Action>
 			)}
 			{(fixed || error) && (
-				<Button data-strata-refresh="" hierarchy="secondary" onClick={resume}>
-					{t("retry")}
-				</Button>
+				<Action label={t("retry")} data-strata-refresh="" onClick={resume}>
+					<RefreshIcon />
+				</Action>
 			)}
 			{!original && (
 				<>

@@ -2,6 +2,7 @@
 import { Button, Stack } from "@earendil-works/elanor-react";
 import { withAbortSignal } from "@earendil-works/pi-roam/v1";
 import {
+	CloseIcon,
 	ErrorLine,
 	PageConnection,
 	RowNote,
@@ -12,6 +13,7 @@ import {
 	useSheet,
 } from "@earendil-works/pi-roam/v1/web";
 import { Fragment, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Action } from "./action.tsx";
 import type { Props } from "./board-view.tsx";
 import type { OncePlan } from "./contract.ts";
 import { PrivatePilot } from "./pilot-view.tsx";
@@ -155,7 +157,9 @@ function Launcher({
 							<>
 								<p role="status">{t(step.text)}</p>
 								<ErrorLine text={step.error} />
-								<Button onClick={sheet.close}>{t("close")}</Button>
+								<Action label={t("close")} onClick={sheet.close}>
+									<CloseIcon />
+								</Action>
 							</>
 						) : (
 							step && (

@@ -73,7 +73,9 @@
 }
 
 .heading {
+	color: var(--semantic-color-text-link);
 	font: var(--semantic-typography-ui-primary);
+	font-size: calc(1.125 * var(--semantic-typography-ui-primary-font-size, 1rem));
 	font-weight: var(--semantic-font-weight-ui-selected);
 }
 

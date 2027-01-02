@@ -6,7 +6,6 @@ export const dashboardMessages = strataPlugin.messages(
 			entry: "Live dashboard",
 			advanced: "Advanced dashboard setup",
 			awaiting: "Waiting for data",
-			settings: "Settings",
 			interrupted: "Setup stopped when the dashboard was hidden. Reopen to check your saved settings.",
 			backLive: "Back to dashboard",
 			queries: "Queries and access",
@@ -22,7 +21,7 @@ export const dashboardMessages = strataPlugin.messages(
 			connecting: "Updating connection…",
 			connectionFailed: "Couldn’t reach the sources. Check the connection and try again.",
 			retry: "Retry",
-			advancedOnly: "Use Advanced dashboard setup in Settings for manual runs or to register a custom tool.",
+			advancedOnly: "Use Advanced dashboard setup for manual runs or to register a custom tool.",
 			enableNote: (calls: number, seconds: number) =>
 				`Enable to trust the listed tools for read-only use and save this dashboard privately. Each visible screen runs its own ${calls === 1 ? "query" : `${calls} queries`} immediately and every ${seconds} seconds, including on future visits. Hidden screens send no queries.`,
 			remembered:
@@ -34,7 +33,7 @@ export const dashboardMessages = strataPlugin.messages(
 			disableFailed:
 				"This view stopped, but saved permission may still be active. Try disabling again before reopening.",
 			proposed: "Proposed dashboard",
-			chooseMatch: "Several servers offer this Datadog tool. Choose one in Settings.",
+			chooseMatch: "Several servers offer this Datadog tool. Choose one above.",
 			noMatch:
 				"No connected server offers the requested tool at the expected destination. Check your connection and try again.",
 			dismissProposal: "Dismiss proposal",
@@ -142,7 +141,6 @@ export const dashboardMessages = strataPlugin.messages(
 			entry: "Live-Dashboard",
 			advanced: "Erweiterte Dashboard-Einrichtung",
 			awaiting: "Warten auf Daten",
-			settings: "Einstellungen",
 			interrupted:
 				"Einrichtung beim Ausblenden gestoppt. Öffne das Dashboard erneut, um die gespeicherten Einstellungen zu prüfen.",
 			backLive: "Zurück zum Dashboard",
@@ -159,8 +157,7 @@ export const dashboardMessages = strataPlugin.messages(
 			connecting: "Verbindung wird aktualisiert…",
 			connectionFailed: "Keine Verbindung zu den Quellen. Prüfe die Verbindung und versuche es erneut.",
 			retry: "Erneut versuchen",
-			advancedOnly:
-				"Für manuelle Abfragen oder eigene Werkzeuge öffne die erweiterte Dashboard-Einrichtung in den Einstellungen.",
+			advancedOnly: "Für manuelle Abfragen oder eigene Werkzeuge öffne die erweiterte Dashboard-Einrichtung.",
 			enableNote: (calls: number, seconds: number) =>
 				`Mit der Aktivierung vertraust du den gezeigten Werkzeugen für reinen Lesezugriff und speicherst das Dashboard privat. Jeder sichtbare Bildschirm führt unabhängig von den anderen sofort und alle ${seconds} Sekunden ${calls === 1 ? "eine Abfrage" : `${calls} Abfragen`} aus, auch bei künftigen Besuchen. Ausgeblendete Bildschirme senden keine Abfragen.`,
 			remembered:
@@ -172,7 +169,7 @@ export const dashboardMessages = strataPlugin.messages(
 			disableFailed:
 				"Diese Ansicht wurde gestoppt, aber die gespeicherte Freigabe ist möglicherweise noch aktiv. Versuche es vor dem erneuten Öffnen noch einmal.",
 			proposed: "Vorgeschlagenes Dashboard",
-			chooseMatch: "Mehrere Server bieten dieses Datadog-Werkzeug an. Wähle einen in den Einstellungen.",
+			chooseMatch: "Mehrere Server bieten dieses Datadog-Werkzeug an. Wähle oben einen aus.",
 			noMatch:
 				"Das gewünschte Werkzeug ist am erwarteten Ziel nicht verfügbar. Prüfe deine Verbindung und versuche es erneut.",
 			dismissProposal: "Vorschlag verwerfen",

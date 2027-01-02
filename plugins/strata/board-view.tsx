@@ -3,8 +3,14 @@ import { IconButton, Button, SkeletonText } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { Action } from "./action.tsx";
 import { useRead } from "./use-read.ts";
 import {
+	CompressIcon,
+	OpenInFullIcon,
+	ArrowBackIcon,
+	ChevronLeftIcon,
+	RefreshIcon,
 	ChevronRightIcon,
 	ExpandMoreIcon,
 	ConfirmPopover,
@@ -108,7 +114,9 @@ export function Board(board: Props) {
 					<Button onClick={hint.refresh} disabled={hint.pending}>
 						{t("load")}
 					</Button>
-					<Button onClick={onBack}>{t("back")}</Button>
+					<Action label={t("back")} onClick={onBack}>
+						<ArrowBackIcon />
+					</Action>
 				</div>
 			);
 	}
@@ -202,7 +210,9 @@ function Repeat({
 		return (
 			<div className={styles.line}>
 				<ErrorLine text={error} />
-				<Button onClick={retry}>{t("retry")}</Button>
+				<Action label={t("retry")} onClick={retry}>
+					<RefreshIcon />
+				</Action>
 			</div>
 		);
 	if (value === undefined) return <p role="status">{t("loading")}</p>;
@@ -254,7 +264,9 @@ function Load({ read, meta, ...props }: Props & { read: Reader; meta: Metadata }
 	const failure = failed && (
 		<div className={styles.line}>
 			<ErrorLine text={failed.error} />
-			<Button onClick={failed.retry}>{t("retry")}</Button>
+			<Action label={t("retry")} onClick={failed.retry}>
+				<RefreshIcon />
+			</Action>
 		</div>
 	);
 	if (!capture || !review) return failure ?? loading;
@@ -420,14 +432,13 @@ function Investigation(props: InvestigationProps) {
 								<div className={layout.controls}>
 									{closed && <strong>{panel.title}</strong>}
 									{definition.panels.length > 1 && (
-										<Button
-											hierarchy="tertiary"
-											aria-label={alone ? label("restore") : label("focus", panel.title)}
+										<Action
+											label={alone ? label("restore") : label("focus", panel.title)}
 											data-strata-focus={panel.id}
 											onClick={() => isolate(alone ? undefined : panel.id)}
 										>
-											{alone ? label("restore") : label("focusHere")}
-										</Button>
+											{alone ? <CompressIcon /> : <OpenInFullIcon />}
+										</Action>
 									)}
 									{!alone && !reviewing && (
 										<IconButton
@@ -546,13 +557,13 @@ function Header(props: InvestigationProps & { meta: Metadata }) {
 						</Button>
 					))}
 				{previous && (
-					<Button
-						hierarchy="tertiary"
+					<Action
+						label={t("previous")}
 						data-strata-previous=""
 						onClick={() => route.go({ kind: "capture", capture: previous.id })}
 					>
-						{t("previous")}
-					</Button>
+						<ChevronLeftIcon />
+					</Action>
 				)}
 				{manifest.latest && manifest.latest !== meta.id && (
 					<Button hierarchy="secondary" onClick={() => route.go({ kind: "capture", capture: manifest.latest! })}>

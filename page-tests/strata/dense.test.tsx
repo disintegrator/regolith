@@ -98,6 +98,27 @@ it("keeps 50 distinct curves and matching legend keys in both themes during narr
 		within(page.screen.getByRole("region", { name: "few" })).getAllByRole("button", { name: /^s\d$/ }).length,
 		8,
 	);
+	const chart = slider();
+	const hover = (clientX: number) =>
+		chart.dispatchEvent(
+			new PointerEvent("pointermove", { bubbles: true, isPrimary: true, pointerType: "mouse", clientX }),
+		);
+	const bounds = chart.getBoundingClientRect();
+	hover(bounds.left);
+	const list = await waitFor(() => {
+		const element = panel.querySelector<HTMLElement>("[data-strata-hover]");
+		assert.ok(element);
+		return element;
+	});
+	assert.equal(list.querySelectorAll("[data-color]").length, 50);
+	assert.ok(list.scrollHeight > list.clientHeight);
+	assert.equal(list.lastElementChild?.querySelector("strong")?.textContent, "49 count");
+	chart.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, cancelable: true }));
+	assert.ok(list.scrollTop > 0);
+	hover(bounds.right);
+	await waitFor(() => assert.equal(list.lastElementChild?.querySelector("strong")?.textContent, "63 count"));
+	chart.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, isPrimary: true }));
+	await waitFor(() => assert.ok(!list.isConnected));
 	summary.focus();
 	await page.user.keyboard("{Enter}");
 	const group = await within(panel).findByRole("radiogroup");

@@ -2,6 +2,7 @@
 import { Button, Stack } from "@earendil-works/elanor-react";
 import { withAbortSignal } from "@earendil-works/pi-roam/v1";
 import {
+	CloseIcon,
 	type Owned,
 	PageConnection,
 	SheetFrame,
@@ -11,6 +12,7 @@ import {
 	useSheet,
 } from "@earendil-works/pi-roam/v1/web";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Action } from "./action.tsx";
 import type { Props } from "./board-view.tsx";
 import type { PilotPlan } from "./contract.ts";
 import type { Series } from "./model.ts";
@@ -183,7 +185,11 @@ export function PrivatePilot({
 								{step.text === "reading" && (
 									<Button onClick={() => finish("cancelled")}>{common.t("cancel")}</Button>
 								)}
-								{step.kind === "ended" && <Button onClick={sheet.close}>{t("close")}</Button>}
+								{step.kind === "ended" && (
+									<Action label={t("close")} onClick={sheet.close}>
+										<CloseIcon />
+									</Action>
+								)}
 							</>
 						) : (
 							<Review key={step.kind} {...{ board, step, approve, finish }} close={sheet.close} />

@@ -90,6 +90,9 @@ it("keeps the cursor and keyboard live while the per-panel investigation control
 	slider.focus();
 	await page.user.keyboard("{Home}{ArrowRight}{Enter}");
 	await waitFor(() => assert.ok(panel.querySelector("[data-strata-zoom]"), "selection exposes zoom"));
+	const zoom = within(panel).getByRole("button", { name: "Zoom in" });
+	assert.ok(zoom.hasAttribute("data-icon-button"));
+	assert.ok(zoom.getBoundingClientRect().bottom <= slider.getBoundingClientRect().top);
 	assert.equal(held, true);
 	assert.equal(page.screen.getAllByRole("slider")[1].ariaValueNow, "1");
 	await page.user.click(toggle);

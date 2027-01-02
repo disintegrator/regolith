@@ -1,7 +1,20 @@
 // A configured board opens on its charts. No registration, worker start or grant follows from a proposal alone.
 import { Button } from "@earendil-works/elanor-react";
-import { PageConnection, PickRow, RowList, useMessages, useRegistry } from "@earendil-works/pi-roam/v1/web";
+import {
+	ArrowBackIcon,
+	CloudOffIcon,
+	CloudSyncIcon,
+	CloseIcon,
+	RefreshIcon,
+	SettingsIcon,
+	PageConnection,
+	PickRow,
+	RowList,
+	useMessages,
+	useRegistry,
+} from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Action, PlaybackIcon } from "./action.tsx";
 import boardStyles from "./board.module.css";
 import { type BoardConfig, useDashboardConnection } from "./dashboard-connection.ts";
 import { useDashboardCycle, wallClock } from "./dashboard-cycle.ts";
@@ -26,7 +39,7 @@ export function LiveBoard(props: Props) {
 	const connection = useRegistry(PageConnection);
 	const online = connection === undefined || connection === "connected";
 	const root = useRef<HTMLDivElement>(null);
-	const [settings, showSettings] = useState(false);
+
 	const consent = useId();
 	const setup = useDashboardConnection(props, root, online);
 	const { status, matches, choices, aliases, binding, saved, proposal, ready, pending, release } = setup;
@@ -64,6 +77,7 @@ export function LiveBoard(props: Props) {
 		<details className={styles.connections}>
 			<summary>{t("queries")}</summary>
 			<div className={styles.permissions}>
+				{enabled && <p>{t("pauseNote")}</p>}
 				<p>{t("remembered")}</p>
 				<p>{t("permission")}</p>
 				<p>{t("privacy")}</p>
@@ -76,7 +90,9 @@ export function LiveBoard(props: Props) {
 		return (
 			<div className={boardStyles.empty}>
 				<p role="alert">{t("proposalLost")}</p>
-				<Button onClick={props.retry}>{t("retry")}</Button>
+				<Action label={t("retry")} onClick={props.retry}>
+					<RefreshIcon />
+				</Action>
 			</div>
 		);
 	return (
@@ -96,102 +112,94 @@ export function LiveBoard(props: Props) {
 							</span>
 							<span>{!range && recipe.refresh ? t("interval", recipe.refresh) : t("manual")}</span>
 							{range ? (
-								<Button
-									hierarchy="secondary"
+								<Action
+									label={rangeText.t(enabled ? "live" : "discard")}
 									onClick={() => (enabled ? void resume() : stop())}
 									disabled={!online && enabled}
 								>
-									{rangeText.t(enabled ? "live" : "discard")}
-								</Button>
+									{enabled ? <CloudSyncIcon /> : <CloseIcon />}
+								</Action>
 							) : (
 								enabled && (
-									<Button
-										hierarchy="secondary"
+									<Action
+										label={t(active ? "pause" : "resume")}
 										disabled={!online || pending}
 										onClick={active ? (phase === "preparing" ? () => stop("stopped") : hold) : resume}
 									>
-										{t(active ? "pause" : "resume")}
-									</Button>
+										<PlaybackIcon paused={!active} />
+									</Action>
 								)
 							)}
-						</div>
-					</div>
-					<details className={styles.settings} onToggle={(event) => showSettings(event.currentTarget.open)}>
-						<summary>{t("settings")}</summary>
-						{settings && (
-							<div className={styles.permissions} inert={pending}>
-								<div className={styles.identity}>
-									<strong>{t("private")}</strong>
-									<bdi>{place.sessionPath}</bdi>
-								</div>
-								{ambiguous && matches && (
-									<RowList>
-										{aliases.map((alias) => (
-											<PickRow
-												key={alias}
-												label={`${alias} · ${t("server")}`}
-												data={{ "data-strata-dashboard-server": alias }}
-												options={matches.map((s) => ({
-													value: s.source,
-													label: s.name ? `${s.name} · ${s.source}` : s.source,
-												}))}
-												value={choices.find((source) => source.alias === alias)?.source ?? ""}
-												placeholder={t("chooseServer")}
-												onPick={(id) => setup.choose(alias, id)}
-											/>
-										))}
-									</RowList>
-								)}
+							<span className={styles.location} title={place.sessionPath}>
+								{t("private")} · <bdi>{place.sessionPath}</bdi>
+							</span>
+							<div className={boardStyles.line}>
 								{enabled && (
-									<>
-										<p className={styles.hint}>{t("pauseNote")}</p>
-										{details}
-									</>
+									<Action
+										label={t("disable")}
+										disabled={!online || pending}
+										onClick={() => {
+											stop();
+											void setup.disable();
+										}}
+									>
+										<CloudOffIcon />
+									</Action>
 								)}
-								<div className={boardStyles.line}>
-									{enabled && (
-										<Button
-											hierarchy="secondary"
-											disabled={!online || pending}
-											onClick={() => {
-												stop();
-												void setup.disable();
-											}}
-										>
-											{t("disable")}
-										</Button>
-									)}
+								<Action
+									label={t("advanced")}
+									disabled={pending}
+									onClick={() => {
+										stop();
+										advanced();
+									}}
+								>
+									<SettingsIcon />
+								</Action>
+								{proposal && (
 									<Button
+										density="compact"
 										hierarchy="tertiary"
+										disabled={!online || pending}
+										onClick={setup.dismiss}
+									>
+										{t("dismissProposal")}
+									</Button>
+								)}
+								{onBack && (
+									<Action
+										label={t("back")}
 										disabled={pending}
 										onClick={() => {
 											stop();
-											advanced();
+											onBack();
 										}}
 									>
-										{t("advanced")}
-									</Button>
-									{proposal && (
-										<Button hierarchy="tertiary" disabled={!online || pending} onClick={setup.dismiss}>
-											{t("dismissProposal")}
-										</Button>
-									)}
-									{onBack && (
-										<Button
-											hierarchy="tertiary"
-											disabled={pending}
-											onClick={() => {
-												stop();
-												onBack();
-											}}
-										>
-											{t("back")}
-										</Button>
-									)}
-								</div>
+										<ArrowBackIcon />
+									</Action>
+								)}
 							</div>
-						)}
-					</details>
+						</div>
+						{enabled && details}
+					</div>
+					{ambiguous && matches && (
+						<RowList>
+							{aliases.map((alias) => (
+								<PickRow
+									key={alias}
+									label={`${alias} · ${t("server")}`}
+									data={{ "data-strata-dashboard-server": alias }}
+									options={matches.map((s) => ({
+										value: s.source,
+										label: s.name ? `${s.name} · ${s.source}` : s.source,
+									}))}
+									value={choices.find((source) => source.alias === alias)?.source ?? ""}
+									placeholder={t("chooseServer")}
+									onPick={(id) => setup.choose(alias, id)}
+								/>
+							))}
+						</RowList>
+					)}
 					{!online && <p role="alert">{t("offline")}</p>}
 					{issue && online && (
 						<p role="status">
@@ -218,9 +226,9 @@ export function LiveBoard(props: Props) {
 					{status === "disableFailed" && !pending && (
 						<div className={boardStyles.line}>
 							<p role="alert">{t("disableFailed")}</p>
-							<Button disabled={!online} onClick={setup.disable}>
-								{t("disable")}
-							</Button>
+							<Action label={t("disable")} disabled={!online} onClick={setup.disable}>
+								<CloudOffIcon />
+							</Action>
 						</div>
 					)}
 					{status === "cold" && !saved && !reload && (
@@ -234,9 +242,9 @@ export function LiveBoard(props: Props) {
 					{!reload && (status === "noMatch" || status === "unknownSources" || status === "changed") && (
 						<div className={boardStyles.line}>
 							<p role="status">{t(status)}</p>
-							<Button hierarchy="secondary" disabled={!online || pending} onClick={setup.retry}>
-								{t("retry")}
-							</Button>
+							<Action label={t("retry")} disabled={!online || pending} onClick={setup.retry}>
+								<RefreshIcon />
+							</Action>
 						</div>
 					)}
 					{ambiguous && !ready && !reload && <p role="status">{t("chooseMatch")}</p>}

@@ -1,7 +1,8 @@
 // Everything in this view is local to one frozen result. The only way out is an explicit evidence link.
 import { Button } from "@earendil-works/elanor-react";
-import { useMessages } from "@earendil-works/pi-roam/v1/web";
+import { CloseIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
+import { Action } from "./action.tsx";
 import { boundedInterval, clock, duration, period, spanInterval } from "./inspection.ts";
 import { investigationMessages } from "./investigation-messages.ts";
 import { InvestigationPlots } from "./investigation-plots.tsx";
@@ -110,9 +111,9 @@ export function InvestigationView(props: Props) {
 			{interval && (
 				<div className={styles.line}>
 					<span role="status">{period(interval)}</span>
-					<Button hierarchy="tertiary" onClick={() => select({})}>
-						{common.t("clear")}
-					</Button>
+					<Action label={common.t("clear")} onClick={() => select({})}>
+						<CloseIcon />
+					</Action>
 				</div>
 			)}
 			{(frames.logs.length > 0 || frames.spans.length > 0) && <Records {...{ frames, selection, select }} />}

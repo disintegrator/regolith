@@ -1,6 +1,13 @@
 import { Button, IconButton } from "@earendil-works/elanor-react";
-import { ChevronRightIcon, ExpandMoreIcon, SearchField, useMessages } from "@earendil-works/pi-roam/v1/web";
+import {
+	ChevronLeftIcon,
+	ChevronRightIcon,
+	ExpandMoreIcon,
+	SearchField,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
+import { Action } from "./action.tsx";
 import type { Scene } from "./board-view.tsx";
 import styles from "./board.module.css";
 import { Markers } from "./evidence.tsx";
@@ -47,16 +54,16 @@ function Pages({
 	const guard = events && intent(events.scene);
 	return (
 		<div className={styles.line}>
-			<Button hierarchy="tertiary" {...guard} disabled={!start} onClick={() => move(Math.max(0, start - PAGE))}>
-				{t("prevPage")}
-			</Button>
+			<Action label={t("prevPage")} {...guard} disabled={!start} onClick={() => move(Math.max(0, start - PAGE))}>
+				<ChevronLeftIcon />
+			</Action>
 			<span role="status">
 				{t("page", start + 1, end, total)}
 				{events && ` · ${t(end === total ? "olderResults" : "outsidePage", total - events.count)}`}
 			</span>
-			<Button hierarchy="tertiary" {...guard} disabled={end >= total} onClick={() => move(end)}>
-				{t("nextPage")}
-			</Button>
+			<Action label={t("nextPage")} {...guard} disabled={end >= total} onClick={() => move(end)}>
+				<ChevronRightIcon />
+			</Action>
 		</div>
 	);
 }

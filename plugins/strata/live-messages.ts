@@ -53,7 +53,6 @@ export const liveMessages = strataPlugin.messages(
 			selection: (series: number, span: number, rows: number) =>
 				`Selected: ${series} series, ${span} spans, ${rows} events`,
 			restore: "Show all panels",
-			focusHere: "Focus",
 			focus: (title: string) => `Focus ${title}`,
 			fold: (title: string) => `Hide ${title}`,
 			expand: (title: string) => `Show ${title}`,
@@ -107,7 +106,6 @@ export const liveMessages = strataPlugin.messages(
 			selection: (series: number, span: number, rows: number) =>
 				`Auswahl: ${countsDE(series, span, rows).join(", ")}`,
 			restore: "Alle Bereiche anzeigen",
-			focusHere: "Einzelansicht",
 			focus: (title: string) => `Nur ${title} anzeigen`,
 			fold: (title: string) => `${title} ausblenden`,
 			expand: (title: string) => `${title} anzeigen`,

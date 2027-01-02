@@ -8,7 +8,7 @@
 	margin: 0;
 }
 .page h2,
-.page h3 {
+:where(.page h3) {
 	font: var(--semantic-typography-ui-primary);
 	font-weight: var(--semantic-font-weight-ui-selected);
 }
@@ -142,7 +142,7 @@
 	.actions {
 		justify-content: flex-start;
 	}
-	.actions > button {
+	.actions > button:not([data-icon-button]) {
 		flex: 1 1 auto;
 	}
 	.toolbar > .actions {
@@ -172,11 +172,15 @@
 .liveHeader h2 {
 	flex: 1 1 15rem;
 }
-.settings {
-	font: var(--semantic-typography-ui-tertiary);
-	color: var(--semantic-color-text-secondary);
+.liveHeader .connections[open] {
+	flex-basis: 100%;
 }
-.settings > summary,
+.location {
+	max-inline-size: min(26ch, 100%);
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
 .connections > summary {
 	width: fit-content;
 	font-weight: var(--semantic-font-weight-ui-selected);

@@ -13,7 +13,6 @@ export const plotMessages = strataPlugin.messages(
 			noMatch: "No matching series.",
 			noRank: "No values to rank in this range.",
 			unsafeMeans: (n: number) => `Skipped ${n} series: the sum exceeds the safe numeric range.`,
-			details: "Inspect",
 			detailsFor: (panel: string) => `Inspect ${panel}`,
 			series: (n: number) => `Select series (${n})`,
 			bucket: (aggregation: string, step: string) => `${aggregation} every ${step}`,
@@ -33,7 +32,6 @@ export const plotMessages = strataPlugin.messages(
 			noRank: "Keine Werte für die Rangfolge in diesem Zeitraum.",
 			unsafeMeans: (n: number) =>
 				`${n} Zeitreihen übersprungen: Die Summe liegt außerhalb des sicheren Zahlenbereichs.`,
-			details: "Untersuchen",
 			detailsFor: (panel: string) => `Untersuchen: ${panel}`,
 			series: (n: number) => `Zeitreihe wählen (${n})`,
 			bucket: (aggregation: string, step: string) => `${aggregation} alle ${step}`,

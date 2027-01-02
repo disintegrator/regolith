@@ -1,7 +1,8 @@
-import { Button, SegmentedControl } from "@earendil-works/elanor-react";
+import { SegmentedControl } from "@earendil-works/elanor-react";
 import { epochOf, type EpochMs } from "@earendil-works/pi-roam/v1";
-import { useMessages } from "@earendil-works/pi-roam/v1/web";
+import { CalendarMonthIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useId, useState } from "react";
+import { Action } from "./action.tsx";
 import { dashboardRangeMessages } from "./dashboard-range-messages.ts";
 import styles from "./dashboard-range.module.css";
 import { dashboardRangeEnd } from "./source/dashboard-args.ts";
@@ -93,9 +94,9 @@ export function DashboardRange({
 					/>
 				</label>
 			)}
-			<Button hierarchy="secondary" onClick={submit} disabled={disabled || invalid} aria-describedby={hint}>
-				{t("read")}
-			</Button>
+			<Action label={t("read")} onClick={submit} disabled={disabled || invalid} aria-describedby={hint}>
+				<CalendarMonthIcon />
+			</Action>
 			<span id={hint} role={invalid ? "alert" : undefined}>
 				{t(invalid ? "invalid" : enabled ? "once" : "off")}
 			</span>

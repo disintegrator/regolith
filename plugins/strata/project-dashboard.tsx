@@ -3,6 +3,7 @@ import { Button, Input } from "@earendil-works/elanor-react";
 import { compareNames, sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	ArrowBackIcon,
 	ActionRow,
 	locatedThing,
 	RowList,
@@ -15,6 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type ReactNode, useState } from "react";
+import { Action } from "./action.tsx";
 import type { Props } from "./board-view.tsx";
 import boardStyles from "./board.module.css";
 import { BoardKind } from "./contract.ts";
@@ -34,9 +36,9 @@ function Frame({ children, onBack }: { children: ReactNode; onBack: () => void }
 				<header className={styles.header}>
 					<div className={styles.toolbar}>
 						<h2>{t("title")}</h2>
-						<Button hierarchy="tertiary" onClick={onBack}>
-							{common.t("back")}
-						</Button>
+						<Action label={common.t("back")} onClick={onBack}>
+							<ArrowBackIcon />
+						</Action>
 					</div>
 					<p className={styles.hint}>{t("why")}</p>
 				</header>
@@ -160,7 +162,9 @@ export function InSession({
 		return (
 			<div className={boardStyles.empty}>
 				{loading && !denied ? <p role="status">{t("loading")}</p> : <p role="alert">{t("lost")}</p>}
-				<Button onClick={onBack}>{t("back")}</Button>
+				<Action label={t("back")} onClick={onBack}>
+					<ArrowBackIcon />
+				</Action>
 			</div>
 		);
 	return (

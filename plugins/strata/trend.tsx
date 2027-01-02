@@ -1,6 +1,6 @@
 // Plot, keyboard cursor, editable range and tabular alternative all share the original, unthinned buckets.
 import { Button, Input, Table } from "@earendil-works/elanor-react";
-import { ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { RestartAltIcon, ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
 import {
 	type KeyboardEvent,
 	type PointerEvent,
@@ -11,6 +11,7 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { Action, ZoomIcon } from "./action.tsx";
 import type { Scene } from "./board-view.tsx";
 import styles from "./board.module.css";
 import {
@@ -152,6 +153,31 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 						{t("threshold", measurement(panel.threshold.value, panel.threshold.unit))}
 					</span>
 				)}
+				{(!compact || (zoom && focus.panel === panel.id) || focus.zoom) && (
+					<div className={styles.line}>
+						{focus.zoom && <span className={styles.secondary}>{t("zoomed", period(window))}</span>}
+						<Action
+							label={t("zoom")}
+							data-strata-zoom=""
+							disabled={!zoom || (zoom.from === window.from && zoom.to === window.to)}
+							onClick={() => update({ ...focus, zoom })}
+						>
+							<ZoomIcon />
+						</Action>
+						{focus.zoom && (
+							<Action
+								label={t("reset")}
+								data-strata-reset=""
+								onClick={() => {
+									const { zoom: _, ...rest } = focus;
+									update(rest);
+								}}
+							>
+								<RestartAltIcon />
+							</Action>
+						)}
+					</div>
+				)}
 			</div>
 			{(filter.trim() || mode !== "all") && (
 				<div className={styles.line}>
@@ -164,15 +190,15 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 							</>
 						)}
 					</span>
-					<Button
-						hierarchy="tertiary"
+					<Action
+						label={label("resetSeries")}
 						onClick={() => {
 							change("", "all");
 							summary.current?.focus();
 						}}
 					>
-						{label("resetSeries")}
-					</Button>
+						<RestartAltIcon />
+					</Action>
 				</div>
 			)}
 			{hidden && <p className={styles.warning}>{label("hiddenSeries", hidden.series.label)}</p>}
@@ -289,32 +315,7 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 					threshold={panel.threshold?.value}
 				/>
 			)}
-			{(!compact || (zoom && focus.panel === panel.id) || focus.zoom) && (
-				<div className={styles.line}>
-					{"review" in scene && <Markers scene={scene} panel={panel} />}
-					{focus.zoom && <span className={styles.secondary}>{t("zoomed", period(window))}</span>}
-					<Button
-						data-strata-zoom=""
-						hierarchy="secondary"
-						disabled={!zoom || (zoom.from === window.from && zoom.to === window.to)}
-						onClick={() => update({ ...focus, zoom })}
-					>
-						{t("zoom")}
-					</Button>
-					{focus.zoom && (
-						<Button
-							data-strata-reset=""
-							hierarchy="tertiary"
-							onClick={() => {
-								const { zoom: _, ...rest } = focus;
-								update(rest);
-							}}
-						>
-							{t("reset")}
-						</Button>
-					)}
-				</div>
-			)}
+			{"review" in scene && <Markers scene={scene} panel={panel} />}
 			{!compact && (!searchable || active) && (
 				<TimeForm
 					key={scene.reveal}
@@ -460,6 +461,7 @@ function Plot(props: PlotProps) {
 /** Only the slider, overlay and readout need a new render on cursor movement. */
 function Inspector({
 	scene,
+	colors,
 	active,
 	timeline,
 	lines,
@@ -508,18 +510,54 @@ function Inspector({
 	const index = nearest(at);
 	const visibleAt = Math.max(at, window.from);
 	const alignedClock = clock(at);
-	const inspected = dense ? [active] : lines;
-	const readout = inspected.map((line) => {
+	const [overlay, showOverlay] = useState<"above" | "below">();
+	const popup = useRef<HTMLDivElement>(null);
+	const activeIndex = lines.indexOf(active);
+	const inspect = (line: Line, i: number) => {
 		const sample = sampleAt(line, at);
-		return `${line.series.label} · ${sample ? (sample.at === at ? alignedClock : clock(sample.at)) : "—"} · ${sample?.value == null ? t("missingValue") : measurement(sample.value, line.series.unit)}`;
-	});
+		const time = sample ? (sample.at === at ? alignedClock : clock(sample.at)) : "—";
+		const value = sample?.value == null ? t("missingValue") : measurement(sample.value, line.series.unit);
+		return { line, i, time, value };
+	};
+	// Only the hovered panel needs every row on a shared cursor update.
+	const rows = overlay || !dense ? lines.map(inspect) : [inspect(active, activeIndex)];
+	const readout = dense && overlay ? [rows[activeIndex]] : rows;
+	const row = ({ line, i, time, value }: (typeof rows)[number], floating: boolean) => (
+		<div key={line.series.id} className={plot.sample} data-active={line === active || undefined}>
+			<span
+				aria-hidden="true"
+				className={plot.key}
+				{...colors[i]}
+				data-offset={line.series.offsetMs > 0 || undefined}
+			/>
+			<bdi title={line.series.label}>
+				{line.series.label}
+				{floating && time !== alignedClock && <small> · {time}</small>}
+			</bdi>
+			{!floating && <span>{time}</span>}
+			<strong>{value}</strong>
+		</div>
+	);
 	useLayoutEffect(() => {
 		const element = chart.current;
 		if (!element) return;
 		setWidth(Math.max(1, Math.ceil(element.getBoundingClientRect().width)));
 		const observer = new ResizeObserver(([entry]) => setWidth(Math.max(1, Math.ceil(entry.contentRect.width))));
 		observer.observe(element);
-		return () => observer.disconnect();
+		// Scroll the list without moving away from the bucket being inspected.
+		const wheel = (event: WheelEvent) => {
+			const list = popup.current;
+			if (!list || event.ctrlKey || event.metaKey || !event.deltaY) return;
+			const previous = list.scrollTop;
+			const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? list.clientHeight : 1;
+			list.scrollTop += event.deltaY * unit;
+			if (list.scrollTop !== previous) event.preventDefault();
+		};
+		element.addEventListener("wheel", wheel, { passive: false });
+		return () => {
+			observer.disconnect();
+			element.removeEventListener("wheel", wheel);
+		};
 	}, [setWidth]);
 	const percent = (time: number) => `${ratio(time, window) * 100}%`;
 	const step = series.stepMs;
@@ -566,6 +604,7 @@ function Inspector({
 				commit(origin);
 				return;
 			case "Escape":
+				showOverlay(undefined);
 				event.preventDefault();
 				cancel();
 				cursor.move();
@@ -591,67 +630,87 @@ function Inspector({
 			<div className={plot.frame} data-display={display}>
 				{labels}
 				<div
-					ref={chart}
-					role="slider"
-					tabIndex={0}
-					aria-label={t("inspect")}
-					aria-describedby={`${description} ${help}`}
-					aria-valuemin={start}
-					aria-valuemax={end - 1}
-					aria-valuenow={index}
-					aria-valuetext={readout.join("; ")}
-					data-strata-plot=""
-					className={plot.chart}
-					onKeyDown={key}
-					onPointerDown={(event) => {
-						if (event.button !== 0 || !event.isPrimary) return;
-						scene.hold?.();
-						event.currentTarget.setPointerCapture(event.pointerId);
-						drag.current = { x: event.clientX, index: position(event) };
+					className={plot.viewport}
+					onPointerLeave={() => {
+						showOverlay(undefined);
+						cursor.move(undefined, true);
 					}}
-					onPointerMove={(event) => {
-						if (!event.isPrimary) return;
-						cursor.move(times[position(event)], true);
-						if (drag.current && Math.abs(drag.current.x - event.clientX) > 5 && anchor === undefined)
-							setAnchor(drag.current.index);
-					}}
-					onPointerUp={(event) => {
-						if (!drag.current || !event.isPrimary) return;
-						const first = drag.current;
-						drag.current = undefined;
-						commit(position(event), Math.abs(first.x - event.clientX) > 5 ? first.index : undefined);
-					}}
-					onPointerCancel={cancel}
-					onPointerLeave={() => cursor.move(undefined, true)}
 				>
-					{backdrop}
-					{previewBand && (
-						<span
-							aria-hidden="true"
-							className={plot.preview}
-							style={{
-								insetInlineStart: percent(previewBand.from),
-								insetInlineEnd: `${100 * (1 - ratio(previewBand.to, window))}%`,
-							}}
-						/>
+					<div
+						ref={chart}
+						role="slider"
+						tabIndex={0}
+						aria-label={t("inspect")}
+						aria-describedby={`${description} ${help}`}
+						aria-valuemin={start}
+						aria-valuemax={end - 1}
+						aria-valuenow={index}
+						aria-valuetext={readout
+							.map(({ line, time, value }) => `${line.series.label} · ${time} · ${value}`)
+							.join("; ")}
+						data-strata-plot=""
+						className={plot.chart}
+						onKeyDown={key}
+						onPointerDown={(event) => {
+							if (event.button !== 0 || !event.isPrimary) return;
+							showOverlay(undefined);
+							scene.hold?.();
+							event.currentTarget.setPointerCapture(event.pointerId);
+							drag.current = { x: event.clientX, index: position(event) };
+						}}
+						onPointerMove={(event) => {
+							if (!event.isPrimary) return;
+							if (!drag.current && event.pointerType !== "touch" && !overlay) {
+								const bounds = event.currentTarget.getBoundingClientRect();
+								showOverlay(
+									bounds.top > document.documentElement.clientHeight - bounds.bottom ? "above" : "below",
+								);
+							}
+							cursor.move(times[position(event)], true);
+							if (drag.current && Math.abs(drag.current.x - event.clientX) > 5 && anchor === undefined)
+								setAnchor(drag.current.index);
+						}}
+						onPointerUp={(event) => {
+							if (!drag.current || !event.isPrimary) return;
+							const first = drag.current;
+							drag.current = undefined;
+							commit(position(event), Math.abs(first.x - event.clientX) > 5 ? first.index : undefined);
+						}}
+						onPointerCancel={cancel}
+					>
+						{backdrop}
+						{previewBand && (
+							<span
+								aria-hidden="true"
+								className={plot.preview}
+								style={{
+									insetInlineStart: percent(previewBand.from),
+									insetInlineEnd: `${100 * (1 - ratio(previewBand.to, window))}%`,
+								}}
+							/>
+						)}
+						<span aria-hidden="true" className={plot.cursor} style={{ insetInlineStart: percent(visibleAt) }} />
+						{active === timeline && at === times[index] && Number.isFinite(values[index]) && (
+							<span
+								className={plot.dot}
+								aria-hidden="true"
+								style={{ insetInlineStart: percent(visibleAt), insetBlockStart: `${domain.y(values[index])}%` }}
+							/>
+						)}
+						{flags}
+					</div>
+					{overlay && (
+						<div className={plot.overlay} data-strata-hover={overlay} ref={popup} tabIndex={-1}>
+							<div className={plot.timestamp}>{alignedClock} UTC</div>
+							{rows.map((item) => row(item, true))}
+						</div>
 					)}
-					<span aria-hidden="true" className={plot.cursor} style={{ insetInlineStart: percent(visibleAt) }} />
-					{active === timeline && at === times[index] && Number.isFinite(values[index]) && (
-						<span
-							className={plot.dot}
-							aria-hidden="true"
-							style={{ insetInlineStart: percent(visibleAt), insetBlockStart: `${domain.y(values[index])}%` }}
-						/>
-					)}
-					{flags}
 				</div>
 				{axis}
 			</div>
 			{buttons}
 			<div className={plot.readout} id={description} data-strata-readout="">
-				{readout.map((text, i) => (
-					<span key={inspected[i].series.id}>{text}</span>
-				))}
+				{readout.map((item) => row(item, false))}
 			</div>
 			{compact && !choosing ? (
 				<span id={help} hidden>

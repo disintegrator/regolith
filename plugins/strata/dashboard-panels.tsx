@@ -1,6 +1,7 @@
-import { Button, SkeletonText } from "@earendil-works/elanor-react";
-import { useMessages } from "@earendil-works/pi-roam/v1/web";
+import { SkeletonText } from "@earendil-works/elanor-react";
+import { CompressIcon, OpenInFullIcon, CloseIcon, SearchIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useMemo, useState } from "react";
+import { Action } from "./action.tsx";
 import styles from "./board.module.css";
 import type { DashboardResult } from "./contract.ts";
 import { dashboardMessages } from "./dashboard-messages.ts";
@@ -124,15 +125,15 @@ function Investigation({ recipe, presentation, result, hold, chartsFirst }: Prop
 				<div className={styles.line} data-strata-selection="">
 					<strong>{t("selection")}</strong>
 					<span role="status">{[selected?.label, interval && period(interval)].filter(Boolean).join(" · ")}</span>
-					<Button
-						hierarchy="tertiary"
+					<Action
+						label={t("clear")}
 						onClick={() => {
 							cursor.move();
 							update({ selection: {}, zoom: focus.zoom });
 						}}
 					>
-						{t("clear")}
-					</Button>
+						<CloseIcon />
+					</Action>
 				</div>
 			)}
 			<PanelGroups definition={definition} alone={alone}>
@@ -157,31 +158,29 @@ function Investigation({ recipe, presentation, result, hold, chartsFirst }: Prop
 								<span className={styles.secondary}>{source}</span>
 								<div className={styles.line}>
 									{chartsFirst && (
-										<Button
-											hierarchy="tertiary"
+										<Action
+											label={chart("detailsFor", panel.title)}
 											data-strata-inspect={panel.id}
 											aria-expanded={expanded}
-											aria-label={chart("detailsFor", panel.title)}
 											onClick={() => {
 												hold();
 												inspect(expanded ? undefined : panel.id);
 											}}
 										>
-											{chart("details")}
-										</Button>
+											<SearchIcon />
+										</Action>
 									)}
 									{definition.panels.length > 1 && (
-										<Button
-											hierarchy="tertiary"
+										<Action
 											data-strata-focus={panel.id}
-											aria-label={alone ? label("restore") : label("focus", panel.title)}
+											label={alone ? label("restore") : label("focus", panel.title)}
 											onClick={() => {
 												hold();
 												isolate(alone ? undefined : panel.id);
 											}}
 										>
-											{alone ? label("restore") : label("focusHere")}
-										</Button>
+											{alone ? <CompressIcon /> : <OpenInFullIcon />}
+										</Action>
 									)}
 								</div>
 							</div>

@@ -1,6 +1,21 @@
 import { Button, Input, TextArea } from "@earendil-works/elanor-react";
-import { PickRow, RowHeading, RowList, RowNote, SwitchRow, useMessages } from "@earendil-works/pi-roam/v1/web";
+import {
+	AddIcon,
+	ArrowDownwardIcon,
+	ArrowUpwardIcon,
+	CloseIcon,
+	DeleteIcon,
+	DownloadIcon,
+	UploadFileIcon,
+	PickRow,
+	RowHeading,
+	RowList,
+	RowNote,
+	SwitchRow,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
+import { Action } from "./action.tsx";
 import { authorMessages } from "./author-messages.ts";
 import { dashboardEditorMessages } from "./dashboard-editor-messages.ts";
 import styles from "./dashboard-editor.module.css";
@@ -252,7 +267,9 @@ function Transfer({
 				) : (
 					<div role="alert">{t("invalid")}</div>
 				)}
-				<Button onClick={close}>{t("close")}</Button>
+				<Action label={t("close")} onClick={close}>
+					<CloseIcon />
+				</Action>
 			</>
 		);
 	}
@@ -461,10 +478,12 @@ export function DashboardEditor({ recipe, presentation, onChange, onStaging, onI
 	return (
 		<div data-sensitive="" className={styles.editor}>
 			<div className={styles.tools}>
-				<Button onClick={() => staging("import")}>{t("import")}</Button>
-				<Button disabled={!valid} onClick={() => staging("export")}>
-					{t("export")}
-				</Button>
+				<Action label={t("import")} onClick={() => staging("import")}>
+					<UploadFileIcon />
+				</Action>
+				<Action label={t("export")} disabled={!valid} onClick={() => staging("export")}>
+					<DownloadIcon />
+				</Action>
 			</div>
 			<RowNote>{t("privacy")}</RowNote>
 			<Field label={t("title")} value={recipe.title} limit={120} change={(title) => patch({ title })} />
@@ -502,34 +521,35 @@ export function DashboardEditor({ recipe, presentation, onChange, onStaging, onI
 						</span>
 					</Button>
 				))}
-				<Button
+				<Action
+					label={t("add")}
 					disabled={panels.length >= dashboardLimits.panels}
 					onClick={() => {
 						const next = initialPanel(panels, panel.source);
 						if (patch({ panels: [...panels, next] })) select(next.id);
 					}}
 				>
-					{t("add")}
-				</Button>
+					<AddIcon />
+				</Action>
 			</div>
 			<div className={styles.tools}>
 				<span role="status">{t("position", index + 1, panels.length)}</span>
-				<Button disabled={!index} onClick={() => move(-1)}>
-					{common.t("up")}
-				</Button>
-				<Button disabled={index === panels.length - 1} onClick={() => move(1)}>
-					{common.t("down")}
-				</Button>
-				<Button
-					hierarchy="tertiary"
+				<Action label={common.t("up")} disabled={!index} onClick={() => move(-1)}>
+					<ArrowUpwardIcon />
+				</Action>
+				<Action label={common.t("down")} disabled={index === panels.length - 1} onClick={() => move(1)}>
+					<ArrowDownwardIcon />
+				</Action>
+				<Action
+					label={t("remove")}
 					disabled={panels.length === 1}
 					onClick={() => {
 						if (!patch({ panels: panels.toSpliced(index, 1) })) return;
 						select(panels[index + 1]?.id ?? panels[index - 1]?.id);
 					}}
 				>
-					{t("remove")}
-				</Button>
+					<DeleteIcon />
+				</Action>
 			</div>
 			{blocked && <div role="alert">{t("blocked")}</div>}
 			<div className={styles.grid}>
@@ -588,7 +608,9 @@ export function DashboardEditor({ recipe, presentation, onChange, onStaging, onI
 				/>
 			</RowList>
 			<div className={styles.tools}>
-				<Button onClick={() => staging("alias")}>{t("newAlias")}</Button>
+				<Action label={t("newAlias")} onClick={() => staging("alias")}>
+					<AddIcon />
+				</Action>
 			</div>
 			{panels.some((p) => p.source === panel.source && p.query.kind !== panel.query.kind) && (
 				<div role="alert">{t("conflict")}</div>

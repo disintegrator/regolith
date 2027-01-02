@@ -62,7 +62,7 @@ it("fits one readable scale per narrow axis, shares the cursor and retains exact
 	for (const [i, { suffix, readout, label, value }] of cases.entries()) {
 		const slider = plots[i];
 		assert.ok(slider.ariaValueText?.includes(readout), slider.ariaValueText ?? label);
-		const axis = slider.parentElement?.querySelector<HTMLElement>("[data-strata-y-axis]");
+		const axis = slider.closest("[data-strata-panel]")?.querySelector<HTMLElement>("[data-strata-y-axis]");
 		assert.ok(axis);
 		const ticks = Array.from(axis.querySelectorAll("span"));
 		assert.ok(ticks.length >= 3);
