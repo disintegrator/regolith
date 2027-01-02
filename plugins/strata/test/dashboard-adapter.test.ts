@@ -157,10 +157,9 @@ it("counts ignored metadata in the whole reply limit and bounds series after gap
 	assert.throws(() => decode(result), refused);
 	const rows = Array.from({ length: 101 }, (_, i) => ({ ...row, name: `item${i}` }));
 	assert.throws(() => decode(reply(rows)), refused);
-	assert.throws(
-		() => dashboardSeries(reply(rows.slice(0, 69)), panel, dashboardWindow(60, 3600000), filters),
-		refused,
-	);
+	const full = dashboardSeries(reply(rows.slice(0, 100)), panel, dashboardWindow(60, 3600000), filters);
+	assert.equal(full.length, 100);
+	assert.equal(full.flatMap((s) => s.samples).length, 6000);
 });
 
 const metric: DashboardPanel = {
@@ -208,6 +207,67 @@ it("requests one reviewed raw timeseries formula, maps multiple groups and leave
 	assert.deepEqual(decode(tagged([]), metric), []);
 });
 
+it("preserves a thirty-minute grid through empty cells and absent tails, discarding upstream units", () => {
+	const range = dashboardWindow(30, 1800000);
+	const rows = [28, 29, 30].map((point_count, i) => ({
+		...item,
+		point_count,
+		scope: `site:${i}`,
+		values: Array.from({ length: point_count }, (_, j) =>
+			j === 0 || j === 4 || j === point_count - 1 ? "" : j === 2 ? "0" : "1.75",
+		).join(","),
+		unit: [null, "private", { description: "private", nested: [true, 12] }][i],
+	}));
+	const lines = dashboardSeries(tagged(rows), metric, range, filters);
+	assert.equal(lines.length, 3);
+	assert.doesNotMatch(JSON.stringify(lines), /private/);
+	for (const [i, line] of lines.entries()) {
+		assert.equal(line.unit, metric.unit);
+		assert.deepEqual(
+			line.samples,
+			Array.from({ length: 30 }, (_, j) => ({
+				at: j * 60000,
+				value: j === 0 || j === 4 || j >= 27 + i ? null : j === 2 ? 0 : 1.75,
+			})),
+		);
+	}
+	const empty = decode(tagged([{ ...item, values: ",," }]), metric);
+	assert.ok(empty[0]!.samples.every((p) => p.value === null));
+	assert.throws(() => decode(tagged([{ ...item, unit: "x".repeat(dashboardBytes) }]), metric), refused);
+});
+
+it("keeps distinct full scopes despite shared ends and a literal compact label collision", () => {
+	const head = "site:" + "a".repeat(42) + "🌿";
+	const tail = "🌿" + "z".repeat(57);
+	const scopes = [
+		"s".repeat(120),
+		"t".repeat(121),
+		head + "1".repeat(48) + tail,
+		head + "2".repeat(48) + tail,
+		"u".repeat(512),
+	];
+	const labels = (names: string[]) =>
+		decode(tagged(names.map((scope) => ({ ...item, scope }))), metric).map((s) => s.label);
+	const result = labels(scopes);
+	assert.equal(result[0], scopes[0]);
+	assert.ok(result.every((label) => label.length <= 120 && label.isWellFormed()));
+	assert.ok(result[2]!.startsWith("site:a") && result[2]!.endsWith("zzz"));
+	assert.equal(new Set(result).size, scopes.length);
+	assert.deepEqual(labels([...scopes].reverse()).reverse(), result);
+	const collision = labels([...scopes, result[2]!]);
+	assert.equal(new Set(collision).size, scopes.length + 1);
+	assert.equal(collision.at(-1), result[2]);
+	assert.throws(() => labels([...scopes, scopes[2]!]), refused);
+	assert.throws(() => labels(["s".repeat(513)]), refused);
+	assert.throws(() => labels([head + "token=private" + tail]), refused);
+});
+
+it("keeps the per-panel metric series bound independent of the dashboard total", () => {
+	const groups = Array.from({ length: 101 }, (_, i) => ({ ...item, scope: `site:${i}` }));
+	assert.equal(decode(tagged(groups.slice(0, 100)), metric).length, 100);
+	assert.throws(() => decode(tagged(groups), metric), refused);
+});
+
 it("keeps a single ungrouped query exact; never swaps formula results for raw samples", () => {
 	const raw = { ...metric, query: { kind: "datadog", query: "sum:synthetic{*}" } } as const;
 	assert.equal(decode(tagged([{ ...item, expression: raw.query.query, scope: "*" }]), raw)[0]!.label, raw.title);
@@ -215,7 +275,8 @@ it("keeps a single ungrouped query exact; never swaps formula results for raw sa
 		{ expression: "sum:synthetic{place:fixture:one} by {site}.weighted()" },
 		{ scope: "*" },
 		{ point_count: 1 },
-		{ values: "1.4,0," },
+		{ values: "1.4,0, " },
+		{ values: "1.4,0,," },
 		{ values: "0,1,1e9999" },
 		{ start_time: "1970-01-01T00:01:00Z" },
 		{ interval_ms: 1000 },

@@ -51,8 +51,15 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 			),
 		[blocks, series, panel.series, engine, window, scene.cursor.buffers],
 	);
-	const active =
-		lines.find(({ series }) => series.id === focus.selection.series) ?? lines.find((line) => line.latest) ?? lines[0];
+	const dense = "series" in scene && lines.length > 8;
+	const group = useId();
+	const selected = dense && focus.panel !== panel.id ? undefined : focus.selection.series;
+	const active = lines.find(({ series }) => series.id === selected) ?? lines.find((line) => line.latest) ?? lines[0];
+	const choose = (id: string) => {
+		scene.hold?.();
+		scene.cursor.move();
+		update({ ...focus, panel: panel.id, selection: { ...focus.selection, series: id } });
+	};
 	// An empty selected layer remains selected. Borrow a populated layer's time
 	// axis for navigation only; never substitute its values for the selection.
 	const timeline = active?.latest ? active : lines.find((line) => line.latest);
@@ -86,46 +93,68 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 					</span>
 				)}
 			</div>
-			<div className={styles.line} data-strata-display={display}>
-				{lines.map((line, i) => {
-					const { series, latest } = line;
-					const value = latest?.value == null ? t("missingValue") : measurement(latest.value, series.unit);
-					return (
-						<div key={series.id} className={styles.meta}>
-							<Button
-								hierarchy="tertiary"
-								data-strata-series={series.id}
-								aria-pressed={line === active}
-								onClick={() => {
-									scene.hold?.();
-									scene.cursor.move();
-									update({
-										...focus,
-										panel: panel.id,
-										selection: { ...focus.selection, series: series.id },
-									});
-								}}
-							>
-								<span
-									aria-hidden="true"
-									className={plot.key}
-									data-color={i % 4}
-									data-offset={series.offsetMs > 0 || undefined}
+			{dense && active ? (
+				<details className={plot.legend} data-strata-display={display}>
+					<summary>
+						{label("series", lines.length)} · <strong>{active.series.label}</strong> ·{" "}
+						{label("bucket", active.series.aggregation, duration(active.series.stepMs))}
+					</summary>
+					<div role="radiogroup" aria-label={label("series", lines.length)}>
+						{lines.map(({ series, latest }, i) => (
+							<label key={series.id}>
+								<input
+									type="radio"
+									name={group}
+									checked={series === active.series}
+									data-strata-series={series.id}
+									onChange={() => choose(series.id)}
 								/>
-								{series.label}
-							</Button>
-							<span className={styles.secondary}>
-								{label("bucket", series.aggregation, duration(series.stepMs))}
-							</span>
-							{display === "value" && (
-								<strong className={plot.headline} data-strata-value={series.id}>
-									{label("latestValue", value)}
-								</strong>
-							)}
-						</div>
-					);
-				})}
-			</div>
+								<span aria-hidden="true" className={plot.key} data-color={i % 4} />
+								<span>
+									{series.label} ·{" "}
+									{label(
+										"latestValue",
+										latest?.value == null ? t("missingValue") : measurement(latest.value, series.unit),
+									)}
+								</span>
+							</label>
+						))}
+					</div>
+				</details>
+			) : (
+				<div className={styles.line} data-strata-display={display}>
+					{lines.map((line, i) => {
+						const { series, latest } = line;
+						const value = latest?.value == null ? t("missingValue") : measurement(latest.value, series.unit);
+						return (
+							<div key={series.id} className={styles.meta}>
+								<Button
+									hierarchy="tertiary"
+									data-strata-series={series.id}
+									aria-pressed={line === active}
+									onClick={() => choose(series.id)}
+								>
+									<span
+										aria-hidden="true"
+										className={plot.key}
+										data-color={i % 4}
+										data-offset={series.offsetMs > 0 || undefined}
+									/>
+									{series.label}
+								</Button>
+								<span className={styles.secondary}>
+									{label("bucket", series.aggregation, duration(series.stepMs))}
+								</span>
+								{display === "value" && (
+									<strong className={plot.headline} data-strata-value={series.id}>
+										{label("latestValue", value)}
+									</strong>
+								)}
+							</div>
+						);
+					})}
+				</div>
+			)}
 			{active?.max === undefined && (
 				<p className={styles.empty}>
 					{timeline && active ? `${active.series.label} · ` : null}
@@ -135,7 +164,7 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 			{timeline && active && (
 				<Plot
 					key={`${scene.reveal}/${active.series.id}`}
-					{...{ active, timeline, lines, scene, window, select, display }}
+					{...{ active, timeline, lines, dense, scene, window, select, display }}
 					threshold={panel.threshold?.value}
 				/>
 			)}
@@ -173,7 +202,7 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 					select(interval);
 				}}
 			/>
-			{active && active.end > active.start && <Values line={active} />}
+			{active && active.end > active.start && <Values line={active} dense={dense} />}
 		</>
 	);
 }
@@ -183,6 +212,7 @@ type PlotProps = {
 	active: Line;
 	timeline: Line;
 	lines: Line[];
+	dense: boolean;
 	window: Interval;
 	display: "points" | "value" | "line";
 	threshold?: number;
@@ -190,7 +220,7 @@ type PlotProps = {
 };
 
 function Plot(props: PlotProps) {
-	const { scene, lines, window, threshold, display, active, select } = props;
+	const { scene, lines, dense, window, threshold, display, active, select } = props;
 	const { engine, lights } = scene;
 	// Measure before paint instead of building and discarding a provisional path for every layer.
 	const [width, setWidth] = useState(0);
@@ -222,6 +252,16 @@ function Plot(props: PlotProps) {
 		);
 	};
 	const positions = width >= 440 ? 4 : width >= 260 ? 2 : 1;
+	const curve = (line: Line, i: number) => (
+		<path
+			key={line.series.id}
+			d={paths[i]}
+			className={plot.curve}
+			data-color={i % 4}
+			data-offset={line.series.offsetMs > 0 || undefined}
+			data-current={active === line || undefined}
+		/>
+	);
 	const backdrop = width > 0 && (
 		<svg viewBox={`0 0 ${width} 100`} preserveAspectRatio="none" aria-hidden="true">
 			{[0, 25, 50, 75, 100].map((y) => (
@@ -238,16 +278,14 @@ function Plot(props: PlotProps) {
 			{events.map((item) => (
 				<line key={item.id} x1={percent(item.at)} x2={percent(item.at)} y2={100} className={plot.event} />
 			))}
-			{lines.map((line, i) => (
-				<path
-					key={line.series.id}
-					d={paths[i]}
-					className={plot.curve}
-					data-color={i % 4}
-					data-offset={line.series.offsetMs > 0 || undefined}
-					data-current={active === line || undefined}
-				/>
-			))}
+			{dense ? (
+				<>
+					<g className={plot.context}>{lines.map((line, i) => line !== active && curve(line, i))}</g>
+					{curve(active, lines.indexOf(active))}
+				</>
+			) : (
+				lines.map(curve)
+			)}
 		</svg>
 	);
 	const axis = (
@@ -296,6 +334,7 @@ function Inspector({
 	active,
 	timeline,
 	lines,
+	dense,
 	window,
 	select,
 	display,
@@ -339,7 +378,8 @@ function Inspector({
 	const index = nearest(at);
 	const visibleAt = Math.max(at, window.from);
 	const alignedClock = clock(at);
-	const readout = lines.map((line) => {
+	const inspected = dense ? [active] : lines;
+	const readout = inspected.map((line) => {
 		const sample = sampleAt(line, at);
 		return `${line.series.label} · ${sample ? (sample.at === at ? alignedClock : clock(sample.at)) : "—"} · ${sample?.value == null ? t("missingValue") : measurement(sample.value, line.series.unit)}`;
 	});
@@ -480,7 +520,7 @@ function Inspector({
 			{buttons}
 			<div className={plot.readout} id={description} data-strata-readout="">
 				{readout.map((text, i) => (
-					<span key={lines[i].series.id}>{text}</span>
+					<span key={inspected[i].series.id}>{text}</span>
 				))}
 			</div>
 			<div className={styles.line}>
@@ -560,14 +600,20 @@ function TimeForm({
 	);
 }
 
-function Values({ line }: { line: Line }) {
+function Values({ line, dense }: { line: Line; dense: boolean }) {
 	const { t } = useMessages(viewMessages);
 	const [count, show] = useState(50);
 	const [open, setOpen] = useState(false);
 	return (
 		<div>
-			<Button hierarchy="tertiary" aria-expanded={open} onClick={() => setOpen(!open)}>
-				{t("values")} · {line.series.label}
+			<Button
+				hierarchy="tertiary"
+				aria-label={dense ? `${t("values")} · ${line.series.label}` : undefined}
+				aria-expanded={open}
+				onClick={() => setOpen(!open)}
+			>
+				{t("values")}
+				{!dense && ` · ${line.series.label}`}
 			</Button>
 			{open && (
 				<>

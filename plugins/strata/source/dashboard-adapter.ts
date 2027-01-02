@@ -1,4 +1,5 @@
 // At the worker boundary only. Return model samples, never the source's text, metadata or diagnostics.
+import { createHash } from "node:crypto";
 import { epochOf } from "@earendil-works/pi-roam/v1";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -30,7 +31,7 @@ const decodeReply = Schema.decodeUnknownSync(
 );
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const decodeLabel = Schema.decodeUnknownSync(
-	Schema.String.check(Schema.isBetweenLength(1, 120), Schema.isPattern(/\S/)),
+	Schema.String.check(Schema.isBetweenLength(1, 512), Schema.isPattern(/\S/)),
 );
 const decodeValue = Schema.decodeUnknownSync(
 	Schema.Finite.check(Schema.isBetween({ minimum: -Number.MAX_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER })),
@@ -98,6 +99,24 @@ function utc(value: unknown) {
 	return instant;
 }
 
+// Use the full validated scope for matching and duplicate detection. Shorten only for display.
+// Reserve every untouched label first; even a literal copy of a compact label cannot hide a group.
+function displayLabels(labels: Iterable<string>) {
+	const used = new Set(labels);
+	const compact = new Map<string, string>();
+	for (const label of [...used].filter((s) => s.length > 120).sort()) {
+		const head = label.slice(0, 48).replace(/\p{Cs}$/u, "");
+		const tail = label.slice(-58).replace(/^\p{Cs}/u, "");
+		const tag = createHash("sha256").update(label).digest("hex").slice(0, 8);
+		let display = `${head}…${tag}…${tail}`;
+		// At most 100 original labels and 99 prior compactions, so the suffix still fits.
+		for (let n = 1; used.has(display); n++) display = `${head}…${tag}-${n}…${tail}`;
+		used.add(display);
+		compact.set(label, display);
+	}
+	return compact;
+}
+
 type Samples = Map<string, Map<number, number | null>>;
 function projection(panel: DashboardPanel, window: Interval) {
 	const slots = dashboardSlots(window);
@@ -109,7 +128,8 @@ function projection(panel: DashboardPanel, window: Interval) {
 		if (distinct && existing) throw new Error();
 		const points = existing ?? new Map<number, number | null>();
 		lines.set(label, points);
-		if (lines.size > dashboardLimits.series || lines.size * slots > dashboardLimits.samples) throw new Error();
+		if (lines.size > dashboardLimits.panelSeries || lines.size * slots > dashboardLimits.panelSamples)
+			throw new Error();
 		return (time: number, point: unknown) => {
 			if (
 				!Number.isSafeInteger(time) ||
@@ -126,9 +146,10 @@ function projection(panel: DashboardPanel, window: Interval) {
 		};
 	}
 	function finish(): Series[] {
+		const compact = displayLabels(lines.keys());
 		return Array.from(lines, ([label, points], index) => ({
 			id: `${panel.id}.${index}`,
-			label,
+			label: compact.get(label) ?? label,
 			unit: panel.unit,
 			aggregation: panel.aggregation,
 			stepMs,
@@ -146,10 +167,10 @@ type Line = ReturnType<typeof projection>["line"];
 function rows(data: unknown, q: Extract<DashboardQuery, { kind: "json" }>, title: string, line: Line) {
 	complete(data);
 	const groups = q.series === undefined ? [data] : at(data, q.series);
-	if (!Array.isArray(groups) || groups.length > dashboardLimits.series) throw new Error();
+	if (!Array.isArray(groups) || groups.length > dashboardLimits.panelSeries) throw new Error();
 	for (const group of groups) {
 		const entries = at(group, q.rows);
-		if (!Array.isArray(entries) || entries.length > dashboardLimits.samples) throw new Error();
+		if (!Array.isArray(entries) || entries.length > dashboardLimits.panelSamples) throw new Error();
 		const groupLine =
 			q.series === undefined ? undefined : line(q.label === undefined ? title : at(group, q.label), true);
 		for (const entry of entries) {
@@ -174,8 +195,10 @@ const decodeMetrics = Schema.decodeUnknownSync(
 			interval_ms: Schema.Literal(stepMs),
 			point_count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 })),
 			values: Schema.String,
+			// The recipe, not upstream display metadata, fixes the projected unit.
+			unit: Schema.optionalKey(Schema.Json),
 		}),
-	).check(Schema.isMaxLength(dashboardLimits.series)),
+	).check(Schema.isMaxLength(dashboardLimits.panelSeries)),
 	strict,
 );
 const rawValue = Schema.decodeUnknownSync(
@@ -200,7 +223,7 @@ function metrics(text: string, args: Record<string, unknown>, window: Interval, 
 		if (values.length !== item.point_count) throw new Error();
 		const add = line(grouped ? item.scope : title, true);
 		values.forEach((value, i) => {
-			const parsed = value === "null" ? null : Number(rawValue(value));
+			const parsed = value === "" || value === "null" ? null : Number(rawValue(value));
 			if (parsed === 0 && /[1-9]/.test(value.split(/[eE]/)[0]!)) throw new Error();
 			add(window.from + i * stepMs, parsed);
 		});

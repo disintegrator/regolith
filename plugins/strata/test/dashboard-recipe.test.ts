@@ -14,6 +14,7 @@ import {
 	validPanel,
 	validRecipe,
 } from "../source/dashboard-recipe.ts";
+import { projected } from "../source/dashboard-server.ts";
 import { DashboardStore, serveDashboardStore } from "../source/dashboard-store.ts";
 import { datadogTool } from "../source/datadog-template.ts";
 
@@ -98,6 +99,49 @@ it("carries all sixteen panels and aliases through registration, approval and re
 	const result = panels.map(({ id }) => ({ id, series: [] }));
 	assert.equal(checkValue(DashboardPanels, result), undefined);
 	assert.notEqual(checkValue(DashboardPanels, [...result, result[0]]), undefined);
+});
+it("bounds grouped panels independently and counts gaps toward the aggregate sample budget", () => {
+	function accepts(minutes: 30 | 60, groups: number[]) {
+		const panels = groups.map((_, i) => ({ ...first, id: `p${i}` }));
+		const plan: DashboardPlan = {
+			id: "plan",
+			session: binding.session,
+			board: ids.thing("board", BoardKind),
+			base: 1,
+			home: "home",
+			recipe: { ...recipe, minutes, panels },
+			bindings: [{ ...binding.bindings[0]!, name: "test", generation: "generation" }],
+			expiresAt: ids.epochMs(7_200_000),
+			timeoutMs: 30000,
+		};
+		const stepMs = dashboardLimits.stepMs;
+		const window = { from: ids.epochMs(0), to: ids.epochMs(minutes * stepMs) };
+		const samples = Array.from({ length: minutes }, (_, i) => ({
+			at: ids.epochMs(i * stepMs),
+			value: i === 0 ? 1 : null,
+		}));
+		const result = panels.map(({ id, unit, aggregation }, i) => ({
+			id,
+			series: Array.from({ length: groups[i]! }, (_, j) => ({
+				id: `${id}.${j}`,
+				label: `Group ${j}`,
+				unit,
+				aggregation,
+				stepMs,
+				offsetMs: 0,
+				samples,
+			})),
+		}));
+		return checkValue(DashboardPanels, result) === undefined && projected(plan, window, result);
+	}
+	assert.ok(accepts(60, [40, 40, 40, 40, 40, 40, 40]));
+	assert.ok(accepts(60, [100]));
+	assert.ok(!accepts(60, [101]));
+	assert.ok(accepts(30, [100, 100, 100, 100, 100, 12]));
+	assert.ok(!accepts(30, [100, 100, 100, 100, 100, 13]));
+	// 409 complete hour-long series occupy 24,540 slots; one more exceeds 24,576.
+	assert.ok(accepts(60, [100, 100, 100, 100, 9]));
+	assert.ok(!accepts(60, [100, 100, 100, 100, 10]));
 });
 it("enforces ordered panel bounds, literal filters, safe paths and formula subset", () => {
 	for (const extra of [

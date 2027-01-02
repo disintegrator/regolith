@@ -5,7 +5,14 @@ import { dashboardToolAllowed } from "./dashboard-tools.ts";
 import { datadogTool } from "./datadog-template.ts";
 import { Key, Unit } from "../model.ts";
 
-export const dashboardLimits = { panels: 16, series: 100, samples: 4096, stepMs: 60_000 } as const;
+export const dashboardLimits = {
+	panels: 16,
+	panelSeries: 100,
+	panelSamples: 6_000,
+	series: 512,
+	samples: 24_576,
+	stepMs: 60_000,
+} as const;
 const title = str({ min: 1, max: 120, pattern: "\\S" });
 const identifier = str({ min: 1, max: 32, pattern: "^[a-zA-Z_][a-zA-Z0-9_]*$" });
 const path = str({ max: 256 });
