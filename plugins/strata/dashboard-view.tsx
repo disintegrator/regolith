@@ -66,6 +66,8 @@ export type DashboardCalls = Pick<
 			| "dashboardAuto"
 			| "setDashboardAuto"
 			| "approveDashboardAuto"
+			| "approveDashboardVisit"
+			| "followDashboard"
 			| "dashboardPresentation"
 			| "readDashboardRange"
 			| "saveDashboardWithViews"

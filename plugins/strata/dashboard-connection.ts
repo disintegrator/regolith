@@ -132,7 +132,7 @@ export function useDashboardConnection(options: BoardConfig, root: RefObject<HTM
 				!dashboardAuto ||
 				!setDashboardAuto ||
 				!holdDashboard ||
-				!approveDashboardAuto ||
+				(!approveDashboardAuto && !(access.approveDashboardVisit && access.followDashboard)) ||
 				(!saved && presentation && !access.registerDashboardProposalWithViews) ||
 				(!saved &&
 					recipe.panels.some(

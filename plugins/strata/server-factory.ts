@@ -70,7 +70,7 @@ export function server(
 		const dashboard = serveDashboard(host, clock);
 		serveStore(host, clock, once, pilot);
 		thingServer(host, BoardKind, {
-			accepts: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {}, 7: {} },
+			accepts: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {}, 7: {}, 8: {} },
 			making: async ({ thing: board, input, by }, ctx) => {
 				// The make hook's principal is the server. Only `by` says who supplied the publication.
 				const maker = callerOf(by);
@@ -330,6 +330,8 @@ export function server(
 					dashboardAuto: ({ base }, ctx) => privateCall(dashboard.auto(base), ctx),
 					setDashboardAuto: (input, ctx) => privateCall(dashboard.setAuto(input), ctx),
 					approveDashboardAuto: ({ plan }, ctx) => privateCall(dashboard.approveAuto(plan), ctx),
+					approveDashboardVisit: ({ plan }, ctx) => privateCall(dashboard.approveVisit(plan), ctx),
+					followDashboard: ({ id }, ctx) => privateCall(dashboard.follow(id), ctx),
 					holdDashboard: (input, ctx) => privateCall(dashboard.hold(input), ctx),
 					dashboardProposal: (_, ctx) => proposalCall(dashboard.proposals.read, ctx),
 					dismissDashboardProposal: ({ id }, ctx) => proposalCall(dashboard.proposals.dismiss(id), ctx),

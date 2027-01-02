@@ -300,6 +300,9 @@ async function fixture(mode: Mode = "home") {
 			};
 		},
 		approveDashboard: async () => assert.fail("manual approval cannot start a live visit"),
+		// Mask the newer RPCs inherited from the real session hold for pre-v9 clients.
+		approveDashboardVisit: undefined,
+		followDashboard: undefined,
 		approveDashboardAuto: async ({ plan }) => {
 			state.events.push("approve");
 			assert.ok(state.enabled);

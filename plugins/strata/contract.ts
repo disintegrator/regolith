@@ -398,7 +398,14 @@ export const BoardKindV7 = BoardKindV6.evolve((e) =>
 const presentationRegistration = { ...registration, trustReadOnly: bool(), presentation: DashboardPresentation };
 export const DashboardRange = obj({ ...registration, minutes: oneOf(15, 30, 60), to: nullable(EpochMs) });
 export type DashboardRange = Static<typeof DashboardRange>;
-export const BoardKind = BoardKindV7.evolve((e) =>
+const presentationGives = [
+	...visitGives,
+	"saveDashboardWithViews",
+	"registerDashboardProposalWithViews",
+	"dashboardPresentation",
+	"readDashboardRange",
+] as const;
+export const BoardKindV8 = BoardKindV7.evolve((e) =>
 	e
 		.addMembers({
 			methods: {
@@ -423,12 +430,25 @@ export const BoardKind = BoardKindV7.evolve((e) =>
 			gives: ["discuss", "pin", "revise", "rerun", "supply", "proposeDashboard", "proposeDashboardWithViews"],
 		})
 		.changeTick("previewOnce", {
-			gives: [
-				...visitGives,
-				"saveDashboardWithViews",
-				"registerDashboardProposalWithViews",
-				"dashboardPresentation",
-				"readDashboardRange",
-			],
+			gives: [...presentationGives],
+		}),
+);
+
+// Each device keeps its own private receipt. A null snapshot signals promotion,
+// not an empty result. Both times use the server clock so a skewed device
+// can wait the remaining interval before refreshing.
+export const BoardKind = BoardKindV8.evolve((e) =>
+	e
+		.addMembers({
+			methods: {
+				approveDashboardVisit: method(obj({ plan: DashboardPlan }), obj({ id: Key, following: bool() })),
+				followDashboard: method(
+					Receipt,
+					obj({ snapshot: nullable(DashboardResult), nextAt: EpochMs, serverNow: EpochMs }),
+				),
+			},
+		})
+		.changeTick("previewOnce", {
+			gives: [...presentationGives, "approveDashboardVisit", "followDashboard"],
 		}),
 );

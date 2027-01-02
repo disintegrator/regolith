@@ -56,6 +56,7 @@ type Issue = ReturnType<typeof failure> | "hidden" | "expired" | "lost" | "stopp
 type Phase = "preparing" | "review" | "reading" | "live" | "paused" | "once" | "history";
 type Selection = Pick<DashboardRange, "minutes" | "to">;
 type Snapshot = {
+	waiting?: "following" | "waiting";
 	range?: Selection;
 	phase?: Phase;
 	issue?: Issue;
@@ -74,8 +75,10 @@ type Visit = {
 	expire?: () => void;
 	next?: () => void;
 	nextAt?: number;
+	localExpiry?: number;
 	monitor?: () => void;
 	checking?: AbortController;
+	following?: AbortController;
 	remaining: number;
 };
 function cancelCheck(visit: Visit) {
@@ -112,6 +115,17 @@ function matches(plan: DashboardPlan, binding: DashboardBinding, board: string, 
 	);
 }
 
+function matchesResult(result: DashboardResult, plan: DashboardPlan) {
+	return (
+		result.panels.length === plan.recipe.panels.length &&
+		result.panels.every((p, i) => p.id === plan.recipe.panels[i]?.id) &&
+		result.window.to - result.window.from === plan.recipe.minutes * 60000 &&
+		result.window.to % 60000 === 0 &&
+		result.window.to <= result.createdAt &&
+		result.createdAt - result.window.to < 180000
+	);
+}
+
 export function useDashboardCycle(
 	{ access, board, clock = wallClock }: DashboardOptions,
 	place: Destination,
@@ -144,6 +158,7 @@ export function useDashboardCycle(
 			cancelCheck(visit);
 			visit.next?.();
 			visit.expire?.();
+			visit.following?.abort();
 			visit.controller.abort();
 			const id = visit.plan?.id ?? visit.receipt;
 			if (id) revoke(id);
@@ -181,7 +196,7 @@ export function useDashboardCycle(
 			suspend();
 			return false;
 		}
-		if (visit.plan && clock.now() >= visit.plan.expiresAt) {
+		if (visit.plan && clock.now() >= (visit.localExpiry ?? visit.plan.expiresAt)) {
 			expire(visit);
 			return false;
 		}
@@ -221,27 +236,95 @@ export function useDashboardCycle(
 		if (response.kind === "failed") return stop("failed");
 		const result = response.value;
 		if (typeof result === "string") return stop(result);
-		if (
-			result.panels.length !== plan.recipe.panels.length ||
-			result.panels.some((p, i) => p.id !== plan.recipe.panels[i]?.id) ||
-			result.window.to - result.window.from !== plan.recipe.minutes * 60000 ||
-			result.window.to % 60000 !== 0
-		)
-			return stop("dashboardReply");
+		if (!matchesResult(result, plan)) return stop("dashboardReply");
 		cancelCheck(visit);
 		if (!(await check(visit)) || !valid(visit)) return;
 		visit.result = result;
 		visit.phase = plan.recipe.refresh ? "live" : "once";
 		show({ phase: visit.phase, result, plan });
 		// Delay from completion, not from a fixed interval. A suspended tab has no backlog to replay.
-		visit.nextAt = clock.now() + plan.recipe.refresh * 1000;
-		if (plan.recipe.refresh && visit.remaining > 0)
-			visit.next = clock.schedule(() => {
-				if (visit.phase !== "live" || !valid(visit)) return;
-				// Renew before a new read that could run past the remaining grant time.
-				if (visit.automatic && clock.now() + plan.timeoutMs >= plan.expiresAt) expire(visit);
-				else void refresh(visit, plan);
-			}, plan.recipe.refresh * 1000);
+		scheduleRefresh(visit, plan, clock.now() + plan.recipe.refresh * 1000);
+	};
+	const scheduleRefresh = (visit: Visit, plan: DashboardPlan, nextAt: number) => {
+		visit.nextAt = nextAt;
+		if (!plan.recipe.refresh || visit.remaining <= 0) return;
+		const run = () => {
+			if (visit.phase !== "live" || !valid(visit)) return;
+			const delay = nextAt - clock.now();
+			if (delay > 0) visit.next = clock.schedule(run, delay);
+			// Renew before a new read that could run past the remaining grant time.
+			else if (visit.automatic && clock.now() + plan.timeoutMs >= (visit.localExpiry ?? plan.expiresAt))
+				expire(visit);
+			else void refresh(visit, plan);
+		};
+		run();
+	};
+	// Exactly one outstanding wait per follower. A delivery never schedules a source
+	// read: only the server's explicit null handoff transfers the next deadline.
+	const follow = async (visit: Visit, plan: DashboardPlan) => {
+		const controller = new AbortController();
+		visit.following = controller;
+		visit.phase = "live";
+		show({ phase: "live", waiting: "following", plan });
+		const current = () => visit.phase === "live" && !controller.signal.aborted && valid(visit);
+		if (!(await check(visit))) return;
+		let previousDue = 0;
+		while (current()) {
+			const {
+				access: { followDashboard },
+				overlap: call,
+			} = latest.current;
+			if (!followDashboard) return stop("lost");
+			const reply = await call(async (ctx) => {
+				try {
+					return await followDashboard({ id: plan.id }, withAbortSignal(controller.signal, ctx));
+				} catch (error) {
+					return failure(error);
+				}
+			});
+			if (!current()) return;
+			if (reply.kind !== "done") return stop("failed");
+			if (typeof reply.value === "string") return stop(reply.value);
+			const { snapshot, nextAt, serverNow } = reply.value;
+			if (
+				!Number.isSafeInteger(serverNow) ||
+				serverNow < 0 ||
+				serverNow >= plan.expiresAt ||
+				!Number.isSafeInteger(nextAt) ||
+				nextAt < previousDue ||
+				nextAt > serverNow + plan.recipe.refresh * 1000
+			)
+				return stop("dashboardReply");
+			if (
+				snapshot !== null &&
+				(!matchesResult(snapshot, plan) ||
+					snapshot.createdAt > serverNow ||
+					(visit.result && snapshot.createdAt <= visit.result.createdAt) ||
+					nextAt < snapshot.createdAt)
+			)
+				return stop("dashboardReply");
+			// Convert both server deadlines to this screen's clock. A laptop running
+			// ahead must not read early, and one running behind must still renew.
+			const now = clock.now();
+			const due = now + Math.max(0, nextAt - serverNow);
+			previousDue = nextAt;
+			if (visit.localExpiry === undefined) {
+				visit.localExpiry = now + (plan.expiresAt - serverNow);
+				visit.expire?.();
+				visit.expire = clock.schedule(() => expire(visit), plan.expiresAt - serverNow);
+			}
+			cancelCheck(visit);
+			if (!(await check(visit)) || !current()) return;
+			if (snapshot === null) {
+				visit.following = undefined;
+				if (!visit.result) show({ phase: "live", waiting: "waiting", plan });
+				return scheduleRefresh(visit, plan, due);
+			}
+			visit.nextAt = due;
+			visit.remaining--;
+			visit.result = snapshot;
+			show({ phase: "live", result: snapshot, plan });
+		}
 	};
 	const activate = async (visit: Visit) => {
 		if (!visit.plan || !valid(visit)) return;
@@ -251,6 +334,15 @@ export function useDashboardCycle(
 		show({ phase: visit.phase, plan });
 		if (!visit.automatic) close();
 		const { access: api, overlap: call } = latest.current;
+		if (visit.automatic && api.approveDashboardVisit && api.followDashboard) {
+			const authorize = api.approveDashboardVisit;
+			const receipt = await call((ctx) => authorize({ plan }, withAbortSignal(visit.controller.signal, ctx)));
+			if (!valid(visit)) return;
+			if (receipt.kind !== "done" || receipt.value.id !== plan.id || typeof receipt.value.following !== "boolean")
+				return stop("lost");
+			if (receipt.value.following) return follow(visit, plan);
+			return refresh(visit, plan);
+		}
 		const authorize = visit.automatic ? api.approveDashboardAuto : api.approveDashboard;
 		if (!authorize) return stop("lost");
 		const receipt = await call((ctx) => authorize({ plan }, withAbortSignal(visit.controller.signal, ctx)));
@@ -269,11 +361,16 @@ export function useDashboardCycle(
 		if (!holdDashboard) return false;
 		const { signal } = visit.controller;
 		const base = place.base;
-		// The server permits only one active automatic grant per board and person.
+		// Finish retiring our last visit before requesting a new role.
 		await revoking.current;
 		if (!valid(visit)) return false;
 		if (visit.automatic) {
-			if (!binding.recipe.refresh || !dashboardAuto || !access.approveDashboardAuto) return false;
+			if (
+				!binding.recipe.refresh ||
+				!dashboardAuto ||
+				(!access.approveDashboardAuto && !(access.approveDashboardVisit && access.followDashboard))
+			)
+				return false;
 			const allowed = await overlap((ctx) => dashboardAuto({ base }, withAbortSignal(signal, ctx)));
 			if (!valid(visit) || allowed.kind !== "done" || !allowed.value) return false;
 		} else if (!visit.range) return false;
@@ -432,7 +529,6 @@ export function useDashboardCycle(
 		if (visit.phase !== "live") return;
 		visit.phase = "paused";
 		visit.next?.();
-		cancelCheck(visit);
 		const { plan } = visit;
 		show({ phase: visit.phase, result: visit.result, plan });
 		const reply = await overlap((ctx) =>
@@ -440,6 +536,11 @@ export function useDashboardCycle(
 		);
 		if (!valid(visit)) return;
 		if (reply.kind === "failed") return stop("lost");
+		// Aborting a wait before the server pauses would revoke the grant and
+		// invalidate the result the person wants to inspect.
+		visit.following?.abort();
+		visit.following = undefined;
+		cancelCheck(visit);
 		await check(visit);
 	};
 	return { state, review, approve, hold, stop, resume, readRange, reviewing: isOpen("access") };
