@@ -13,7 +13,18 @@ import {
 } from "react";
 import type { Scene } from "./board-view.tsx";
 import styles from "./board.module.css";
-import { channels, columns, type Line, measurement, path, ratio, sampleAt, scale, sourceSample } from "./plot.ts";
+import {
+	axisLabels,
+	channels,
+	columns,
+	type Line,
+	measurement,
+	path,
+	ratio,
+	sampleAt,
+	scale,
+	sourceSample,
+} from "./plot.ts";
 import { plotColors } from "./plot-colors.ts";
 import { plotMessages } from "./plot-messages.ts";
 import { Markers } from "./evidence.tsx";
@@ -346,9 +357,9 @@ function Plot(props: PlotProps) {
 		</div>
 	);
 	const labels = (
-		<div className={plot.y} aria-hidden="true">
-			{domain.ticks.map((n, i) => (
-				<span key={i}>{measurement(n, active.series.unit)}</span>
+		<div className={plot.y} data-strata-y-axis="" aria-hidden="true">
+			{axisLabels(domain.ticks, active.series.unit).map((label, i) => (
+				<span key={i}>{label}</span>
 			))}
 		</div>
 	);

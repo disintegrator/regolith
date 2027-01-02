@@ -129,10 +129,61 @@ export function sampleAt(line: Line, at: number) {
 		: undefined;
 }
 
+// Display units only. The engine, cursor, thresholds and exact-value table
+// continue to use unrounded source values. Bytes use decimal SI prefixes.
+type DisplayUnit = readonly [divisor: number, suffix: string, digits?: number];
+const bytes = [" bytes", " kB", " MB", " GB", " TB", " PB", " EB"];
+const counts = ["", "k", "M", "B", "T", "Q"];
+const durationUnits: readonly DisplayUnit[] = [
+	[86400, " d"],
+	[3600, " h"],
+	[60, " min"],
+	[1, " s"],
+	[1e-3, " ms"],
+	[1e-6, " µs"],
+	[1e-9, " ns"],
+];
+
+function displayUnit(unit: Unit, magnitude: number, axis: boolean): DisplayUnit {
+	if (unit === "%") return [1, "%", 4];
+	if (unit === "ms" || unit === "s") {
+		// Keep short integer millisecond readings precise in the inspector.
+		if (magnitude === 0 || (unit === "ms" && !axis && magnitude >= 1 && magnitude < 10000)) return [1, ` ${unit}`, 4];
+		const factor = unit === "ms" ? 1000 : 1;
+		const [seconds, label] =
+			durationUnits.find(([step]) => magnitude >= step * factor) ?? durationUnits[durationUnits.length - 1];
+		return [seconds * factor, label];
+	}
+	const prefixes = unit === "bytes" ? bytes : counts;
+	let power = 0;
+	while (power + 1 < prefixes.length && magnitude >= 1000 ** (power + 1)) power++;
+	let suffix = prefixes[power];
+	if (unit === "per-second") suffix = suffix ? `${suffix}/s` : " /s";
+	if (unit === "count" && !suffix) suffix = " count";
+	return [1000 ** power, suffix];
+}
+
+function formatted(value: number, [divisor, suffix, digits = 3]: DisplayUnit) {
+	if (!Number.isFinite(value)) return "—";
+	const scaled = value / divisor;
+	const magnitude = Math.abs(scaled);
+
+	const text =
+		magnitude >= 1e6 || (magnitude > 0 && magnitude < 1e-4)
+			? scaled.toExponential(2)
+			: String(Number(scaled.toPrecision(digits)));
+	return text + suffix;
+}
+
 export function measurement(value: number, unit: Unit) {
-	if (unit === "scalar") return String(value);
-	if (unit === "%") return `${value}%`;
-	return `${value} ${unit === "per-second" ? "/s" : unit}`;
+	return formatted(value, displayUnit(unit, Math.abs(value), false));
+}
+
+/** One prefix for the full extent, including negative values, thresholds and zero. */
+export function axisLabels(ticks: readonly number[], unit: Unit) {
+	const magnitude = Math.max(0, ...ticks.filter(Number.isFinite).map(Math.abs));
+	const display = displayUnit(unit, magnitude, true);
+	return ticks.map((value) => formatted(value, display));
 }
 
 export function scale(lines: Line[], threshold?: number) {
@@ -140,7 +191,7 @@ export function scale(lines: Line[], threshold?: number) {
 	const high = Math.max(0, threshold ?? 0, ...lines.map((line) => line.max ?? 0));
 	const span = high - low || 1;
 	const y = (value: number) => 100 - 100 * ((value - low) / span);
-	const ticks = Array.from({ length: 5 }, (_, i) => Number((low + span * ((4 - i) / 4)).toPrecision(4)));
+	const ticks = Array.from({ length: 5 }, (_, i) => low + span * ((4 - i) / 4));
 	return { ticks, y, low, span };
 }
 export function ratio(at: number, window: Interval) {
