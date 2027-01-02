@@ -1,10 +1,11 @@
-// A visit is one reviewed grant. Neither a remount, a newly visible pane nor a saved recipe can start it.
+// A saved recipe alone never grants access. Every automatic visit needs fresh server approval.
 import { isChordError, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { messageOf, useAction, useSheet } from "@earendil-works/pi-roam/v1/web";
 import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { DashboardPlan, DashboardResult } from "./contract.ts";
 import { cycles, type Destination, type Example, example } from "./dashboard-review.tsx";
 import type { DashboardOptions } from "./dashboard-view.tsx";
+import { useDashboardVisibility } from "./dashboard-visibility.ts";
 import { messages } from "./messages.ts";
 import type { DashboardBinding } from "./source/dashboard-recipe.ts";
 
@@ -16,6 +17,25 @@ export const wallClock: DashboardClock = {
 		return () => clearTimeout(id);
 	},
 };
+
+// Between catalog checks only. A hidden pane must not leave a pending scheduler entry.
+export function waitForListing(clock: DashboardClock, signal: AbortSignal) {
+	return wait(clock, signal, 250);
+}
+function wait(clock: DashboardClock, signal: AbortSignal, delay: number) {
+	if (signal.aborted) return Promise.resolve();
+	return new Promise<void>((resolve) => {
+		const cancel = clock.schedule(() => {
+			signal.removeEventListener("abort", finish);
+			resolve();
+		}, delay);
+		function finish() {
+			cancel();
+			resolve();
+		}
+		signal.addEventListener("abort", finish, { once: true });
+	});
+}
 
 function failure(error: unknown) {
 	const reason = isChordError(error, "invalid") ? messageOf(error) : undefined;
@@ -35,12 +55,14 @@ type Issue = ReturnType<typeof failure> | "hidden" | "expired" | "lost" | "stopp
 type Phase = "preparing" | "review" | "reading" | "live" | "paused" | "once";
 type Snapshot = { phase?: Phase; issue?: Issue; plan?: DashboardPlan; result?: DashboardResult; expanded?: Example };
 type Visit = {
+	automatic: boolean;
 	phase: Phase;
 	controller: AbortController;
 	plan?: DashboardPlan;
 	result?: DashboardResult;
 	expire?: () => void;
 	next?: () => void;
+	nextAt?: number;
 	monitor?: () => void;
 	checking?: AbortController;
 	remaining: number;
@@ -84,6 +106,7 @@ export function useDashboardCycle(
 	place: Destination,
 	root: RefObject<HTMLElement | null>,
 	online: boolean,
+	optedIn?: DashboardBinding,
 ) {
 	const { overlap } = useAction(access);
 	const latest = useRef({ overlap, access });
@@ -91,13 +114,18 @@ export function useDashboardCycle(
 		latest.current = { overlap, access };
 	});
 	const active = useRef<Visit>(undefined);
+	// Only suspension or normal expiry rearms an automatic visit. A stop, pause, denial or
+	// failure stays stopped across visibility changes, until an explicit resume.
+	const armedAt = useRef<number>(undefined);
+	const previous = useRef<DashboardBinding>(undefined);
 	const [state, show] = useState<Snapshot>({});
 	const { open, close, isOpen } = useSheet();
+	const revoking = useRef<Promise<unknown>>(undefined);
 	const revoke = useCallback((id: string) => {
 		const { overlap: call, access: api } = latest.current;
-		void call((ctx) => api.revokeDashboard({ id }, ctx));
+		revoking.current = call((ctx) => api.revokeDashboard({ id }, ctx));
 	}, []);
-	const stop = useCallback(
+	const release = useCallback(
 		(issue?: Issue) => {
 			const visit = active.current;
 			if (!visit) return;
@@ -112,46 +140,36 @@ export function useDashboardCycle(
 		},
 		[close, isOpen, revoke],
 	);
-	const visible = useRef(true);
-	useLayoutEffect(() => {
-		const target = root.current;
-		if (!target) return;
-		const hide = () => stop("hidden");
-		const check = () => {
-			if (document.hidden || document.visibilityState !== "visible") hide();
-		};
-		const observer = new IntersectionObserver((entries) => {
-			for (const entry of entries) {
-				visible.current = entry.isIntersecting;
-				if (!entry.isIntersecting) hide();
-			}
-		});
-		observer.observe(target);
-		document.addEventListener("visibilitychange", check);
-		window.addEventListener("pagehide", hide);
-		return () => {
-			observer.disconnect();
-			document.removeEventListener("visibilitychange", check);
-			window.removeEventListener("pagehide", hide);
-			stop();
-		};
-	}, [root, stop]);
-	useLayoutEffect(() => {
-		if (!online) stop("offline");
-	}, [online, stop]);
+	const stop = useCallback(
+		(issue?: Issue) => {
+			armedAt.current = undefined;
+			release(issue);
+		},
+		[release],
+	);
+	const suspend = useCallback(() => {
+		const visit = active.current;
+		if (!visit) return;
+		armedAt.current = visit.automatic && visit.phase !== "paused" ? 0 : undefined;
+		release("hidden");
+		if (visit.automatic && visit.phase === "paused") show({ phase: "paused" });
+	}, [release]);
+	const visible = useDashboardVisibility(root, suspend);
+	const expire = (visit: Visit) => {
+		if (active.current !== visit) return;
+		if (visit.automatic && visit.phase === "live") {
+			armedAt.current = visit.nextAt ?? 0;
+			release();
+		} else stop("expired");
+	};
 	const valid = (visit: Visit) => {
 		if (active.current !== visit) return false;
-		if (
-			!visible.current ||
-			document.hidden ||
-			document.visibilityState !== "visible" ||
-			!root.current?.checkVisibility({ visibilityProperty: true })
-		) {
-			stop("hidden");
+		if (!visible()) {
+			suspend();
 			return false;
 		}
 		if (visit.plan && clock.now() >= visit.plan.expiresAt) {
-			stop("expired");
+			expire(visit);
 			return false;
 		}
 		return true;
@@ -203,30 +221,68 @@ export function useDashboardCycle(
 		visit.phase = plan.recipe.refresh ? "live" : "once";
 		show({ phase: visit.phase, result, plan });
 		// Delay from completion, not from a fixed interval. A suspended tab has no backlog to replay.
+		visit.nextAt = clock.now() + plan.recipe.refresh * 1000;
 		if (plan.recipe.refresh && visit.remaining > 0)
 			visit.next = clock.schedule(() => {
-				if (visit.phase === "live") void refresh(visit, plan);
+				if (visit.phase !== "live" || !valid(visit)) return;
+				// Renew before a new read that could run past the remaining grant time.
+				if (visit.automatic && clock.now() + plan.timeoutMs >= plan.expiresAt) expire(visit);
+				else void refresh(visit, plan);
 			}, plan.recipe.refresh * 1000);
 	};
-	const approve = async () => {
-		const visit = active.current;
-		if (!visit?.plan || visit.phase !== "review" || !valid(visit)) return;
+	const activate = async (visit: Visit) => {
+		if (!visit.plan || !valid(visit)) return;
 		const { plan } = visit;
 		cancelCheck(visit);
 		visit.phase = "reading";
 		show({ phase: visit.phase, plan });
-		close();
-		const receipt = await overlap((ctx) =>
-			access.approveDashboard({ plan }, withAbortSignal(visit.controller.signal, ctx)),
-		);
+		if (!visit.automatic) close();
+		const { access: api, overlap: call } = latest.current;
+		const authorize = visit.automatic ? api.approveDashboardAuto : api.approveDashboard;
+		if (!authorize) return stop("lost");
+		const receipt = await call((ctx) => authorize({ plan }, withAbortSignal(visit.controller.signal, ctx)));
 		if (!valid(visit)) return;
 		if (receipt.kind !== "done" || receipt.value.id !== plan.id) return stop("lost");
 		await refresh(visit, plan);
 	};
-	const review = async (binding: DashboardBinding) => {
+	const approve = async () => {
+		const visit = active.current;
+		if (visit?.phase === "review" && !visit.automatic) await activate(visit);
+	};
+	// The lease is held by the visible visit, never by a durable preference. While a cold worker
+	// connects, wait only for its source listing; never retry a preparation, approval or read.
+	const connect = async (visit: Visit, binding: DashboardBinding) => {
+		const { dashboardAuto, holdDashboard } = access;
+		if (!binding.recipe.refresh || !dashboardAuto || !holdDashboard || !access.approveDashboardAuto) return false;
+		const { signal } = visit.controller;
+		const base = place.base;
+		// The server permits only one active automatic grant per board and person.
+		await revoking.current;
+		if (!valid(visit)) return false;
+		const allowed = await overlap((ctx) => dashboardAuto({ base }, withAbortSignal(signal, ctx)));
+		if (!valid(visit) || allowed.kind !== "done" || !allowed.value) return false;
+		void overlap((ctx) => holdDashboard({ base, automatic: true }, withAbortSignal(signal, ctx))).then(() => {
+			if (active.current === visit) stop("lost");
+		});
+		visit.expire = clock.schedule(() => {
+			if (active.current === visit) stop("dashboardUnavailable");
+		}, 15000);
+		while (valid(visit)) {
+			const sources = await overlap((ctx) => access.dashboardSources({}, withAbortSignal(signal, ctx)));
+			if (!valid(visit) || sources.kind !== "done") return false;
+			if (binding.bindings.every(({ source }) => sources.value.some(({ id }) => id === source))) {
+				visit.expire();
+				return true;
+			}
+			await waitForListing(clock, signal);
+		}
+		return false;
+	};
+	const prepare = async (binding: DashboardBinding, automatic: boolean, notBefore = 0) => {
 		if (!online || (active.current && active.current.phase !== "paused")) return;
 		stop();
 		const visit: Visit = {
+			automatic,
 			controller: new AbortController(),
 			phase: "preparing",
 			remaining: cycles(binding.recipe.refresh),
@@ -234,6 +290,15 @@ export function useDashboardCycle(
 		active.current = visit;
 		if (!valid(visit)) return;
 		show({ phase: visit.phase });
+		if (automatic) {
+			// A grant can expire between two scheduled reads. Renewal must not shorten the cadence.
+			const delay = notBefore - clock.now();
+			if (delay > 0) await wait(clock, visit.controller.signal, delay);
+			if (!valid(visit)) return;
+			const connected = await connect(visit, binding);
+			if (!valid(visit)) return;
+			if (!connected) return stop("lost");
+		}
 		// Let an abandoned preparation return its ticket for revocation. It grants no permission.
 		const reply = await overlap((ctx) => access.prepareDashboard({ base: place.base, binding }, ctx));
 		if (!valid(visit)) {
@@ -247,10 +312,9 @@ export function useDashboardCycle(
 		if (!valid(visit)) return;
 		const expanded = example(binding, clock.now());
 		if (!expanded) return stop("invalid");
-		visit.expire = clock.schedule(() => {
-			if (active.current === visit) stop("expired");
-		}, plan.expiresAt - clock.now());
+		visit.expire = clock.schedule(() => expire(visit), plan.expiresAt - clock.now());
 		if (!(await check(visit)) || !valid(visit)) return;
+		if (automatic) return activate(visit);
 		visit.phase = "review";
 		show({ phase: visit.phase, plan, expanded });
 		open("access", {
@@ -259,6 +323,29 @@ export function useDashboardCycle(
 			},
 		});
 	};
+	const review = async (binding: DashboardBinding) => {
+		if (!optedIn) await prepare(binding, false);
+	};
+	const resume = async () => {
+		if (!optedIn || !online || !visible()) return;
+		await prepare(optedIn, true);
+	};
+	useLayoutEffect(() => {
+		if (previous.current !== optedIn) {
+			previous.current = optedIn;
+			stop();
+			show({});
+			armedAt.current = optedIn ? 0 : undefined;
+		}
+	}, [optedIn, stop]);
+	useLayoutEffect(() => {
+		if (!online) {
+			if (active.current) stop("offline");
+			return;
+		}
+		if (armedAt.current !== undefined && optedIn && !active.current && visible())
+			void prepare(optedIn, true, armedAt.current);
+	});
 	const hold = async () => {
 		const visit = active.current;
 		if (!visit?.plan || !valid(visit)) return;
@@ -276,5 +363,5 @@ export function useDashboardCycle(
 		if (reply.kind === "failed") return stop("lost");
 		await check(visit);
 	};
-	return { state, review, approve, hold, stop, reviewing: isOpen("access") };
+	return { state, review, approve, hold, stop, resume, reviewing: isOpen("access") };
 }

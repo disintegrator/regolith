@@ -1,6 +1,6 @@
 // The private dashboard owns its visit, not an evidence route. Only a recipe is persisted, by explicit registration.
 import { Button, SkeletonText } from "@earendil-works/elanor-react";
-import { sessionOf } from "@earendil-works/pi-roam/v1";
+import { sessionOf, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	ConfirmPopover,
@@ -20,6 +20,7 @@ import boardStyles from "./board.module.css";
 import type { DashboardProposal } from "./contract.ts";
 import { DashboardControls } from "./dashboard-controls.tsx";
 import { type DashboardClock, useDashboardCycle, wallClock } from "./dashboard-cycle.ts";
+import { LiveBoard } from "./dashboard-live.tsx";
 import { dashboardMessages } from "./dashboard-messages.ts";
 import { useDashboardProposal } from "./dashboard-proposal.ts";
 import { DashboardPanels } from "./dashboard-panels.tsx";
@@ -50,7 +51,15 @@ export type DashboardCalls = Pick<
 	Partial<
 		Pick<
 			PreviewAccess,
-			"dashboardProposal" | "dashboardProposalSession" | "dismissDashboardProposal" | "registerDashboardProposal"
+			| "dashboardProposal"
+			| "dashboardProposalSession"
+			| "dismissDashboardProposal"
+			| "registerDashboardProposal"
+			| "holdDashboard"
+			| "dashboardSession"
+			| "dashboardAuto"
+			| "setDashboardAuto"
+			| "approveDashboardAuto"
 		>
 	>;
 export type DashboardAccess = DashboardCalls & Owned;
@@ -61,25 +70,20 @@ export type DashboardOptions = {
 	clock?: DashboardClock;
 	onBack?: () => void;
 	legacy?: ReactNode;
+	autoRoute?: boolean;
 	proposal?: DashboardProposal;
 	onForget?: () => void;
+	onReload?: () => void;
 };
 
-export function DashboardEntry({ open, review }: { open?: () => void; review?: () => void }) {
+export function DashboardEntry({ open, advanced }: { open?: () => void; advanced?: boolean }) {
 	const { t } = useMessages(dashboardMessages);
 	return (
-		<>
-			{review && (
-				<Button hierarchy="primary" data-strata-proposal-open="" onClick={review}>
-					{t("reviewProposal")}
-				</Button>
-			)}
-			{open && (
-				<Button hierarchy={review ? "secondary" : "primary"} data-strata-dashboard-open="" onClick={open}>
-					{t("entry")}
-				</Button>
-			)}
-		</>
+		open && (
+			<Button hierarchy={advanced ? "secondary" : "primary"} data-strata-dashboard-open="" onClick={open}>
+				{t(advanced ? "advanced" : "entry")}
+			</Button>
+		)
 	);
 }
 
@@ -88,7 +92,8 @@ export function SessionDashboard(props: DashboardOptions & { home: string }) {
 	const { t } = useMessages(dashboardMessages);
 	const offer = useDashboardProposal({ ...props, session: true });
 	if (offer.pending) return <p role="status">{t("loading")}</p>;
-	return <Dashboard {...props} proposal={offer.proposal} onForget={offer.forget} />;
+	if (props.autoRoute && offer.failed) return <NotConfigured failed retry={offer.refresh} back={props.onBack} />;
+	return <Dashboard {...props} proposal={offer.proposal} onForget={offer.forget} onReload={offer.refresh} />;
 }
 
 export function Dashboard(props: DashboardOptions) {
@@ -114,7 +119,87 @@ export function Dashboard(props: DashboardOptions) {
 		boardName: names.thing(row.kind, row.name),
 		sessionPath: location.path.map((p) => names.place(p.kind, p.name)).join(" › "),
 	};
-	return <Visit key={`${workspace}:${thing}:${place.home}:${base}`} {...props} place={place} />;
+	const Screen = props.autoRoute ? Configured : Visit;
+	return <Screen key={`${workspace}:${thing}:${place.home}:${base}`} {...props} place={place} />;
+}
+
+function NotConfigured({ retry, back, failed }: { retry: () => void; back?: () => void; failed?: boolean }) {
+	const { t } = useMessages(dashboardMessages);
+	return (
+		<div className={boardStyles.empty}>
+			<p role="alert">{t(failed ? "loadError" : "proposalLost")}</p>
+			<Button hierarchy="secondary" onClick={retry}>
+				{t("retry")}
+			</Button>
+			{back && (
+				<Button hierarchy="tertiary" onClick={back}>
+					{t("back")}
+				</Button>
+			)}
+		</div>
+	);
+}
+
+// A direct link resolving to a missing registration is not a request to open the editor.
+function Configured(props: DashboardOptions & { place: Destination }) {
+	const { access, board, proposal, onReload } = props;
+	const { t } = useMessages(dashboardMessages);
+	const { overlap } = useAction(access);
+	const [manual, advanced] = useState(false);
+	const [saved, setSaved] = useState<DashboardBinding | null>();
+	const [draft, setDraft] = useState(proposal);
+	const [failed, fail] = useState(false);
+	const retry = () => {
+		setSaved(undefined);
+		setDraft(undefined);
+		onReload?.();
+	};
+	useEffect(() => {
+		if (draft || saved !== undefined || manual) return;
+		const controller = new AbortController();
+		const { signal } = controller;
+		queueMicrotask(async () => {
+			if (signal.aborted) return;
+			const reply = await overlap((ctx) => access.loadDashboard({}, withAbortSignal(signal, ctx)));
+			if (signal.aborted) return;
+			fail(reply.kind !== "done");
+			setSaved(
+				reply.kind === "done" && validBinding(reply.value) && reply.value.session === sessionOf(board.workspace)
+					? reply.value
+					: null,
+			);
+		});
+		return () => controller.abort();
+	}, [access, overlap, draft, saved, manual, board.workspace]);
+	if (manual)
+		return (
+			<Visit
+				{...props}
+				onBack={() => {
+					advanced(false);
+					retry();
+				}}
+			/>
+		);
+	if (!draft && saved === undefined)
+		return (
+			<div role="status">
+				{t("loading")}
+				<SkeletonText lines={3} />
+			</div>
+		);
+	const recipe = draft?.recipe ?? saved?.recipe;
+	if (!recipe) return <NotConfigured failed={failed} retry={retry} back={props.onBack} />;
+	return (
+		<LiveBoard
+			{...props}
+			proposal={draft}
+			saved={saved ?? undefined}
+			recipe={recipe}
+			advanced={() => advanced(true)}
+			retry={retry}
+		/>
+	);
 }
 
 type Screen = "loading" | "loadError" | "edit" | "ready" | "proposal" | "stale";
@@ -253,7 +338,7 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 									onBack();
 								}}
 							>
-								{t("back")}
+								{t(props.autoRoute ? "backLive" : "back")}
 							</Button>
 						)}
 					</div>

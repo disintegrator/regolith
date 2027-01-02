@@ -83,11 +83,13 @@ function Local({
 	thing,
 	calls,
 	clock,
+	automatic,
 }: {
 	session: SessionId;
 	thing: BoardId;
 	calls: DashboardCalls;
 	clock: DashboardClock;
+	automatic: boolean;
 }) {
 	const [open, setOpen] = useState(false);
 	const board = useThing(BoardKind, session, thing, BOARD_READ);
@@ -98,6 +100,7 @@ function Local({
 	return (
 		access && (
 			<Dashboard
+				autoRoute={automatic}
 				board={{ workspace: session, thing }}
 				base={data.manifest.revision}
 				access={{ ...access, ...calls }}
@@ -109,7 +112,7 @@ function Local({
 }
 
 // Real inherited session board and web facet. All discovery, private storage and reads stay in memory here.
-async function fixture(refresh: DashboardRecipe["refresh"] = 60, saved = true) {
+async function fixture(refresh: DashboardRecipe["refresh"] = 60, saved = true, automatic = false) {
 	const page = await componentPage({ as: "owner", facets, viewport: { width: 1440, height: 920, phone: false } });
 	const session = sessionOf(
 		await page.things.makeWorkspace({
@@ -155,6 +158,10 @@ async function fixture(refresh: DashboardRecipe["refresh"] = 60, saved = true) {
 	}
 	const state = {
 		saved: saved ? binding : (null as DashboardBinding | null),
+		automatic,
+		permissions: 0,
+		leases: [] as AbortSignal[],
+		autoApproved: [] as string[],
 		paused: [] as string[],
 		lists: 0,
 		tools: [] as string[],
@@ -183,6 +190,27 @@ async function fixture(refresh: DashboardRecipe["refresh"] = 60, saved = true) {
 			}),
 	};
 	const calls: DashboardCalls = {
+		dashboardAuto: async () => {
+			state.permissions++;
+			return state.automatic;
+		},
+		holdDashboard: async (input, ctx) => {
+			assert.deepEqual(input, { base: 1, automatic: true });
+			const signal = ctx.abortSignal;
+			assert.ok(signal);
+			state.leases.push(signal);
+			if (!signal.aborted)
+				await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+			return null;
+		},
+		setDashboardAuto: async ({ enabled }) => {
+			state.automatic = enabled;
+			return null;
+		},
+		approveDashboardAuto: async ({ plan }) => {
+			state.autoApproved.push(plan.id);
+			return { id: plan.id };
+		},
 		loadDashboard: async () => structuredClone(state.saved),
 		saveDashboard: async ({ binding, trustReadOnly }) => {
 			assert.equal(trustReadOnly, true);
@@ -230,7 +258,7 @@ async function fixture(refresh: DashboardRecipe["refresh"] = 60, saved = true) {
 			return null;
 		},
 	};
-	page.render(<Local session={session} thing={thing} calls={calls} clock={clock} />);
+	page.render(<Local session={session} thing={thing} calls={calls} clock={clock} automatic={automatic} />);
 	return { page, state, advance, binding, result };
 }
 
@@ -579,4 +607,73 @@ it("revokes a substituted query before offering approval", async () => {
 	assert.ok(!page.screen.queryByRole("dialog"));
 	assert.deepEqual(state.approved, []);
 	assert.deepEqual(state.reads, []);
+});
+
+it("does not start a hidden dashboard; renews visible leases only while still opted in", async () => {
+	const { page, state, advance } = await fixture(60, true, true);
+	const visibility = (value: DocumentVisibilityState) => {
+		Object.defineProperty(document, "visibilityState", { configurable: true, value });
+		document.dispatchEvent(new Event("visibilitychange"));
+	};
+	try {
+		visibility("hidden");
+		await press(page, "Live dashboard");
+		await waitFor(() => assert.ok(state.permissions, "loaded the saved preference"));
+		await page.loaded();
+		assert.equal(state.leases.length, 0);
+		assert.deepEqual(state.prepared, []);
+		visibility("visible");
+		await waitFor(() => assert.ok(document.querySelector("[data-strata-plot]"), "first result"));
+		const permissions = state.permissions;
+		advance(3600000);
+		await waitFor(() => assert.deepEqual(state.reads, ["grant-1", "grant-2"]));
+		assert.ok(state.leases[0]?.aborted);
+		assert.ok(state.permissions > permissions);
+		assert.deepEqual(state.autoApproved, state.reads);
+		assert.deepEqual(state.approved, []);
+		await waitFor(() => assert.ok(document.querySelector("[data-strata-plot]"), "renewed result"));
+		state.automatic = false;
+		advance(3600000);
+		await waitFor(() => assert.deepEqual(state.revoked, ["grant-1", "grant-2"]));
+		await page.loaded();
+		assert.ok(state.leases[1]?.aborted);
+		assert.equal(state.leases.length, 2);
+		assert.equal(state.prepared.length, 2);
+		assert.equal(state.reads.length, 2);
+	} finally {
+		Reflect.deleteProperty(document, "visibilityState");
+	}
+});
+
+it("does not restart an unsuccessful automatic read on page return or a timer", async () => {
+	const { page, state, advance } = await fixture(60, true, true);
+	state.answer = async () => {
+		throw new Error("private failure");
+	};
+	await press(page, "Live dashboard");
+	await waitFor(() => assert.deepEqual(state.revoked, ["grant-1"]));
+	assert.ok(state.leases[0]?.aborted);
+	window.dispatchEvent(new PageTransitionEvent("pagehide"));
+	window.dispatchEvent(new PageTransitionEvent("pageshow"));
+	advance(3600000);
+	await page.loaded();
+	assert.deepEqual(state.reads, ["grant-1"]);
+	assert.equal(state.leases.length, 1);
+	assert.doesNotMatch(document.body.textContent ?? "", /private failure/);
+});
+
+it("keeps the completion-based cadence across a lease boundary", async () => {
+	const { page, state, advance } = await fixture(300, true, true);
+	await press(page, "Live dashboard");
+	await waitFor(() => assert.ok(document.querySelector("[data-strata-plot]"), "first result"));
+	// A late timer leaves two minutes on the grant, less than a full interval after delivery.
+	advance(58 * 60000);
+	await waitFor(() => assert.equal(state.reads.length, 2));
+	await page.loaded();
+	advance(2 * 60000);
+	await waitFor(() => assert.deepEqual(state.revoked, ["grant-1"]));
+	await page.loaded();
+	assert.equal(state.leases.length, 1);
+	advance(3 * 60000);
+	await waitFor(() => assert.deepEqual(state.reads, ["grant-1", "grant-1", "grant-2"]));
 });

@@ -85,12 +85,12 @@ it("opens the disabled MCP preview from a session board and returns to the same 
 			.filter((name) =>
 				/mcp|dashboardSources|dashboardTools|prepareDashboard|approveDashboard|refreshDashboard/i.test(name),
 			);
-	await page.screen.findByRole("button", { name: "Live dashboard" });
+	await page.screen.findByRole("button", { name: "Advanced dashboard setup" });
 	const original = document.querySelector<HTMLElement>("[data-strata-capture]")?.dataset.strataCapture;
 	assert.ok(original);
 	assert.ok(document.querySelector("[data-strata-evidence]"));
 	assert.ok(!page.screen.queryByRole("button", { name: "Check Datadog MCP" }));
-	await press(page, "Live dashboard");
+	await press(page, "Advanced dashboard setup");
 	await page.user.click(await page.screen.findByText("Other private previews", { selector: "summary" }));
 	await page.screen.findByRole("button", { name: "Check Datadog MCP" });
 	await page.loaded();

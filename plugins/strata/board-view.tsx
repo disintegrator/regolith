@@ -1,5 +1,6 @@
 // Evidence routes never contain private dashboard configuration, values or approvals.
 import { IconButton, Button, SkeletonText } from "@earendil-works/elanor-react";
+import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { useRead } from "./use-read.ts";
@@ -12,7 +13,6 @@ import {
 	type ThingViewProps,
 	TitleRow,
 	useAction,
-	useLinks,
 	useLocate,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
@@ -21,10 +21,10 @@ import styles from "./board.module.css";
 import { seriesOf } from "./columns.ts";
 import { transformed } from "./transforms.ts";
 import { BoardActions } from "./catalog.tsx";
-import { type BoardKind, BoardView } from "./contract.ts";
+import type { BoardKind } from "./contract.ts";
 import { dashboardMessages } from "./dashboard-messages.ts";
-import { useDashboardProposal } from "./dashboard-proposal.ts";
-import { Dashboard, DashboardEntry } from "./dashboard-view.tsx";
+import { useDashboardSession } from "./dashboard-proposal.ts";
+import { Dashboard, DashboardEntry, SessionDashboard } from "./dashboard-view.tsx";
 import { McpPreview } from "./mcp-view.tsx";
 import { type Engine, jsEngine, loadEngine } from "./engine.ts";
 import { EvidenceLink, ReviewPanel, Tray } from "./evidence.tsx";
@@ -37,7 +37,7 @@ import { type PlotCursor, plotCursor } from "./plot.ts";
 import { PreviewActions } from "./once-view.tsx";
 import { PanelGroups } from "./panel-groups.tsx";
 import { LogPanel, Waterfall } from "./panels.tsx";
-import { ProjectDashboard } from "./project-dashboard.tsx";
+import { ProjectDashboard, InSession } from "./project-dashboard.tsx";
 import type { BoardSpot, CaptureSpot } from "./route.ts";
 import { Trend } from "./trend.tsx";
 import { viewMessages } from "./view-messages.ts";
@@ -45,15 +45,17 @@ import { viewMessages } from "./view-messages.ts";
 export const BOARD_READ = ["manifest"] as const;
 export type Props = ThingViewProps<typeof BoardKind, typeof BOARD_READ, BoardSpot> & {
 	openDashboard?: () => void;
-	reviewDashboard?: () => void;
+	advancedDashboard?: boolean;
+	sessionDashboard?: typeof SessionDashboard;
 };
 export type Reader = NonNullable<Props["held"]["can"]["read"]>;
 type Metadata = Manifest["captures"][number];
 
+type Visit = { key: string } & ({ mode: "auto"; target: SessionId } | { mode: "manual" | "evidence" | "retry" });
+
 export function Board(board: Props) {
 	const { workspace, thing, held, route } = board;
 	const { t } = useMessages(dashboardMessages);
-	const links = useLinks();
 	const location = useLocate({ kind: "thing", workspace, thing });
 	const row = locatedThing(location);
 	const kind = location.kind === "ready" ? location.path.at(-1)?.kind : undefined;
@@ -61,74 +63,76 @@ export function Board(board: Props) {
 	const project = kind === Project.name;
 	const home = row?.from ?? workspace;
 	const can = route.value.kind !== "invalid" && held.can.read && held.can.edit && held.can.previewOnce;
-	const access = can && row?.letIn && row.available ? can : undefined;
+	const access = can && row?.letIn && row.available && (session || project) ? can : undefined;
 	const base = held.data.manifest.revision;
 	const key = JSON.stringify([workspace, thing, base, home, route.value]);
-	const [selected, select] = useState<{
-		key: string;
-		mode: "dashboard" | "proposal" | "evidence" | "check" | "stale";
-		expected?: string;
-	}>();
-	// A navigation to a mark, grant loss or a different revision must end even a paused private visit.
-	if (selected && (!access || selected.key !== key)) select(undefined);
-	const mode = selected?.key === key ? selected.mode : undefined;
-	const onBack = () => select({ key, mode: "evidence" });
-	const offer = useDashboardProposal({
-		board,
-		base,
-		home,
-		session,
-		access,
-		watch: !mode || mode === "evidence",
-		latest: route.value.kind === "latest",
-	});
-	if (access && session && mode === "check") {
-		if (offer.pending) return <p role="status">{t("loading")}</p>;
-		select({ key, mode: offer.proposal && offer.proposal.id === selected?.expected ? "proposal" : "stale" });
-		return null;
-	}
-	if (access && mode === "stale")
-		return (
-			<div className={styles.empty}>
-				<p role="alert">{t("proposalLost")}</p>
-				<Button onClick={onBack}>{t("back")}</Button>
-			</div>
-		);
-	// Only an empty piece may default to a proposal. Resolve it before Evidence canonicalizes to a capture.
-	if (route.value.kind === "latest" && !mode && can) {
-		if (location.kind === "loading" || (session && offer.pending)) return <p role="status">{t("loading")}</p>;
-		if (access && session) select({ key, mode: offer.proposal ? "proposal" : "evidence" });
-	}
-	if (access && mode && mode !== "evidence") {
-		if (project) return <ProjectDashboard key={key} {...{ board, onBack, home }} />;
-		if (session)
+	const [selected, select] = useState<Visit>();
+	const visit = selected?.key === key && access ? selected : undefined;
+	if (selected && !visit) select(undefined);
+	const latest = route.value.kind === "latest";
+	const hint = useDashboardSession({ board, base, home, access, latest, watch: !visit || visit.mode === "evidence" });
+	const keepEvidence = () => select({ key, mode: "evidence" });
+	const onBack = () => {
+		keepEvidence();
+		hint.refresh();
+	};
+	const open = () => {
+		if (hint.target) select({ key, mode: "auto", target: hint.target });
+		else if (hint.failed) {
+			hint.refresh();
+			select({ key, mode: "retry" });
+		} else select({ key, mode: "manual" });
+	};
+	// Never default a citation, frozen capture or user-selected evidence view to a private visit.
+	// A late hint may take over only the untouched empty route. Pin a visit to its original hold.
+	if ((latest && !visit && can) || visit?.mode === "retry") {
+		if (location.kind === "loading" || hint.initial || (visit && hint.pending))
+			return <p role="status">{t("loading")}</p>;
+		if (access && hint.target) {
+			select({ key, mode: "auto", target: hint.target });
+			return null;
+		}
+		if (visit?.mode === "retry" || hint.failed)
 			return (
-				<Dashboard
-					key={key}
-					{...{ board, base, access, onBack }}
-					proposal={mode === "proposal" ? offer.proposal : undefined}
-					onForget={offer.forget}
-					legacy={<McpPreview {...{ board, base, access }} />}
-				/>
+				<div className={styles.empty}>
+					<p role="alert">{t("loadError")}</p>
+					<Button onClick={hint.refresh} disabled={hint.pending}>
+						{t("load")}
+					</Button>
+					<Button onClick={onBack}>{t("back")}</Button>
+				</div>
 			);
 	}
-	const target = offer.target;
-	// At home the invitation is only a link to the recipient's session. Never read a recipe on that hold.
-	const reviewDashboard = target
-		? () => links.open({ kind: "thing", workspace: target, thing }, { kind: "view", view: BoardView })
-		: offer.proposal
-			? () => {
-					offer.refresh();
-					select({ key, mode: "check", expected: offer.proposal?.id });
-				}
-			: undefined;
-	// Keep the evidence view mounted when Edit is withdrawn, including on ordinary boards.
+	if (access && visit?.mode === "auto") {
+		if (visit.target !== workspace)
+			return <InSession key={key} {...{ board, home, onBack }} workspace={visit.target} />;
+		const Direct = board.sessionDashboard ?? SessionDashboard;
+		return <Direct key={key} {...{ board, home, base, access, onBack }} autoRoute />;
+	}
+	if (access && visit?.mode === "manual") {
+		if (project) return <ProjectDashboard key={key} {...{ board, home, onBack }} />;
+		return (
+			<Dashboard
+				key={key}
+				{...{ board, base, access, onBack }}
+				legacy={<McpPreview {...{ board, base, access }} />}
+			/>
+		);
+	}
+	const protect = latest && !visit && access ? keepEvidence : undefined;
 	return (
-		<Evidence
-			{...board}
-			reviewDashboard={reviewDashboard}
-			openDashboard={access && (session || project) ? () => select({ key, mode: "dashboard" }) : undefined}
-		/>
+		<div
+			style={{ display: "contents" }}
+			onPointerDownCapture={protect}
+			onKeyDownCapture={protect}
+			onInputCapture={protect}
+		>
+			<Evidence
+				{...board}
+				advancedDashboard={!hint.target && !hint.failed}
+				openDashboard={access && !hint.initial ? open : undefined}
+			/>
+		</div>
 	);
 }
 
@@ -141,10 +145,11 @@ function Evidence(props: Props) {
 	const automatic = definition.binding && (manifest.dashboard || !latest);
 	// Resolve only the empty piece. A new shared capture can never displace a selected one.
 	useEffect(() => {
-		if (spot.kind !== "latest") return;
+		// Keep an unconfigured dashboard’s empty route eligible for a later private setup.
+		if (spot.kind !== "latest" || props.openDashboard) return;
 		if (automatic) route.replace({ kind: "live" });
 		else if (latest) route.replace({ kind: "capture", capture: latest });
-	}, [automatic, latest, route, spot.kind]);
+	}, [automatic, latest, route, spot.kind, props.openDashboard]);
 	const read = held.can.read;
 	const engine = useEngine();
 	if (!read || spot.kind === "invalid") return <Unavailable {...props} />;
@@ -152,7 +157,7 @@ function Evidence(props: Props) {
 		return (
 			<div className={styles.empty}>
 				<p>{t("noCapture")}</p>
-				<DashboardEntry open={props.openDashboard} review={props.reviewDashboard} />
+				<DashboardEntry open={props.openDashboard} advanced={props.advancedDashboard} />
 				<PreviewActions board={props} />
 				<BoardActions {...props} />
 			</div>
@@ -215,7 +220,7 @@ function Unavailable(props: Props) {
 	return (
 		<div data-strata-unavailable="" className={styles.empty}>
 			<p role="status">{t("missing")}</p>
-			<DashboardEntry open={props.openDashboard} review={props.reviewDashboard} />
+			<DashboardEntry open={props.openDashboard} advanced={props.advancedDashboard} />
 			<BoardActions {...props} />
 		</div>
 	);
@@ -492,7 +497,7 @@ function Header(props: InvestigationProps & { meta: Metadata }) {
 				name={`${service} · ${region}`}
 				actions={
 					<div className={styles.line}>
-						<DashboardEntry open={props.openDashboard} review={props.reviewDashboard} />
+						<DashboardEntry open={props.openDashboard} advanced={props.advancedDashboard} />
 						<strong>{t("frozen")}</strong>
 						<EvidenceLink board={props} spot={picked} />
 					</div>

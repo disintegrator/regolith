@@ -8,8 +8,8 @@ import { AgentConversation, SessionWorkspace } from "@earendil-works/pi-roam/v1/
 import { targetPath } from "@earendil-works/pi-roam/v1/testing";
 import { componentPage, type ComponentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { navigate } from "@earendil-works/pi-roam/v1/web";
-import { waitFor, within } from "@testing-library/dom";
-import { useMemo } from "react";
+import { waitFor } from "@testing-library/dom";
+import { type ComponentProps, useMemo } from "react";
 import { Board, type Props } from "../../plugins/strata/board-view.tsx";
 import {
 	BoardKind,
@@ -18,7 +18,7 @@ import {
 	type DashboardProposal,
 	type DashboardResult,
 } from "../../plugins/strata/contract.ts";
-import type { DashboardCalls } from "../../plugins/strata/dashboard-view.tsx";
+import { type DashboardCalls, SessionDashboard } from "../../plugins/strata/dashboard-view.tsx";
 import { strataPlugin } from "../../plugins/strata/plugin.ts";
 import { dashboardWindow } from "../../plugins/strata/source/dashboard-args.ts";
 import type { DashboardBinding, DashboardRecipe } from "../../plugins/strata/source/dashboard-recipe.ts";
@@ -29,7 +29,7 @@ const recipe: DashboardRecipe = {
 	version: 1,
 	title: "Cloud study",
 	minutes: 15,
-	refresh: 0,
+	refresh: 60,
 	filters: [],
 	panels: ["Dawn", "Dusk"].map((title) => ({
 		id: title,
@@ -76,12 +76,38 @@ function readings(): DashboardResult {
 }
 
 // Keep the real view, session hold, permissions and route. Replace only dashboard RPCs with local answers.
-async function fixture(mode: "single" | "ambiguous" | "pending" | "capture" | "home" | "empty" = "single") {
+type Mode =
+	| "home"
+	| "stale"
+	| "cold"
+	| "ambiguous"
+	| "incomplete"
+	| "unsupported"
+	| "capture"
+	| "empty"
+	| "saved"
+	| "disabled"
+	| "denied"
+	| "pending"
+	| "delayed"
+	| "registering";
+async function fixture(mode: Mode = "home") {
+	function LocalSessionDashboard(props: ComponentProps<typeof SessionDashboard>) {
+		assert.equal(props.board.workspace, session, "the inherited session, never project authority");
+		const access = useMemo(() => ({ ...props.access, ...calls }), [props.access]);
+		return <SessionDashboard {...props} access={access} />;
+	}
 	function Local(props: Props) {
 		const { held } = props;
 		const access = held.can.previewOnce;
-		const previewOnce = useMemo(() => access && { ...access, ...calls }, [access]);
-		return <Board {...props} held={{ ...held, can: { ...held.can, previewOnce } }} />;
+		const previewOnce = useMemo(() => access && { ...access, dashboardSession: calls.dashboardSession }, [access]);
+		return (
+			<Board
+				{...props}
+				held={{ ...held, can: { ...held.can, previewOnce } }}
+				sessionDashboard={LocalSessionDashboard}
+			/>
+		);
 	}
 	const page = await componentPage({
 		as: "owner",
@@ -112,10 +138,11 @@ async function fixture(mode: "single" | "ambiguous" | "pending" | "capture" | "h
 		name: "Local board",
 		input: {},
 	});
-	for (const type of [Mentions, AgentConversation]) page.calls.refuseHolds(type, "Proposals must not start a worker");
+	for (const type of [Mentions, AgentConversation])
+		page.calls.refuseHolds(type, "Dashboard must not open a conversation");
 	const proposal: DashboardProposal = {
 		id: "proposal",
-		base: 1,
+		base: mode === "stale" ? 2 : 1,
 		board: thing as Props["thing"],
 		home: project,
 		session,
@@ -127,35 +154,45 @@ async function fixture(mode: "single" | "ambiguous" | "pending" | "capture" | "h
 		session,
 		bindings: [{ alias: "sky", source: source.id, tool: tool.name, fingerprint: tool.fingerprint }],
 	};
-	const plan: DashboardPlan = {
-		...proposal,
-		id: "grant",
-		timeoutMs: 30000,
-		bindings: [{ ...binding.bindings[0]!, name: source.name, generation: "one" }],
-	};
-	const pending = Promise.withResolvers<DashboardProposal>();
+	const visibility = (shown: boolean) =>
+		page.things.setSwitch({ workspace: session, item: { kind: "thing", thing }, shown });
+	if (mode === "denied") await visibility(false);
+	const saved = mode === "saved" || mode === "disabled" || mode === "denied";
+	const late = Promise.withResolvers<DashboardResult>();
+	const delayed = Promise.withResolvers<DashboardProposal>();
+	const registration = Promise.withResolvers<void>();
 	const state = {
-		offered: mode !== "empty",
-		lookups: 0,
-		hints: 0,
+		offered: !saved && mode !== "empty",
 		dismissed: [] as string[],
 		listed: 0,
-		listingFails: false,
 		checked: [] as string[],
-		registered: null as DashboardBinding | null,
-		prepared: [] as DashboardBinding[],
-		approved: [] as DashboardPlan[],
+		registered: saved ? binding : (null as DashboardBinding | null),
+		enabled: saved && mode !== "disabled",
+		events: [] as string[],
 		reads: [] as string[],
 		revoked: [] as string[],
+		signal: undefined as AbortSignal | undefined,
+		grants: 0,
+		proposalSignal: undefined as AbortSignal | undefined,
+		registrationSignal: undefined as AbortSignal | undefined,
+		holds: [] as AbortSignal[],
 	};
-	const calls: DashboardCalls = {
-		dashboardProposalSession: async () => {
-			state.hints++;
-			return mode === "home" && state.offered ? session : null;
+	const calls: DashboardCalls &
+		Pick<NonNullable<Props["held"]["can"]["previewOnce"]>, "dashboardSession" | "holdDashboard"> = {
+		dashboardSession: async () => (state.offered || state.registered ? session : null),
+		holdDashboard: async ({ automatic }, ctx) => {
+			const signal = ctx.abortSignal;
+			assert.ok(signal);
+			if (automatic) assert.ok(state.enabled, "automatic session hold requires opt-in");
+			else assert.equal(mode, "cold");
+			state.holds.push(signal);
+			if (!signal.aborted)
+				await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+			return null;
 		},
-		dashboardProposal: async () => {
-			state.lookups++;
-			return state.offered ? (mode === "pending" ? pending.promise : structuredClone(proposal)) : null;
+		dashboardProposal: async (_, ctx) => {
+			state.proposalSignal = ctx.abortSignal;
+			return mode === "delayed" ? delayed.promise : state.offered ? structuredClone(proposal) : null;
 		},
 		dismissDashboardProposal: async ({ id }) => {
 			state.offered = false;
@@ -164,36 +201,64 @@ async function fixture(mode: "single" | "ambiguous" | "pending" | "capture" | "h
 		},
 		dashboardSources: async () => {
 			state.listed++;
-			return mode === "ambiguous" || state.listingFails ? [source, other] : [source];
+			if (mode === "cold" && !state.holds.length) return [];
+			return mode === "ambiguous" || mode === "incomplete" ? [source, other] : [source];
 		},
 		dashboardTools: async ({ source }) => {
 			state.checked.push(source);
-			if (state.listingFails && source === other.id) return [];
-			return [{ ...tool, name: "read_metrics" }, tool];
+			if (mode === "incomplete" && source === other.id) return [];
+			const generic = { ...tool, name: "read_metrics" };
+			return mode === "unsupported" ? [generic] : [generic, tool];
 		},
-		loadDashboard: async () => state.registered,
-		registerDashboardProposal: async ({ id, base, binding, trustReadOnly }) => {
+		loadDashboard: async () => structuredClone(state.registered),
+		registerDashboardProposal: async ({ id, base, binding: input, trustReadOnly }, ctx) => {
+			state.events.push("register");
+			if (mode === "registering") {
+				state.registrationSignal = ctx.abortSignal;
+				await registration.promise;
+			}
 			assert.equal(id, proposal.id);
 			assert.equal(base, 1);
 			assert.equal(trustReadOnly, true);
+			assert.deepEqual(input, binding);
 			state.offered = false;
-			state.registered = structuredClone(binding);
+			state.registered = structuredClone(input);
+			return null;
+		},
+		dashboardAuto: async () => state.enabled,
+		setDashboardAuto: async ({ base, binding: input, enabled }) => {
+			state.events.push(enabled ? "enable" : "disable");
+			assert.equal(base, 1);
+			assert.deepEqual(input, state.registered);
+			state.enabled = enabled;
 			return null;
 		},
 		saveDashboard: async () => assert.fail("proposal bypassed registration"),
 		removeDashboard: async () => assert.fail("unexpected deletion"),
-		prepareDashboard: async ({ binding }) => {
-			state.prepared.push(binding);
-			return plan;
+		prepareDashboard: async ({ binding: input }): Promise<DashboardPlan> => {
+			state.events.push("prepare");
+			assert.ok(state.enabled);
+			assert.deepEqual(input, state.registered);
+			return {
+				...proposal,
+				id: `grant-${++state.grants}`,
+				timeoutMs: 30000,
+				bindings: [{ ...input.bindings[0]!, name: source.name, generation: "one" }],
+			};
 		},
-		approveDashboard: async ({ plan }) => {
-			state.approved.push(plan);
+		approveDashboard: async () => assert.fail("manual approval cannot start a live visit"),
+		approveDashboardAuto: async ({ plan }) => {
+			state.events.push("approve");
+			assert.ok(state.enabled);
 			return { id: plan.id };
 		},
-		dashboardCurrent: async () => true,
-		refreshDashboard: async ({ id }) => {
+		dashboardCurrent: async () => state.enabled,
+		refreshDashboard: async ({ id }, ctx) => {
+			state.events.push("read");
 			state.reads.push(id);
-			return readings();
+			state.signal = ctx.abortSignal;
+			assert.ok(state.enabled);
+			return mode === "pending" && state.reads.length === 1 ? late.promise : readings();
 		},
 		revokeDashboard: async ({ id }) => {
 			state.revoked.push(id);
@@ -213,10 +278,13 @@ async function fixture(mode: "single" | "ambiguous" | "pending" | "capture" | "h
 		{ kind: "view", view: BoardView },
 	);
 	if (mode === "capture") {
+		// Take a capture address before making the proposal available.
+		state.offered = false;
 		navigate(home);
 		await page.screen.findByRole("button", { name: "Preview once" });
 		const id = document.querySelector<HTMLElement>("[data-strata-capture]")?.dataset.strataCapture;
 		assert.ok(id);
+		state.offered = true;
 		navigate(
 			targetPath(
 				[page.pi, page.team, project, session],
@@ -225,168 +293,284 @@ async function fixture(mode: "single" | "ambiguous" | "pending" | "capture" | "h
 				["capture", id],
 			),
 		);
-	} else navigate(mode === "home" ? home : path);
-	return { page, path, home, state, binding, plan, proposal, pending };
+	} else navigate(mode === "stale" ? path : home);
+	return { page, home, path, state, binding, proposal, late, visibility, delayed, registration };
 }
 
-it("shows a simulated proposal on session open, then plots only approved readings without editing", async () => {
-	const { page, state, binding, plan } = await fixture();
-	const sample = await page.screen.findByRole("region", { name: "Simulated layout" });
-	assert.equal(sample.querySelectorAll("[data-strata-plot]").length, 2);
-	assert.equal(within(sample).getAllByRole("button", { name: "Simulated A" }).length, 2);
-	assert.match(sample.textContent!, /invented.*runs no queries/);
-	assert.ok(page.screen.getByText("SIMULATED"));
+const enable = "Enable live dashboard";
+const plot = "[data-strata-dashboard] [data-strata-plot]";
+function noSetup(page: ComponentPage) {
+	assert.ok(!page.screen.queryByRole("dialog"));
+	assert.ok(!page.screen.queryByRole("checkbox"));
 	assert.ok(!page.screen.queryByRole("textbox", { name: "Dashboard title" }));
-	await page.loaded();
-	assert.equal(state.listed, 0);
-	assert.deepEqual(state.checked, []);
-	assert.deepEqual(state.reads, []);
-	await press(page, "Find compatible sources");
-	const review = await page.screen.findByRole("button", { name: "Review & save" });
-	await waitFor(() => assert.ok(!disabled(review), "only matching source selected"));
-	assert.deepEqual(state.checked, [source.id]);
-	assert.ok(page.screen.getByText(/one matching Datadog tool/i));
-	await page.user.click(review);
-	const save = await page.screen.findByRole("button", { name: "Save privately" });
-	assert.ok(disabled(save));
-	assert.equal(state.registered, null);
-	const dialog = page.screen.getByRole("dialog");
-	assert.ok(dialog.textContent!.includes(source.name));
-	assert.ok(dialog.textContent!.includes(tool.name));
-	await page.user.click(page.screen.getByRole("checkbox", { name: /I trust this server/ }));
-	await page.user.click(save);
-	await page.screen.findByRole("button", { name: "Review access" });
-	assert.deepEqual(state.registered, binding);
-	assert.deepEqual(state.prepared, []);
-	assert.deepEqual(state.reads, []);
-	await press(page, "Review access");
-	const run = await page.screen.findByRole("button", { name: "Run once" });
-	assert.ok(disabled(run));
-	assert.deepEqual(state.prepared, [binding]);
-	await page.user.click(page.screen.getByRole("checkbox", { name: /I reviewed the sources/ }));
-	assert.deepEqual(state.approved, []);
-	assert.deepEqual(state.reads, []);
-	await page.user.click(run);
-	await page.screen.findByRole("button", { name: "Discard result" });
-	assert.deepEqual(state.approved, [plan]);
-	assert.deepEqual(state.reads, [plan.id]);
-	assert.ok(!document.querySelector("[data-strata-sample]"));
-	const plots = document.querySelectorAll<HTMLElement>("[data-strata-dashboard] [data-strata-plot]");
-	assert.equal(plots.length, 2);
+	assert.ok(
+		!page.screen.queryByRole("button", {
+			name: /Find (compatible )?sources|Review & save|Review access|Save privately|Run once|Start live|Choose server|Edit dashboard/,
+		}),
+	);
+	assert.ok(!page.screen.queryByText("Choose a session for this dashboard"));
+	assert.ok(!document.querySelector("[data-strata-sample],[data-strata-preview]"));
+}
+async function ready(page: ComponentPage) {
+	const button = await page.screen.findByRole("button", { name: enable });
+	await waitFor(() => assert.ok(!disabled(button), "matched server ready for enable"));
+	return button;
+}
+async function charts(page: ComponentPage) {
+	await waitFor(() => assert.equal(document.querySelectorAll(plot).length, 2, "both live charts"));
+	assert.ok(!document.querySelector("[data-strata-waiting]"));
+	noSetup(page);
+	const plots = document.querySelectorAll<HTMLElement>(plot);
 	plots[0].focus();
 	await page.user.keyboard("{Home}");
 	await waitFor(() => assert.match(plots[1].ariaValueText ?? "", /811 count/));
 	assert.match(plots[0].ariaValueText ?? "", /810 count/);
-	assert.ok(!decodeURIComponent(location.href).includes(recipe.title));
+}
+function visible(value: DocumentVisibilityState) {
+	Object.defineProperty(document, "visibilityState", { configurable: true, value });
+	document.dispatchEvent(new Event("visibilitychange"));
+	if (value === "visible") Reflect.deleteProperty(document, "visibilityState");
+}
+
+it("opens the proposed dashboard at project home and plots both series after one Enable action", async () => {
+	const { page, state, binding, home } = await fixture();
+	const button = await ready(page);
+	noSetup(page);
+	assert.equal(location.pathname + location.search, home);
+	assert.equal(state.registered, null);
+	assert.equal(state.holds.length, 0);
+	assert.deepEqual(state.events, []);
+	assert.deepEqual(state.checked, [source.id]);
+	assert.ok(document.body.textContent!.includes(source.name));
+	assert.ok(document.body.textContent!.includes(tool.name));
+	assert.equal(document.querySelectorAll(plot).length, 0);
+	assert.equal(document.querySelectorAll("[data-strata-panel][data-strata-waiting]").length, 2);
+	await page.user.click(button);
+	await charts(page);
+	assert.deepEqual(state.events, ["register", "enable", "prepare", "approve", "read"]);
+	assert.deepEqual(state.registered, binding);
+	assert.equal(location.pathname + location.search, home);
 	assert.ok(
 		!page.calls.log.some(({ method }) => /mcp|dashboardSources|refreshDashboard|supply|revise|freeze/i.test(method)),
 	);
 });
 
-it("keeps deep-linked evidence open until review and dismisses a proposal without discovery", async () => {
-	const { page, path, home, state, proposal } = await fixture("capture");
-	const open = await page.screen.findByRole("button", { name: "Review proposed dashboard" });
+it("opens saved approval directly to charts, with setup behind Settings and a persistent opt-out", async () => {
+	const { page, state, path } = await fixture("saved");
+	await charts(page);
+	assert.deepEqual(state.events, ["prepare", "approve", "read"]);
+	assert.ok(!page.screen.queryByRole("button", { name: enable }));
+	assert.ok(!page.screen.queryByRole("button", { name: "Disable live dashboard" }));
+	await page.user.click(await page.screen.findByText("Settings", { selector: "summary" }));
+	await press(page, "Disable live dashboard");
+	await waitFor(() => assert.equal(state.enabled, false));
+	navigate(path);
+	await page.loaded();
+	await ready(page);
+	assert.ok(!document.querySelector(plot));
+	assert.deepEqual(state.reads, ["grant-1"]);
+});
+
+it("never reads an ordinary saved registration without an explicit live opt-in", async () => {
+	const { page, state } = await fixture("disabled");
+	const button = await ready(page);
+	await page.loaded();
+	assert.deepEqual(state.events, []);
+	await page.user.click(button);
+	await charts(page);
+	assert.deepEqual(state.events, ["enable", "prepare", "approve", "read"]);
+});
+
+it("aborts the hidden read, rejects late data and resumes with a fresh grant on return", async () => {
+	const { page, state, late } = await fixture("pending");
+	await page.user.click(await ready(page));
+	await waitFor(() => assert.deepEqual(state.reads, ["grant-1"]));
+	const signal = state.signal;
+	try {
+		visible("hidden");
+		await waitFor(() => assert.ok(signal?.aborted, "in-flight refresh cancelled"));
+		late.resolve(readings());
+		await page.loaded();
+		assert.deepEqual(state.revoked, ["grant-1"]);
+		assert.ok(state.holds[0]?.aborted);
+		assert.deepEqual(state.reads, ["grant-1"]);
+		assert.ok(!document.querySelector(plot));
+	} finally {
+		visible("visible");
+	}
+	await charts(page);
+	assert.deepEqual(state.reads, ["grant-1", "grant-2"]);
+	assert.equal(state.events.filter((e) => e === "enable").length, 1);
+});
+
+it("does not revive a manual pause on visibility change", async () => {
+	const { page, state } = await fixture("saved");
+	await charts(page);
+	await press(page, "Pause");
+	await page.screen.findByRole("button", { name: "Resume" });
+	visible("hidden");
+	await page.loaded();
+	visible("visible");
+	await page.loaded();
+	assert.deepEqual(state.reads, ["grant-1"]);
+	await press(page, "Resume");
+	await waitFor(() => assert.deepEqual(state.reads, ["grant-1", "grant-2"]));
+});
+
+it("never substitutes project access when the target session cannot inherit the board", async () => {
+	const { page, state } = await fixture("denied");
+	await page.screen.findByText(/Couldn’t open this dashboard/);
+	assert.equal(state.listed, 0);
+	assert.ok(!document.body.textContent!.includes(recipe.title));
+	assert.deepEqual(state.events, []);
+});
+
+it("withdraws the readings when the session loses access to a visible board", async () => {
+	const { page, state, visibility } = await fixture("saved");
+	await charts(page);
+	await visibility(false);
+	await page.screen.findByText(/Couldn’t open this dashboard/);
+	assert.ok(!document.querySelector(plot));
+	assert.deepEqual(state.reads, ["grant-1"]);
+});
+
+for (const [mode, notice] of [
+	["ambiguous", /Several servers offer/],
+	["unsupported", /No connected server offers/],
+	["incomplete", /Couldn’t verify sources/],
+] as const) {
+	it(`does not grant live access for an ${mode} catalog`, async () => {
+		const { page, state } = await fixture(mode);
+		await page.screen.findByText(notice);
+		const button = page.screen.queryByRole("button", { name: enable });
+		assert.ok(!button || disabled(button));
+		assert.deepEqual(state.events, []);
+		assert.equal(state.registered, null);
+		if (mode === "ambiguous") {
+			await page.user.click(await page.screen.findByText("Settings", { selector: "summary" }));
+			const selector = '[data-strata-dashboard-server="sky"]';
+			const picker = await waitFor(() => {
+				const button = document.querySelector<HTMLElement>(`${selector}:is(button),${selector} button`);
+				assert.ok(button && !disabled(button), "server picker inside Settings");
+				return button;
+			});
+			picker.focus();
+			await page.user.keyboard("{Enter}");
+			(await page.screen.findByRole("menuitemradio", { name: /First fixture/ })).focus();
+			await page.user.keyboard("{Enter}");
+			await ready(page);
+			assert.deepEqual(state.events, []);
+		}
+	});
+}
+
+it("keeps a deep link on its capture until the dashboard is opened", async () => {
+	const { page, state, proposal } = await fixture("capture");
+	const open = await page.screen.findByRole("button", { name: "Live dashboard" });
 	const capture = document.querySelector<HTMLElement>("[data-strata-capture]")?.dataset.strataCapture;
 	assert.ok(capture);
-	assert.ok(!document.querySelector("[data-strata-sample]"));
+	assert.equal(state.listed, 0);
 	await page.user.click(open);
-	await page.screen.findByRole("region", { name: "Simulated layout" });
+	await ready(page);
 	page.setLanguage("de");
-	const sample = await page.screen.findByRole("region", { name: "Simuliertes Layout" });
-	assert.match(sample.textContent!, /erfunden.*keine Abfragen/);
+	await page.screen.findByRole("button", { name: "Live-Dashboard aktivieren" });
+	await page.user.click(await page.screen.findByText("Einstellungen", { selector: "summary" }));
 	await press(page, "Vorschlag verwerfen");
 	await waitFor(() => assert.deepEqual(state.dismissed, [proposal.id]));
 	await waitFor(() =>
 		assert.equal(document.querySelector<HTMLElement>("[data-strata-capture]")?.dataset.strataCapture, capture),
 	);
-	navigate(home);
-	await page.loaded();
-	navigate(path);
-	await page.screen.findByRole("button", { name: "Live-Dashboard" });
-	assert.ok(!document.querySelector("[data-strata-sample]"));
-	assert.equal(state.listed, 0);
-	assert.equal(state.registered, null);
-	assert.deepEqual(state.reads, []);
+	assert.deepEqual(state.events, []);
 });
 
-it("does not treat an ambiguous or incomplete listing as one compatible tool", async () => {
-	const { page, state } = await fixture("ambiguous");
-	await press(page, "Find compatible sources");
-	await page.screen.findByText(/Several servers offer/);
-	assert.equal(state.checked.length, 2);
-	assert.ok(disabled(page.screen.getByRole("button", { name: "Review & save" })));
-	state.listingFails = true;
-	await press(page, "Find compatible sources");
-	await page.screen.findByText(/Couldn’t verify sources/);
-	assert.equal(state.checked.length, 4);
-	assert.ok(!page.screen.queryByText(/one matching Datadog tool/i));
-	assert.ok(disabled(page.screen.getByRole("button", { name: "Review & save" })));
-	assert.ok(!page.screen.queryByRole("dialog"));
-	assert.equal(state.registered, null);
-	assert.deepEqual(state.prepared, []);
-	assert.deepEqual(state.reads, []);
-});
-
-it("does not reveal a delayed session proposal on the home board", async () => {
-	const { page, home, pending, proposal, state } = await fixture("pending");
-	await waitFor(() => assert.ok(state.lookups > 0, "session lookup"));
-	navigate(home);
-	await page.screen.findByRole("button", { name: "Preview once" });
-	pending.resolve(proposal);
-	await page.loaded();
-	assert.ok(!document.body.textContent!.includes(recipe.title));
-	assert.ok(!document.querySelector("[data-strata-sample]"));
-	assert.equal(state.listed, 0);
-	assert.deepEqual(state.reads, []);
-});
-
-it("exposes only a link at home and requests the proposal through the session hold", async () => {
-	const { page, path, state } = await fixture("home");
-	const link = await page.screen.findByRole("button", { name: "Review proposed dashboard" });
-	assert.ok(state.hints > 0);
-	assert.equal(state.lookups, 0);
-	assert.ok(document.querySelector("[data-strata-evidence]"));
-	assert.ok(!document.body.textContent!.includes(recipe.title));
-	assert.ok(!document.querySelector("[data-strata-sample]"));
-	await page.user.click(link);
-	await page.screen.findByRole("heading", { name: "Proposed dashboard" }, { timeout: 1800 });
-	assert.equal(location.pathname + location.search, path);
-	assert.equal(state.listed, 0);
-	assert.deepEqual(state.reads, []);
-});
-
-it("keeps ordinary evidence available to a session with no proposal", async () => {
+it("preserves ordinary evidence and hides dashboard setup behind an explicit advanced action", async () => {
 	const { page, state } = await fixture("empty");
-	await page.screen.findByRole("button", { name: "Live dashboard" });
-	await page.loaded();
+	await page.screen.findByRole("button", { name: "Advanced dashboard setup" });
 	assert.ok(document.querySelector("[data-strata-evidence]"));
-	assert.ok(!page.screen.queryByRole("button", { name: "Review proposed dashboard" }));
 	assert.equal(state.listed, 0);
-	assert.deepEqual(state.reads, []);
+	assert.deepEqual(state.events, []);
 });
 
-it("ignores a late proposal for a different board revision", async () => {
-	const { page, pending, proposal, state } = await fixture("pending");
-	await waitFor(() => assert.ok(state.lookups > 0, "proposal lookup"));
-	pending.resolve({ ...proposal, base: proposal.base + 1 });
-	await page.screen.findByRole("button", { name: "Live dashboard" });
+it("starts a cold session only on request without authorizing a metric read", async () => {
+	const { page, state } = await fixture("cold");
+	const start = await page.screen.findByRole("button", { name: "Connect to Datadog" });
+	assert.equal(state.holds.length, 0);
+	assert.deepEqual(state.events, []);
+	await page.user.click(start);
+	const button = await ready(page);
+	assert.equal(state.holds.length, 1);
+	assert.deepEqual(state.events, []);
+	await page.user.click(button);
+	await charts(page);
+	assert.deepEqual(state.events, ["register", "enable", "prepare", "approve", "read"]);
+});
+
+it("reopens the same approved dashboard at its session with fresh approval but no setup", async () => {
+	const { page, state, path } = await fixture();
+	await page.user.click(await ready(page));
+	await charts(page);
+	navigate(path);
+	await waitFor(() => assert.deepEqual(state.reads, ["grant-1", "grant-2"]));
+	await charts(page);
+	assert.ok(state.holds[0]?.aborted);
+	assert.deepEqual(state.events, ["register", "enable", "prepare", "approve", "read", "prepare", "approve", "read"]);
+});
+
+for (const mode of ["stale", "capture"] as const) {
+	it(`rechecks a ${mode} invitation before revealing the draft`, async () => {
+		const { page, state } = await fixture(mode);
+		if (mode === "capture") {
+			const open = await page.screen.findByRole("button", { name: "Live dashboard" });
+			state.offered = false;
+			await page.user.click(open);
+		}
+		await page.screen.findByText(/The proposal changed, expired/);
+		assert.ok(!document.body.textContent!.includes(recipe.title));
+		assert.equal(state.listed, 0);
+		assert.deepEqual(state.events, []);
+	});
+}
+
+it("aborts a delayed proposal and discards the private response after session loss", async () => {
+	const { page, state, visibility, proposal, delayed } = await fixture("delayed");
+	await waitFor(() => assert.ok(state.proposalSignal, "waiting for session-scoped offer"));
+	await visibility(false);
+	await page.screen.findByText(/Couldn’t open this dashboard/);
+	assert.ok(state.proposalSignal?.aborted);
+	delayed.resolve(proposal);
 	await page.loaded();
-	assert.ok(!page.screen.queryByRole("button", { name: "Review proposed dashboard" }));
 	assert.ok(!document.body.textContent!.includes(recipe.title));
 	assert.equal(state.listed, 0);
-	assert.deepEqual(state.dismissed, []);
+	assert.deepEqual(state.events, []);
 });
 
-it("rechecks a capture’s invitation before revealing the draft", async () => {
-	const { page, state } = await fixture("capture");
-	const open = await page.screen.findByRole("button", { name: "Review proposed dashboard" });
-	const before = state.lookups;
-	state.offered = false;
-	await page.user.click(open);
-	await page.screen.findByText(/The proposal changed, expired/);
-	assert.ok(state.lookups > before);
-	assert.ok(!document.querySelector("[data-strata-sample]"));
-	assert.ok(!document.body.textContent!.includes(recipe.title));
-	assert.equal(state.listed, 0);
-	assert.equal(state.registered, null);
+it("rechecks authorization after a pane is restored and never revives a disabled visit", async () => {
+	const { page, state } = await fixture("saved");
+	await charts(page);
+	const pane = document.querySelector<HTMLElement>("[data-strata-dashboard]");
+	assert.ok(pane);
+	pane.style.visibility = "hidden";
+	await waitFor(() => assert.ok(state.holds[0]?.aborted, "hidden pane releases session"));
+	assert.ok(!document.querySelector(plot));
+	state.enabled = false;
+	pane.style.removeProperty("visibility");
+	await page.screen.findByText(/Couldn’t verify access/);
+	assert.equal(state.holds.length, 1);
+	assert.deepEqual(state.events, ["prepare", "approve", "read"]);
+});
+
+it("cannot authorize a live visit from a registration response delayed across suspension", async () => {
+	const { page, state, registration } = await fixture("registering");
+	await page.user.click(await ready(page));
+	await waitFor(() => assert.ok(state.registrationSignal, "registration began"));
+	try {
+		visible("hidden");
+		assert.ok(state.registrationSignal?.aborted, "cancel unfinished authorization on hide");
+	} finally {
+		visible("visible");
+		registration.resolve();
+	}
+	await page.loaded();
+	assert.equal(state.enabled, false);
+	assert.deepEqual(state.events, ["register"]);
 });

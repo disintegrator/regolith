@@ -490,7 +490,7 @@ export function Feed({ board, read, original, Content, engine }: FeedProps) {
 	);
 	const actions = (
 		<div className={styles.line}>
-			<DashboardEntry open={board.openDashboard} review={board.reviewDashboard} />
+			<DashboardEntry open={board.openDashboard} advanced={board.advancedDashboard} />
 			{!fixed && (
 				<Button data-strata-hold="" hierarchy="secondary" onClick={paused ? resume : hold}>
 					{t(paused ? "resume" : "hold")}

@@ -3,6 +3,8 @@ import { strataPlugin } from "./plugin.ts";
 export const projectDashboardMessages = strataPlugin.messages(
 	{
 		en: {
+			lost: "Couldn’t open this dashboard. Check the session and your permissions.",
+			back: "Back to evidence",
 			title: "Choose a session for this dashboard",
 			why: "The session determines which sources you can use. Choosing one won’t start a worker or run a query.",
 			loading: "Checking session access…",
@@ -16,6 +18,8 @@ export const projectDashboardMessages = strataPlugin.messages(
 			again: "Choose another session",
 		},
 		de: {
+			lost: "Dashboard konnte nicht geöffnet werden. Sitzung und Berechtigungen prüfen.",
+			back: "Zurück zu Belegen",
 			title: "Sitzung für dieses Dashboard wählen",
 			why: "Die Sitzung bestimmt, welche Quellen verfügbar sind. Die Auswahl startet weder einen Worker noch eine Abfrage.",
 			loading: "Zugriff auf die Sitzung wird geprüft…",

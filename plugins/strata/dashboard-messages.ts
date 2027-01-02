@@ -4,20 +4,38 @@ export const dashboardMessages = strataPlugin.messages(
 	{
 		en: {
 			entry: "Live dashboard",
-			reviewProposal: "Review proposed dashboard",
+			advanced: "Advanced dashboard setup",
+			awaiting: "Waiting for data",
+			settings: "Settings",
+			interrupted: "Setup stopped when the dashboard was hidden. Reopen to check your saved settings.",
+			backLive: "Back to dashboard",
+			queries: "Queries and access",
+			enable: "Enable live dashboard",
+			disable: "Disable live dashboard",
+			checkingAccess: "Checking access…",
+			off: "Not live",
+			connect: "Connect to Datadog",
+			cold: "Connect to check which Datadog tools are available. This won’t run any queries.",
+			connecting: "Updating connection…",
+			connectionFailed: "Couldn’t connect to Datadog. Check the connection and try again.",
+			retry: "Retry",
+			advancedOnly: "Use Advanced dashboard setup in Settings for manual runs or to register a custom tool.",
+			enableNote: (calls: number, seconds: number) =>
+				`Enable to trust the listed tools for read-only use, save privately and run ${calls} ${calls === 1 ? "query" : "queries"} every ${seconds} seconds while visible, including on future visits.`,
+			remembered:
+				"This permission applies only to these saved sources, queries, filters and refresh settings. Visits renew hourly while visible until you disable live access. Hiding the dashboard discards the results.",
+			pauseNote:
+				"Pause to inspect the current readings. Disable live access to prevent automatic refresh on future visits.",
+			enableFailed:
+				"Dashboard saved, but live access wasn’t confirmed. No query was sent. Check access before trying again.",
+			disableFailed:
+				"This view stopped, but saved permission may still be active. Try disabling again before reopening.",
 			proposed: "Proposed dashboard",
-			simulated: "SIMULATED",
-			proposalHelp:
-				"Check the layout with invented data. Finding sources checks this session’s connected tools. Saving and running require separate approval.",
-			findCompatible: "Find compatible sources",
-			matched: "One matching Datadog tool in this listing. Verify the server and tool before saving.",
-			chooseMatch: "Several servers offer the same Datadog tool. Choose which server to use.",
-			noMatch: "No connected server offers this Datadog tool. Check your session and try again.",
-			showLayout: "Show layout",
+			chooseMatch: "Several servers offer this Datadog tool. Choose one in Settings.",
+			noMatch: "No connected server offers this Datadog tool. Check your connection and try again.",
 			dismissProposal: "Dismiss proposal",
 			dismissError: "Couldn’t dismiss the proposal. Check your connection and try again.",
-			proposalLost:
-				"The proposal changed, expired or is no longer available. Return to evidence and reopen this board to check.",
+			proposalLost: "The proposal changed, expired or is no longer available. Reload to check for an update.",
 			proposalStorage:
 				"Save the recipe, queries, filter values and trusted tools privately for this board. An existing registration cannot be replaced here. Never include credentials. Saving runs no queries and grants no live access.",
 			synthetic: "Open synthetic dashboard",
@@ -117,21 +135,42 @@ export const dashboardMessages = strataPlugin.messages(
 		},
 		de: {
 			entry: "Live-Dashboard",
-			reviewProposal: "Vorgeschlagenes Dashboard prüfen",
+			advanced: "Erweiterte Dashboard-Einrichtung",
+			awaiting: "Warten auf Daten",
+			settings: "Einstellungen",
+			interrupted:
+				"Einrichtung beim Ausblenden gestoppt. Öffne das Dashboard erneut, um die gespeicherten Einstellungen zu prüfen.",
+			backLive: "Zurück zum Dashboard",
+			queries: "Abfragen und Zugriff",
+			enable: "Live-Dashboard aktivieren",
+			disable: "Live-Dashboard deaktivieren",
+			checkingAccess: "Zugriff wird geprüft…",
+			off: "Nicht live",
+			connect: "Mit Datadog verbinden",
+			cold: "Verbinde dich, um verfügbare Datadog-Werkzeuge zu prüfen. Es werden keine Abfragen ausgeführt.",
+			connecting: "Verbindung wird aktualisiert…",
+			connectionFailed: "Keine Verbindung zu Datadog. Prüfe die Verbindung und versuche es erneut.",
+			retry: "Erneut versuchen",
+			advancedOnly:
+				"Für manuelle Abfragen oder eigene Werkzeuge öffne die erweiterte Dashboard-Einrichtung in den Einstellungen.",
+			enableNote: (calls: number, seconds: number) =>
+				`Mit der Aktivierung vertraust du den gezeigten Werkzeugen für reinen Lesezugriff und speicherst das Dashboard privat. Solange es sichtbar ist, laufen alle ${seconds} Sekunden ${calls} ${calls === 1 ? "Abfrage" : "Abfragen"}, auch bei künftigen Besuchen.`,
+			remembered:
+				"Die Freigabe gilt nur für diese gespeicherten Quellen, Abfragen, Filter und Intervalle. Bei sichtbarem Dashboard wird der Zugriff stündlich erneuert, bis du ihn deaktivierst. Beim Ausblenden werden die Ergebnisse verworfen.",
+			pauseNote:
+				"Pausiere, um die aktuellen Werte zu prüfen. Deaktiviere den Live-Zugriff, um die automatische Aktualisierung bei künftigen Besuchen zu verhindern.",
+			enableFailed:
+				"Dashboard gespeichert, Live-Zugriff aber nicht bestätigt. Keine Abfrage gesendet. Prüfe die Berechtigung vor einem erneuten Versuch.",
+			disableFailed:
+				"Diese Ansicht wurde gestoppt, aber die gespeicherte Freigabe ist möglicherweise noch aktiv. Versuche es vor dem erneuten Öffnen noch einmal.",
 			proposed: "Vorgeschlagenes Dashboard",
-			simulated: "SIMULIERT",
-			proposalHelp:
-				"Prüfe das Layout mit erfundenen Daten. Die Quellensuche prüft die verbundenen Werkzeuge dieser Sitzung. Speichern und Ausführen benötigen getrennte Freigaben.",
-			findCompatible: "Passende Quellen suchen",
-			matched: "Ein passendes Datadog-Werkzeug in dieser Liste. Prüfe Server und Werkzeug vor dem Speichern.",
-			chooseMatch: "Mehrere Server bieten dasselbe Datadog-Werkzeug an. Wähle den gewünschten Server.",
+			chooseMatch: "Mehrere Server bieten dieses Datadog-Werkzeug an. Wähle einen in den Einstellungen.",
 			noMatch:
-				"Kein verbundener Server bietet dieses Datadog-Werkzeug an. Prüfe die Sitzung und versuche es erneut.",
-			showLayout: "Layout anzeigen",
+				"Kein verbundener Server bietet dieses Datadog-Werkzeug an. Prüfe deine Verbindung und versuche es erneut.",
 			dismissProposal: "Vorschlag verwerfen",
 			dismissError: "Vorschlag konnte nicht verworfen werden. Prüfe die Verbindung und versuche es erneut.",
 			proposalLost:
-				"Der Vorschlag wurde geändert, ist abgelaufen oder nicht mehr verfügbar. Kehre zu den Belegen zurück und öffne das Board erneut, um dies zu prüfen.",
+				"Der Vorschlag wurde geändert, ist abgelaufen oder nicht mehr verfügbar. Lade das Dashboard erneut, um nach Updates zu suchen.",
 			proposalStorage:
 				"Rezept, Abfragen, Filterwerte und vertrauenswürdige Werkzeuge privat für dieses Board speichern. Eine bestehende Registrierung kann hier nicht ersetzt werden. Gib niemals Zugangsdaten ein. Das Speichern führt keine Abfragen aus und gewährt keinen Live-Zugriff.",
 			synthetic: "Synthetisches Dashboard öffnen",

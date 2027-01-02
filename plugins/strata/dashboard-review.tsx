@@ -66,89 +66,17 @@ export function ReviewDashboard({
 	error?: boolean;
 }) {
 	const { t } = useMessages(dashboardMessages);
-	const common = useMessages(onceMessages);
 	const [trusted, trust] = useState<string[]>([]);
 	const { recipe } = binding;
 	const pairs = new Map(
 		sources.map((source) => [JSON.stringify([source.source, source.tool, source.fingerprint]), source]),
 	);
 	const ready = Array.from(pairs.keys()).every((key) => trusted.includes(key));
-	const count = recipe.panels.length;
-	const maximum = cycles(recipe.refresh);
 	return (
 		<Stack gap="medium" className={preview.sheet}>
 			<h3 className={preview.title}>{recipe.title}</h3>
 			<p>{plan ? t("permission") : t(proposal ? "proposalStorage" : "storage")}</p>
-			<dl className={preview.facts}>
-				<dt>{t("scope")}</dt>
-				<dd>
-					<bdi>{place.sessionPath}</bdi>
-					<br />
-					<code dir="ltr">{binding.session}</code>
-				</dd>
-				<dt>{t("board")}</dt>
-				<dd>
-					<bdi>{place.boardName}</bdi> · {common.t("revision", place.base)}
-				</dd>
-				<dt>{t("sources")}</dt>
-				<dd>
-					{sources.map((source) => (
-						<div key={source.alias}>
-							<SourceName source={source} />
-							<span className={styles.hint}>
-								{t("toolVersion")} · <code dir="ltr">{source.fingerprint}</code>
-							</span>
-						</div>
-					))}
-				</dd>
-				{recipe.filters.length > 0 && (
-					<>
-						<dt>{t("filters")}</dt>
-						<dd>
-							{recipe.filters.map((f) => (
-								<div key={f.name}>
-									<bdi>{f.label}</bdi> ·{" "}
-									<code dir="ltr">
-										{f.name} = {f.value}
-									</code>
-								</div>
-							))}
-						</dd>
-					</>
-				)}
-				<dt>{t("policy")}</dt>
-				<dd>
-					{t("period", recipe.minutes)} · {recipe.refresh ? t("interval", recipe.refresh) : t("manual")}
-				</dd>
-				<dt>{t("example")}</dt>
-				<dd>{period(expanded.window)}</dd>
-				{plan && (
-					<>
-						<dt>{common.t("cost")}</dt>
-						<dd>
-							{t("limits", count, maximum, count * maximum, plan.timeoutMs / 1000)} {t("cost")}
-						</dd>
-						<dt>{common.t("expires")}</dt>
-						<dd>
-							<Time at={plan.expiresAt} />
-						</dd>
-					</>
-				)}
-			</dl>
-			<p>{t("relative")}</p>
-			{recipe.panels.map((panel, i) => (
-				<section className={styles.query} key={panel.id}>
-					<h4 className={preview.title}>
-						{i + 1}. <bdi>{panel.title}</bdi> · <code dir="ltr">{panel.source}</code>
-					</h4>
-					<details>
-						<summary>{t("template")}</summary>
-						<pre dir="ltr">{JSON.stringify(panel.query, null, 2)}</pre>
-					</details>
-					<span className={styles.hint}>{t("args")}</span>
-					<pre dir="ltr">{expanded.args[i]}</pre>
-				</section>
-			))}
+			<DashboardDetails {...{ place, binding, sources, expanded, plan }} />
 			{plan ? (
 				<>
 					{recipe.refresh !== 0 && <p>{t("automatic")}</p>}
@@ -196,5 +124,105 @@ export function ReviewDashboard({
 				</>
 			)}
 		</Stack>
+	);
+}
+
+export function DashboardDetails({
+	place,
+	binding,
+	sources,
+	expanded,
+	plan,
+	automatic = false,
+}: {
+	place: Destination;
+	binding: DashboardBinding;
+	sources: (DashboardSource & { name?: string })[];
+	expanded: Example;
+	plan?: DashboardPlan;
+	automatic?: boolean;
+}) {
+	const { t } = useMessages(dashboardMessages);
+	const common = useMessages(onceMessages);
+	const { recipe } = binding;
+	const count = recipe.panels.length;
+	const maximum = cycles(recipe.refresh);
+	return (
+		<>
+			<dl className={preview.facts}>
+				<dt>{t("scope")}</dt>
+				<dd>
+					<bdi>{place.sessionPath}</bdi>
+					<br />
+					<code dir="ltr">{binding.session}</code>
+				</dd>
+				<dt>{t("board")}</dt>
+				<dd>
+					<bdi>{place.boardName}</bdi> · {common.t("revision", place.base)}
+				</dd>
+				<dt>{t("sources")}</dt>
+				<dd>
+					{sources.map((source) => (
+						<div key={source.alias}>
+							<SourceName source={source} />
+							<span className={styles.hint}>
+								{t("toolVersion")} · <code dir="ltr">{source.fingerprint}</code>
+							</span>
+						</div>
+					))}
+				</dd>
+				{recipe.filters.length > 0 && (
+					<>
+						<dt>{t("filters")}</dt>
+						<dd>
+							{recipe.filters.map((f) => (
+								<div key={f.name}>
+									<bdi>{f.label}</bdi> ·{" "}
+									<code dir="ltr">
+										{f.name} = {f.value}
+									</code>
+								</div>
+							))}
+						</dd>
+					</>
+				)}
+				<dt>{t("policy")}</dt>
+				<dd>
+					{t("period", recipe.minutes)} · {recipe.refresh ? t("interval", recipe.refresh) : t("manual")}
+				</dd>
+				<dt>{t("example")}</dt>
+				<dd>{period(expanded.window)}</dd>
+				{(plan || automatic) && (
+					<>
+						<dt>{common.t("cost")}</dt>
+						<dd>
+							{t("limits", count, maximum, count * maximum, (plan?.timeoutMs ?? 30000) / 1000)} {t("cost")}
+						</dd>
+						{plan && (
+							<>
+								<dt>{common.t("expires")}</dt>
+								<dd>
+									<Time at={plan.expiresAt} />
+								</dd>
+							</>
+						)}
+					</>
+				)}
+			</dl>
+			<p>{t("relative")}</p>
+			{recipe.panels.map((panel, i) => (
+				<section className={styles.query} key={panel.id}>
+					<h4 className={preview.title}>
+						{i + 1}. <bdi>{panel.title}</bdi> · <code dir="ltr">{panel.source}</code>
+					</h4>
+					<details>
+						<summary>{t("template")}</summary>
+						<pre dir="ltr">{JSON.stringify(panel.query, null, 2)}</pre>
+					</details>
+					<span className={styles.hint}>{t("args")}</span>
+					<pre dir="ltr">{expanded.args[i]}</pre>
+				</section>
+			))}
+		</>
 	);
 }

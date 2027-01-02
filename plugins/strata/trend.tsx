@@ -33,6 +33,7 @@ type TrendScene =
 	| Scene
 	| (Pick<Scene, "cursor" | "focus" | "update" | "hold" | "engine" | "reveal"> & {
 			series: Series[];
+			controls?: "compact" | "expanded";
 			noData: string;
 			window: Interval;
 			lights: { intervals: Interval[] };
@@ -68,7 +69,8 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 			data-offset={lines[i].series.offsetMs > 0 || undefined}
 		/>
 	);
-	const dense = "series" in scene && lines.length > 8;
+	const dense = "series" in scene && lines.length > (scene.controls ? 2 : 8);
+	const compact = "series" in scene && scene.controls === "compact";
 	const group = useId();
 	const selected = "series" in scene && focus.panel !== panel.id ? undefined : focus.selection.series;
 	const active = lines.find(({ series }) => series.id === selected) ?? lines.find((line) => line.latest) ?? lines[0];
@@ -185,41 +187,45 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 					threshold={panel.threshold?.value}
 				/>
 			)}
-			<div className={styles.line}>
-				{"review" in scene && <Markers scene={scene} panel={panel} />}
-				{focus.zoom && <span className={styles.secondary}>{t("zoomed", period(window))}</span>}
-				<Button
-					data-strata-zoom=""
-					hierarchy="secondary"
-					disabled={!zoom || (zoom.from === window.from && zoom.to === window.to)}
-					onClick={() => update({ ...focus, zoom })}
-				>
-					{t("zoom")}
-				</Button>
-				{focus.zoom && (
+			{(!compact || (zoom && focus.panel === panel.id) || focus.zoom) && (
+				<div className={styles.line}>
+					{"review" in scene && <Markers scene={scene} panel={panel} />}
+					{focus.zoom && <span className={styles.secondary}>{t("zoomed", period(window))}</span>}
 					<Button
-						data-strata-reset=""
-						hierarchy="tertiary"
-						onClick={() => {
-							const { zoom: _, ...rest } = focus;
-							update(rest);
-						}}
+						data-strata-zoom=""
+						hierarchy="secondary"
+						disabled={!zoom || (zoom.from === window.from && zoom.to === window.to)}
+						onClick={() => update({ ...focus, zoom })}
 					>
-						{t("reset")}
+						{t("zoom")}
 					</Button>
-				)}
-			</div>
-			<TimeForm
-				key={scene.reveal}
-				hold={scene.hold}
-				interval={chosen}
-				window={extent}
-				select={(interval) => {
-					scene.cursor.move();
-					select(interval);
-				}}
-			/>
-			{active && active.end > active.start && <Values line={active} dense={dense} />}
+					{focus.zoom && (
+						<Button
+							data-strata-reset=""
+							hierarchy="tertiary"
+							onClick={() => {
+								const { zoom: _, ...rest } = focus;
+								update(rest);
+							}}
+						>
+							{t("reset")}
+						</Button>
+					)}
+				</div>
+			)}
+			{!compact && (
+				<TimeForm
+					key={scene.reveal}
+					hold={scene.hold}
+					interval={chosen}
+					window={extent}
+					select={(interval) => {
+						scene.cursor.move();
+						select(interval);
+					}}
+				/>
+			)}
+			{!compact && active && active.end > active.start && <Values line={active} dense={dense} />}
 		</>
 	);
 }
@@ -377,6 +383,7 @@ function Inspector({
 }) {
 	const { t } = useMessages(viewMessages);
 	const { lights, cursor } = scene;
+	const compact = "series" in scene && scene.controls === "compact";
 	const { times, values, series, start, end } = timeline;
 	const chart = useRef<HTMLDivElement>(null);
 	const help = useId();
@@ -544,28 +551,34 @@ function Inspector({
 					<span key={inspected[i].series.id}>{text}</span>
 				))}
 			</div>
-			<div className={styles.line}>
-				<Button
-					hierarchy="tertiary"
-					data-strata-choose=""
-					aria-pressed={choosing}
-					onClick={() => {
-						if (choosing) cancel();
-						else {
-							scene.hold?.();
-							setChoosing(true);
-							chart.current?.focus();
-						}
-					}}
-				>
-					{t(choosing ? "cancel" : "choose")}
-				</Button>
-				<span className={styles.secondary} id={help} role="status">
-					{anchor !== undefined
-						? t("endHelp", clock(times[limit(anchor)]))
-						: t(choosing ? "intervalHelp" : "pointHelp")}
+			{compact && !choosing ? (
+				<span id={help} hidden>
+					{t("pointHelp")}
 				</span>
-			</div>
+			) : (
+				<div className={styles.line}>
+					<Button
+						hierarchy="tertiary"
+						data-strata-choose=""
+						aria-pressed={choosing}
+						onClick={() => {
+							if (choosing) cancel();
+							else {
+								scene.hold?.();
+								setChoosing(true);
+								chart.current?.focus();
+							}
+						}}
+					>
+						{t(choosing ? "cancel" : "choose")}
+					</Button>
+					<span className={styles.secondary} id={help} role="status">
+						{anchor !== undefined
+							? t("endHelp", clock(times[limit(anchor)]))
+							: t(choosing ? "intervalHelp" : "pointHelp")}
+					</span>
+				</div>
+			)}
 		</>
 	);
 }

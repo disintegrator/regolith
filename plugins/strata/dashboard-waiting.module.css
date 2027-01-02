@@ -1,0 +1,10 @@
+/* Same chart footprint as a measured trend, but no interactive affordance. */
+[data-strata-waiting] .placeholder {
+	display: grid;
+	place-items: center;
+	border-block: var(--rule);
+	border-inline-start: var(--rule);
+	cursor: default;
+	touch-action: auto;
+	text-align: center;
+}

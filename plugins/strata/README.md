@@ -4,18 +4,29 @@ Strata is a Pi Roam board for investigating metrics, traces and logs together. S
 
 A **board** holds a shared definition: groups, panels, transforms, links, time window, step, service and region. A **capture** freezes one result with its definition and revision. A **mark** gives a selection in that capture an ID (its **anchor**). People and agents can discuss the mark without changing the underlying records.
 
-## Build a live dashboard
+## Open a live dashboard
 
-Open a board **in a running session** and choose **Live dashboard**. For a project board, use a running session with access to the board. The board stays in the project; the session supplies the worker and its connected sources. On a new board, the checkout example is synthetic evidence, not your dashboard. **Back to evidence** leaves the private dashboard and returns to that shared view.
+1. Ask an agent to prepare a dashboard for you on a board. Describe the charts, filters and refresh interval using information safe for the conversation. An agent can propose a layout, but cannot enable access or read your private results.
+2. Open the board by name in its project or session. You don’t need to find the conversation or start a worker. Strata opens your saved dashboard first. If you have none, it offers a pending draft addressed to you. Without a dashboard or draft, you’ll see the usual board. **Back to evidence** returns to the shared view. Capture, mark and discussion links still open the evidence they identify.
+3. If the session hasn’t reported its tools yet, choose **Connect to Datadog** to identify them. If exactly one configured Datadog tool matches, Strata selects it for review. If several match, choose the intended tool in **Settings**. Expand **Queries and access** to check the server, tool, queries, filters, window and refresh policy. Verify that the service enforces read-only access; a tool name or schema cannot prove it. Choose **Enable live dashboard** only if you want Strata to save this setup privately and read these charts whenever you view the dashboard. Matching alone never authorizes a metric read.
 
-1. Add panels or use **Import JSON**. Choose a source alias per panel. An alias is a name you give a connection, not a credential. For example, give two panels the same alias to use the same tool, and give a third a different alias to read from another server. All panels use the same UTC window.
-2. Pick a 15-, 30- or 60-minute window, and manual, one-minute or five-minute refresh. Set the chart type, group, unit and aggregation. Unit and aggregation describe the data returned by the tool; they do not change the query. Filters are literal substitutions, not executable expressions.
-3. **Find sources** lists compatible metric tools on connected Pi MCP server things already held by the running session. Choose one server and one tool per alias. No environment setting is needed for this workflow. A tool available only through a worker’s `mcp.json` file is not a server thing.
-4. **Review & save** registers the exact tools and your configuration privately on this board. Verify each service really enforces read-only access. Names and input schemas cannot prove it. Saving includes queries and filter values. Never enter credentials. Saving, importing and opening a saved dashboard do not query the sources.
-5. **Review access** shows the resolved arguments for an example window, limits and refresh policy. Choose **Run once** or **Start live**. The worker moves the time bounds together at each refresh. It makes at most one tool invocation per panel per cycle. Pi can retry internally and buffers replies before Strata checks them. Upstream errors may appear in diagnostics.
-6. Pause to investigate a reading. A gap is not a zero. A failed read stops refresh; there is no automatic retry or catch-up. Hiding or leaving the dashboard stops live access. Resuming requires a fresh review. Approval expires within an hour. Private results are not shared captures, cannot be opened by a link and do not go to a model.
+### What happens on return
 
-You need Edit and Preview once on the board, Send on the session and Configure on each server. The running worker separately needs board Edit and MCP Use. If a tool or its schema changes, check the new mapping and register it again. Deleting your private dashboard leaves shared evidence alone.
+Your approval applies only to your exact setup on this board. An enabled dashboard with a one- or five-minute refresh interval opens on the charts and refreshes while visible. Strata can start the session’s metrics worker without sending a prompt or taking a model turn. It checks access and issues a temporary grant for the approved reads, valid for at most one hour. The grant is not the saved preference. A change to the tools or their schemas can require a new review.
+
+Hiding or leaving the dashboard stops reads. Returning resumes an enabled dashboard unless you paused it yourself. Choose **Pause** to inspect a reading, then **Resume** to continue. **Settings → Disable live dashboard** turns off automatic reads for future visits, not just this tab. Stopping cannot recall a request already sent. Results stay private: they don’t become shared captures, appear in evidence links or go to a model.
+
+Each cycle uses one rolling UTC window and at most one tool invocation per panel. Pi may retry internally and buffers replies before Strata checks them. Upstream errors may appear in diagnostics. A gap is not a zero. If a read fails, check the last successful update before relying on the chart.
+
+### Manual and advanced setup
+
+Use **Advanced dashboard setup** to build your own dashboard, choose manual refresh or configure a custom source mapping.
+
+1. Add panels or use **Import JSON**. Give panels using the same tool the same source alias. An alias is a local name, not a credential. Pick a 15-, 30- or 60-minute window and manual, one-minute or five-minute refresh. Unit and aggregation describe the returned values; they do not change the query. Filters are literal substitutions, not executable expressions.
+2. Use **Find sources** to choose a compatible Pi MCP server and tool per alias. A tool available only through a worker’s `mcp.json` file is not a server thing. **Review & save** registers your tools, queries and filter values privately. Never enter credentials.
+3. For a manual read, use **Review access** and check the resolved arguments, limits and policy before choosing **Run once**. Manual recipes do not refresh automatically.
+
+You need Edit and Preview once on the board, Send on the session and Configure on each server. The worker separately needs board Edit and MCP Use. Deleting your private dashboard leaves shared evidence alone.
 
 ### Query formats and reuse
 
@@ -25,9 +36,9 @@ For **Datadog**, use a metric query and optionally a supported single-query form
 
 **Live dashboard limits:** up to 16 panels, 512 series and 24,576 samples per refresh, including gaps. Each panel can have up to 100 series and 6,000 samples. Each MCP reply must fit in 64 KiB. A longer window uses more samples per series; if the result exceeds the limit, shorten the window or narrow the filters.
 
-**Review a draft from an agent.** An editor in a session can use `propose_dashboard({board,base,person,recipe})` to suggest a portable recipe to one person. The agent must already have the template; never put credentials, private results or sensitive configuration in a call. The tool acknowledges submission, not delivery. A proposal is available for up to one hour, only in that session, and can disappear on restart, permission loss or a board change. It cannot replace a saved dashboard. Simulated charts illustrate the layout, not source readings. Check the filters, queries and destination tools before registering. Registration and starting a read are separate decisions. Dismissing a draft leaves the board alone.
+**Sending an agent draft.** At your request, a session agent with board Edit can use `propose_dashboard({board,base,person,recipe})`. The proposal is stored for up to seven days for that recipient. It can replace a pending draft, never a saved dashboard. It grants no access, runs no query and contains no results. Submission does not confirm delivery or acceptance. Dismissing a proposal leaves shared evidence alone. Tool calls may appear in the session transcript: use only redacted templates and non-secret filters. Never put sensitive configuration, bindings or private results in a prompt, board description or comment.
 
-**Export recipe** includes queries, aliases and filter values. Redact it before sharing. It does not include MCP server connections, access grants or results. Importing it elsewhere requires choosing sources again. An agent can draft a two-source starter offline with `tools.regolith__strata__board__dashboard({})` or validate already redacted input with `{json}`. Never send private recipes or results to an agent for conversion.
+**Export recipe** includes queries, aliases and filter values. Redact it before sharing. It does not include MCP server connections, access grants or results. Review the destination sources again after import. An agent can draft a two-source starter offline with `tools.regolith__strata__board__dashboard({})` or validate already redacted input with `{json}`. Never send private recipes or results to an agent for conversion.
 
 ## Try a local investigation
 
@@ -74,11 +85,11 @@ See [operator procedure and shutdown](source/README.md). No source is configured
 | Check for a correction      | **Copy window link**                            | Re-queries the original capture's synthetic recipe, revision and absolute bounds. The result can change. |
 | Follow what's happening now | **Copy live link with saved defaults**          | The current shared definition and a moving window, not your local filters or an earlier result.          |
 
-A board name is not a citation. Opening it normally shows the latest capture. A template board, or a bound board with no remaining captures, opens live. **Saved evidence** lists surviving captures. Expand **Marks and discussions** for a capture to see open and resolved threads, then **View original** to return to the exact mark. A missing or expired capture link does not open different evidence. Reading a frozen capture never polls a source. Supplied snapshots have no binding to re-run.
+A board name is not a citation. It may open your private dashboard or a pending draft. In the shared view, the default is the latest capture, or the synthetic live view for a bound board without captures. **Saved evidence** lists surviving captures. Expand **Marks and discussions** for a capture to see open and resolved threads, then **View original** to return to the exact mark. A missing or expired capture link does not open different evidence. Reading a frozen capture never polls a source. Supplied snapshots have no binding to re-run.
 
-**Open live dashboard** follows a synthetic source while the view is visible. The window ends at the last complete step. An unchanged result sends just its version; a changed result sends a new bounded snapshot, not incremental rows. **Window & filters** changes this view only; absolute times give a fixed preview. Search events locally while following; each section starts at its newest page. Search terms stay local, including across a pause. Page back, select data or choose **Pause** to stop following. If a refresh fails, check the last success time before using the result.
+**Open synthetic dashboard** follows a synthetic source while the view is visible. The window ends at the last complete step. An unchanged result sends just its version; a changed result sends a new bounded snapshot, not incremental rows. **Window & filters** changes this view only; absolute times give a fixed preview. Search events locally while following; each section starts at its newest page. Search terms stay local, including across a pause. Page back, select data or choose **Pause** to stop following. If a refresh fails, check the last success time before using the result.
 
-A live dashboard preview isn't saved evidence. **Freeze evidence** shows the destination and asks before saving the **whole result** for all board readers, optionally marking your selection. It saves the version shown, not a fresh read. A preview lasts at most five minutes and may become unavailable sooner, including on restart or after an edit. If unavailable, refresh and check again. **Re-run this window** is different: it creates another capture from the current saved binding and fixed window.
+A synthetic preview isn't saved evidence. **Freeze evidence** shows the destination and asks before saving the **whole result** for all board readers, optionally marking your selection. It saves the version shown, not a fresh read. A preview lasts at most five minutes and may become unavailable sooner, including on restart or after an edit. If unavailable, refresh and check again. **Re-run this window** is different: it creates another capture from the current saved binding and fixed window.
 
 ## Access and retention
 

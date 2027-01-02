@@ -1,4 +1,4 @@
-// A project board keeps its address. Only the explicitly chosen session supplies dashboard authority.
+// The advanced builder alone needs a chooser. A prepared dashboard uses its exact registered session.
 import { Button, Input } from "@earendil-works/elanor-react";
 import { compareNames, sessionOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
@@ -114,7 +114,13 @@ export function ProjectDashboard({ board, home, onBack }: Launch) {
 
 // No AgentConversation, worker or tool holds. Even if the board is editable at home, it
 // must be inherited from that exact home and editable in the selected session as well.
-function InSession({ board, home, onBack, workspace, reset }: Launch & { workspace: WorkspaceId; reset: () => void }) {
+export function InSession({
+	board,
+	home,
+	onBack,
+	workspace,
+	reset,
+}: Launch & { workspace: WorkspaceId; reset?: () => void }) {
 	const { t } = useMessages(projectDashboardMessages);
 	const { thing } = board;
 	const [denied, deny] = useState(false);
@@ -136,10 +142,27 @@ function InSession({ board, home, onBack, workspace, reset }: Launch & { workspa
 		row.available &&
 		row.from === home
 	) {
-		return <SessionDashboard board={{ workspace, thing }} base={base} access={access} home={home} onBack={onBack} />;
+		const Direct = board.sessionDashboard ?? SessionDashboard;
+		return (
+			<Direct
+				board={{ workspace, thing }}
+				base={base}
+				access={access}
+				home={home}
+				onBack={onBack}
+				autoRoute={!reset}
+			/>
+		);
 	}
 	// Restoring a revoked grant must not reopen a private visit by itself.
 	if (!loading && !denied) deny(true);
+	if (!reset)
+		return (
+			<div className={boardStyles.empty}>
+				{loading && !denied ? <p role="status">{t("loading")}</p> : <p role="alert">{t("lost")}</p>}
+				<Button onClick={onBack}>{t("back")}</Button>
+			</div>
+		);
 	return (
 		<Frame onBack={onBack}>
 			{loading && !denied ? <p role="status">{t("loading")}</p> : <p role="alert">{t("unavailable")}</p>}

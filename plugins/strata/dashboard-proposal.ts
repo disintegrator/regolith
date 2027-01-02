@@ -13,7 +13,12 @@ type Scope = Pick<DashboardOptions, "board" | "base"> & {
 	latest?: boolean;
 	access?: DashboardAccess;
 };
-type Reply = { key: string; version: number; proposal?: DashboardProposal; target?: SessionId };
+type Reply = { key: string; version: number; proposal?: DashboardProposal; target?: SessionId; failed?: boolean };
+
+// Only the non-sensitive routing hint is polled. Never fetch recipe contents on the project hold.
+export function useDashboardSession(scope: Omit<Scope, "session">) {
+	return useDashboardProposal({ ...scope, session: false });
+}
 
 export function useDashboardProposal({
 	board: { workspace, thing },
@@ -29,23 +34,21 @@ export function useDashboardProposal({
 	const online = connection === undefined || connection === "connected";
 	const read =
 		session && access?.registerDashboardProposal && access.dismissDashboardProposal && access.dashboardProposal;
-	const locate = !session && workspace === home && access?.dashboardProposalSession;
+
+	const locate = !session && access?.dashboardSession;
 	const key = (read || locate) && online ? JSON.stringify([workspace, thing, home, base, session, latest]) : undefined;
 	const [reply, setReply] = useState<Reply>();
 	const [version, recheck] = useState(0);
 	if (reply && reply.key !== key) setReply(undefined);
 	const current = reply?.key === key ? reply : undefined;
 	const pending = !!key && current?.version !== version;
-	// An invitation can arrive after opening the board. Update only the notice on existing evidence.
+	// An invitation may arrive while the user is looking at an unconfigured board.
 	useEffect(() => {
 		if (!watch || !current || pending) return;
 		const refresh = () => {
 			if (!document.hidden) recheck((n) => n + 1);
 		};
-		const timer = window.setTimeout(
-			refresh,
-			current.proposal ? Math.max(0, Math.min(10000, current.proposal.expiresAt - Date.now())) : 10000,
-		);
+		const timer = window.setTimeout(refresh, 10000);
 		window.addEventListener("focus", refresh);
 		document.addEventListener("visibilitychange", refresh);
 		return () => {
@@ -61,7 +64,7 @@ export function useDashboardProposal({
 		// A stalled private lookup must not block access to the evidence.
 		const timer = window.setTimeout(() => {
 			controller.abort();
-			setReply({ key, version });
+			setReply({ key, version, failed: true });
 		}, 4000);
 		queueMicrotask(async () => {
 			if (signal.aborted) return;
@@ -81,7 +84,7 @@ export function useDashboardProposal({
 					return { key, version, proposal: offer };
 				return { key, version };
 			});
-			if (!signal.aborted) setReply(answer.kind === "done" ? answer.value : { key, version });
+			if (!signal.aborted) setReply(answer.kind === "done" ? answer.value : { key, version, failed: true });
 		});
 		return () => {
 			clearTimeout(timer);
@@ -91,6 +94,8 @@ export function useDashboardProposal({
 	return {
 		proposal: current?.proposal,
 		target: current?.target,
+		failed: !!current?.failed || (!online && !!(locate || read)),
+		initial: pending && !current,
 		pending,
 		refresh: () => recheck((n) => n + 1),
 		forget: () => setReply((value) => (value && value.key === key ? { key, version } : value)),
