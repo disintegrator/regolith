@@ -4,8 +4,9 @@ import { it } from "node:test";
 import { epochOf, invalid, sessionOf, type SessionId } from "@earendil-works/pi-roam/v1";
 import { Mentions } from "@earendil-works/pi-roam/v1/mentions";
 import { AgentConversation, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { targetPath } from "@earendil-works/pi-roam/v1/testing";
 import { componentPage, type ComponentPage } from "@earendil-works/pi-roam/v1/testing/component";
-import { useThing } from "@earendil-works/pi-roam/v1/web";
+import { navigate, useThing } from "@earendil-works/pi-roam/v1/web";
 import { waitFor, within } from "@testing-library/dom";
 import { BOARD_READ } from "../../plugins/strata/board-view.tsx";
 import { type BoardId, BoardKind, BoardView, type McpPlan } from "../../plugins/strata/contract.ts";
@@ -51,12 +52,7 @@ function Local({ session, thing, calls }: { session: SessionId; thing: BoardId; 
 	);
 }
 
-async function fixture(mode: "enabled" | "disabled" | "phone" = "enabled") {
-	const page = await componentPage({
-		facets,
-		as: "owner",
-		...(mode === "phone" ? { language: "de", viewport: { width: 360, height: 720, phone: true } } : {}),
-	});
+async function sessionBoard(page: ComponentPage) {
 	const session = sessionOf(
 		await page.things.makeWorkspace({
 			kind: SessionWorkspace.name,
@@ -68,6 +64,57 @@ async function fixture(mode: "enabled" | "disabled" | "phone" = "enabled") {
 	);
 	const thing = await page.make(BoardKind, { name: "Sample board", input: {} });
 	for (const type of [Mentions, AgentConversation]) page.calls.refuseHolds(type, "Preview must not wake a worker");
+	return { session, thing };
+}
+
+it("opens the disabled MCP preview from a session board and returns to the same evidence and synthetic feed", async () => {
+	const page = await componentPage({ facets, as: "owner" });
+	const { session, thing } = await sessionBoard(page);
+	// show mounts the page at Team; navigate to that same board through its session.
+	page.show(thing, BoardView);
+	navigate(
+		targetPath(
+			[page.pi, page.team, session],
+			{ kind: "thing", workspace: session, thing },
+			{ kind: "view", view: BoardView },
+		),
+	);
+	const previewCalls = () =>
+		page.calls.log
+			.map((call) => call.method)
+			.filter((name) =>
+				/mcp|dashboardSources|dashboardTools|prepareDashboard|approveDashboard|refreshDashboard/i.test(name),
+			);
+	await page.screen.findByRole("button", { name: "Live dashboard" });
+	const original = document.querySelector<HTMLElement>("[data-strata-capture]")?.dataset.strataCapture;
+	assert.ok(original);
+	assert.ok(document.querySelector("[data-strata-evidence]"));
+	assert.ok(!page.screen.queryByRole("button", { name: "Check Datadog MCP" }));
+	await press(page, "Live dashboard");
+	await page.user.click(await page.screen.findByText("Other private previews", { selector: "summary" }));
+	await page.screen.findByRole("button", { name: "Check Datadog MCP" });
+	await page.loaded();
+	assert.deepEqual(previewCalls(), []);
+	await press(page, "Check Datadog MCP");
+	await page.screen.findByText(/reads are not enabled.*No worker was started/);
+	await press(page, "Close preview");
+	await press(page, "Back to evidence");
+	await page.screen.findByRole("button", { name: "Open synthetic dashboard" });
+	assert.equal(document.querySelector<HTMLElement>("[data-strata-capture]")?.dataset.strataCapture, original);
+	await press(page, "Open synthetic dashboard");
+	await waitFor(() => assert.ok(document.querySelector("[data-strata-preview] [data-strata-plot]"), "synthetic feed"));
+	await page.loaded();
+	assert.deepEqual(previewCalls(), ["mcpEnabled"]);
+	assert.ok(!page.calls.log.some(({ contract }) => contract === AgentConversation.name || contract === Mentions.name));
+});
+
+async function fixture(mode: "enabled" | "disabled" | "phone" = "enabled") {
+	const page = await componentPage({
+		facets,
+		as: "owner",
+		...(mode === "phone" ? { language: "de", viewport: { width: 360, height: 720, phone: true } } : {}),
+	});
+	const { session, thing } = await sessionBoard(page);
 	const source = mode === "phone" ? { ...server, name: "W".repeat(120) } : server;
 	const plan: McpPlan = {
 		id: "private-ticket",

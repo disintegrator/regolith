@@ -1,0 +1,151 @@
+/* Keep source metadata and consent legible at split-pane widths. The charts own the remaining canvas. */
+.page {
+	padding-block-start: var(--semantic-dimension-space-padding-medium);
+}
+.page h2,
+.page h3,
+.page p {
+	margin: 0;
+}
+.page h2,
+.page h3 {
+	font: var(--semantic-typography-ui-primary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+.page h2:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
+}
+.header,
+.editor,
+.setup,
+.source,
+.query {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+.header {
+	padding-block-end: var(--semantic-dimension-space-padding-large);
+}
+.editor {
+	gap: var(--semantic-dimension-space-gap-x-large);
+}
+.editor > .actions {
+	padding-block-start: var(--semantic-dimension-space-padding-medium);
+	border-block-start: var(--rule);
+}
+.toolbar,
+.actions,
+.identity,
+.status {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	min-inline-size: 0;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+.toolbar {
+	justify-content: space-between;
+}
+.actions {
+	justify-content: flex-end;
+}
+.identity,
+.hint,
+.status,
+.connections,
+.outline span {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+	overflow-wrap: anywhere;
+}
+.identity:empty {
+	display: none;
+}
+.status {
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-large);
+}
+.identity strong,
+.status strong {
+	color: var(--semantic-color-text-primary);
+}
+.status strong[data-active] {
+	color: var(--semantic-color-text-link);
+}
+.status strong[data-active]::before {
+	content: "";
+	display: inline-block;
+	inline-size: 0.5em;
+	block-size: 0.5em;
+	border-radius: 50%;
+	background: currentColor;
+	margin-inline-end: var(--semantic-dimension-space-gap-small);
+	vertical-align: middle;
+}
+.page summary,
+.query summary {
+	cursor: pointer;
+}
+.connections[open] .identity,
+.legacy[open] > summary {
+	margin-block-end: var(--semantic-dimension-space-gap-small);
+}
+.connections .identity {
+	margin-block-start: var(--semantic-dimension-space-gap-small);
+}
+.sources,
+.outline {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+	gap: var(--semantic-dimension-space-gap-large);
+	align-items: start;
+}
+.setup,
+.outline > div,
+.legacy {
+	border-block-start: var(--rule);
+	padding-block-start: var(--semantic-dimension-space-padding-large);
+}
+.outline > div {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+.legacy {
+	margin-block-start: var(--semantic-dimension-space-gap-x-large);
+	color: var(--semantic-color-text-secondary);
+}
+.query {
+	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	padding-block-start: var(--semantic-dimension-space-padding-medium);
+	gap: var(--semantic-dimension-space-gap-small);
+}
+.source pre,
+.query pre {
+	font: var(--semantic-typography-code-secondary);
+	margin: 0;
+	min-inline-size: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	user-select: text;
+	-webkit-user-select: text;
+	padding: var(--semantic-dimension-space-padding-medium);
+	background: var(--semantic-color-background-surface);
+}
+@container (width < 32rem) {
+	.toolbar,
+	.actions {
+		align-items: stretch;
+	}
+	.actions {
+		justify-content: flex-start;
+	}
+	.actions > button {
+		flex: 1 1 auto;
+	}
+	.toolbar > .actions {
+		inline-size: 100%;
+	}
+}

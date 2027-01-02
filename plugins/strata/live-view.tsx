@@ -30,6 +30,8 @@ import type { InvestigationProps, Props, Reader, Scene } from "./board-view.tsx"
 import styles from "./board.module.css";
 import { BoardActions } from "./catalog.tsx";
 import { BoardKind, BoardView, type Freeze, type LiveInput } from "./contract.ts";
+import { dashboardMessages } from "./dashboard-messages.ts";
+import { DashboardEntry } from "./dashboard-view.tsx";
 import { useRead } from "./use-read.ts";
 import { follow } from "./follow.ts";
 import { compactFocus, instant, period } from "./inspection.ts";
@@ -70,6 +72,7 @@ function QueryLink({ board, spot }: { board: Props; spot: QuerySpot }) {
 
 export function LiveLinks({ board, capture }: { board: Props; capture?: Capture }) {
 	const { t } = useMessages(liveMessages);
+	const dashboard = useMessages(dashboardMessages);
 	const { route, held } = board;
 	const spot: QuerySpot = { kind: "live" };
 	return (
@@ -77,7 +80,7 @@ export function LiveLinks({ board, capture }: { board: Props; capture?: Capture 
 			{held.data.manifest.definition.binding && (
 				<>
 					<Button data-strata-live="" hierarchy="secondary" onClick={() => route.go(spot)}>
-						{t("goLive")}
+						{board.openDashboard ? dashboard.t("synthetic") : t("goLive")}
 					</Button>
 					<QueryLink board={board} spot={spot} />
 				</>
@@ -487,6 +490,7 @@ export function Feed({ board, read, original, Content, engine }: FeedProps) {
 	);
 	const actions = (
 		<div className={styles.line}>
+			<DashboardEntry open={board.openDashboard} />
 			{!fixed && (
 				<Button data-strata-hold="" hierarchy="secondary" onClick={paused ? resume : hold}>
 					{t(paused ? "resume" : "hold")}

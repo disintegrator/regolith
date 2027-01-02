@@ -14,7 +14,6 @@ import {
 import { Fragment, useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { Props } from "./board-view.tsx";
 import type { OncePlan } from "./contract.ts";
-import { McpPreview } from "./mcp-view.tsx";
 import { PrivatePilot } from "./pilot-view.tsx";
 import { completeCounts, Consent, Counts, Scope, Time, usePreviewBoard } from "./preview-details.tsx";
 import type { Capture } from "./model.ts";
@@ -41,7 +40,6 @@ export function PreviewActions({ board, hold }: { board: Props; hold?: () => voi
 			<Fragment key={`${board.workspace}:${board.thing}:${base}`}>
 				<Launcher {...{ board, access, base, hold }} />
 				<PrivatePilot {...{ board, access, base, hold }} />
-				<McpPreview {...{ board, access, base, hold }} />
 			</Fragment>
 		)
 	);

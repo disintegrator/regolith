@@ -17,7 +17,7 @@ import { channels, columns, type Line, measurement, path, ratio, sampleAt, scale
 import { plotMessages } from "./plot-messages.ts";
 import { Markers } from "./evidence.tsx";
 import { boundedInterval, clock, duration, instant, period, typedInterval } from "./inspection.ts";
-import type { Interval, Panel } from "./model.ts";
+import type { Interval, Panel, Series } from "./model.ts";
 import { PanelTitle } from "./panels.tsx";
 import plot from "./trend.module.css";
 import { viewMessages } from "./view-messages.ts";
@@ -27,11 +27,22 @@ function tick(at: number, ms: number) {
 	return clock(at).slice(0, ms < 4000 ? 12 : ms < 240_000 ? 8 : 5);
 }
 
-export function Trend({ scene, panel }: { scene: Scene; panel: Extract<Panel, { kind: "plot" }> }) {
+// A private result supplies only its own streams and clock, never a board or evidence actions.
+type TrendScene =
+	| Scene
+	| (Pick<Scene, "cursor" | "focus" | "update" | "hold" | "engine" | "reveal"> & {
+			series: Series[];
+			noData: string;
+			window: Interval;
+			lights: { intervals: Interval[] };
+	  });
+
+export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Panel, { kind: "plot" }> }) {
 	const { t } = useMessages(viewMessages);
-	const { engine, focus, update, capture } = scene;
-	const { blocks, series } = capture.frames;
-	const window = focus.zoom ?? capture.definition.scope.window;
+	const { engine, focus, update } = scene;
+	const { blocks, series } = "capture" in scene ? scene.capture.frames : { blocks: undefined, series: scene.series };
+	const extent = "capture" in scene ? scene.capture.definition.scope.window : scene.window;
+	const window = focus.zoom ?? extent;
 	const { t: label } = useMessages(plotMessages);
 	const lines = useMemo(
 		() =>
@@ -118,7 +129,7 @@ export function Trend({ scene, panel }: { scene: Scene; panel: Extract<Panel, { 
 			{active?.max === undefined && (
 				<p className={styles.empty}>
 					{timeline && active ? `${active.series.label} · ` : null}
-					{t("noSamples")}
+					{"noData" in scene && !focus.zoom ? scene.noData : t("noSamples")}
 				</p>
 			)}
 			{timeline && active && (
@@ -129,7 +140,7 @@ export function Trend({ scene, panel }: { scene: Scene; panel: Extract<Panel, { 
 				/>
 			)}
 			<div className={styles.line}>
-				<Markers scene={scene} panel={panel} />
+				{"review" in scene && <Markers scene={scene} panel={panel} />}
 				{focus.zoom && <span className={styles.secondary}>{t("zoomed", period(window))}</span>}
 				<Button
 					data-strata-zoom=""
@@ -156,7 +167,7 @@ export function Trend({ scene, panel }: { scene: Scene; panel: Extract<Panel, { 
 				key={scene.reveal}
 				hold={scene.hold}
 				interval={chosen}
-				window={capture.definition.scope.window}
+				window={extent}
 				select={(interval) => {
 					scene.cursor.move();
 					select(interval);
@@ -168,7 +179,7 @@ export function Trend({ scene, panel }: { scene: Scene; panel: Extract<Panel, { 
 }
 
 type PlotProps = {
-	scene: Scene;
+	scene: TrendScene;
 	active: Line;
 	timeline: Line;
 	lines: Line[];
@@ -180,7 +191,7 @@ type PlotProps = {
 
 function Plot(props: PlotProps) {
 	const { scene, lines, window, threshold, display, active, select } = props;
-	const { engine, review, lights, capture } = scene;
+	const { engine, lights } = scene;
 	// Measure before paint instead of building and discarding a provisional path for every layer.
 	const [width, setWidth] = useState(0);
 	const domain = useMemo(() => scale(lines, threshold), [lines, threshold]);
@@ -191,7 +202,10 @@ function Plot(props: PlotProps) {
 				: lines.map((line) => path(engine, line, width, window, domain, display === "points", scene.cursor.writer)),
 		[engine, lines, width, window, domain, display, scene.cursor.writer],
 	);
-	const events = capture.frames.events.filter((item) => item.at >= window.from && item.at < window.to);
+	const events =
+		"capture" in scene
+			? scene.capture.frames.events.filter((item) => item.at >= window.from && item.at < window.to)
+			: [];
 	const percent = (at: number) => `${100 * ratio(at, window)}%`;
 	const band = (range: Interval, key: string, selected: boolean) => {
 		if (range.to <= window.from || range.from >= window.to) return null;
@@ -213,7 +227,10 @@ function Plot(props: PlotProps) {
 			{[0, 25, 50, 75, 100].map((y) => (
 				<line key={y} className={plot.grid} x2={width} y1={y} y2={y} />
 			))}
-			{review.anchors.map(({ id, focus }) => focus.selection.interval && band(focus.selection.interval, id, false))}
+			{"review" in scene &&
+				scene.review.anchors.map(
+					({ id, focus }) => focus.selection.interval && band(focus.selection.interval, id, false),
+				)}
 			{lights.intervals.map((range, i) => band(range, `chosen${i}`, true))}
 			{threshold !== undefined && (
 				<line x2={width} y1={domain.y(threshold)} y2={domain.y(threshold)} className={plot.threshold} />

@@ -2,6 +2,9 @@
 
 ### Added
 
+- Build a private live dashboard on a session board. Each panel selects its own MCP source and query. Panels share a rolling window and a manual, one-minute or five-minute refresh policy.
+- Edit grouped charts and filters, import and export portable dashboard recipes, and convert supported Datadog dashboard JSON. Agents can draft recipes offline, without reading sources or saved queries.
+- Register read-only tools privately. Live permission is separate, expires and stops on loss of access. Results are not published with the board.
 - Preview one fixed 15-minute aggregate from a local synthetic fixture. Review the limits before reading, then decide separately whether to share the exact counts as frozen evidence. This action never accesses an external source.
 - A separate, default-off private pilot can read a pinned HTTPS aggregate with an operator's one-use permit and the named person's approval. The pilot cannot publish evidence. Removing the arm file stops new requests and cancels pending work.
 

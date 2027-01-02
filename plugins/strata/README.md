@@ -4,6 +4,27 @@ Strata is a Pi Roam board for investigating metrics, traces and logs together. S
 
 A **board** holds a shared definition: groups, panels, transforms, links, time window, step, service and region. A **capture** freezes one result with its definition and revision. A **mark** gives a selection in that capture an ID (its **anchor**). People and agents can discuss the mark without changing the underlying records.
 
+## Build a live dashboard
+
+Open a board **in a running session** and choose **Live dashboard**. On a new board, the checkout example is synthetic evidence, not your dashboard. **Back to evidence** leaves the private dashboard and returns to that shared view.
+
+1. Add panels or use **Import JSON**. Choose a source alias per panel. An alias is a name you give a connection, not a credential. For example, give two panels the same alias to use the same tool, and give a third a different alias to read from another server. All panels use the same UTC window.
+2. Pick a 15-, 30- or 60-minute window, and manual, one-minute or five-minute refresh. Set the chart type, group, unit and aggregation. Unit and aggregation describe the data returned by the tool; they do not change the query. Filters are literal substitutions, not executable expressions.
+3. **Find sources** lists compatible metric tools on connected Pi MCP server things already held by the running session. Choose one server and one tool per alias. No environment setting is needed for this workflow. A tool available only through a worker’s `mcp.json` file is not a server thing.
+4. **Review & save** registers the exact tools and your configuration privately on this board. Verify each service really enforces read-only access. Names and input schemas cannot prove it. Saving includes queries and filter values. Never enter credentials. Saving, importing and opening a saved dashboard do not query the sources.
+5. **Review access** shows the resolved arguments for an example window, limits and refresh policy. Choose **Run once** or **Start live**. The worker moves the time bounds together at each refresh. It makes at most one tool invocation per panel per cycle. Pi can retry internally and buffers replies before Strata checks them. Upstream errors may appear in diagnostics.
+6. Pause to investigate a reading. A gap is not a zero. A failed read stops refresh; there is no automatic retry or catch-up. Hiding or leaving the dashboard stops live access. Resuming requires a fresh review. Approval expires within an hour. Private results are not shared captures, cannot be opened by a link and do not go to a model.
+
+You need Edit and Preview once on the board, Send on the session and Configure on each server. The running worker separately needs board Edit and MCP Use. If a tool or its schema changes, check the new mapping and register it again. Deleting your private dashboard leaves shared evidence alone.
+
+### Query formats and reuse
+
+For **JSON**, map a supported read-only metrics tool’s arguments and response, not a script. For example, a tool accepting millisecond time bounds could take `{"start":"${from}","end":"${to}"}`. For `{"points":[{"time":0,"value":3}]}`, choose rows `points`, time `time`, value `value`, timestamp `ms`. The example shows the shape only; live timestamps must fall on the requested minute grid. Use `${fromSeconds}` and `${toSeconds}` for epoch seconds or `${fromIso}` and `${toIso}` for ISO timestamps. For grouped results, use a label path or a nested series path. The editor supports a bounded subset of JSON schemas and fields, not arbitrary MCP calls.
+
+For **Datadog**, use a metric query and optionally a supported single-query formula. Import a dashboard **JSON definition**, not its URL. Review any warnings: some widgets, overlays and expressions cannot be converted. Replace wildcard template defaults with explicit filter values. Review chart units and aggregation before running. A dashboard supports up to 16 panels, 100 series and 4,096 samples across the result.
+
+**Export recipe** includes queries, aliases and filter values. Redact it before sharing. It does not include MCP server connections, access grants or results. Importing it elsewhere requires choosing sources again. An agent can draft a two-source starter offline with `tools.regolith__strata__board__dashboard({})` or validate already redacted input with `{json}`. Never send private recipes or results to an agent for conversion.
+
 ## Try a local investigation
 
 1. In a session or another workspace where you can create boards, choose **+ New → Strata board**. The default board opens a frozen, synthetic checkout example. It needs no data connection or model turn.
@@ -28,7 +49,7 @@ The private plan and result expire 15 minutes after preparation or sooner on can
 
 ## New connections · Datadog MCP
 
-On a session board, choose **Check Datadog MCP**. This checks availability without starting a worker or querying metrics. An operator must first [trust a Pi-managed MCP server](source/README.md#datadog-through-pi-managed-mcp). Strata never asks for a token.
+For the older, fixed-query preview, open **Live dashboard** → **Other private previews** → **Check Datadog MCP**. This checks availability without starting a worker or querying metrics. An operator must first [trust a Pi-managed MCP server](source/README.md#datadog-through-pi-managed-mcp). Strata never asks for a token.
 
 Choose the connected server, enter one Cloud SQL database ID (`project:instance`) and review the exact query, session and 15 complete UTC minutes. Approval is for one Strata invocation; Pi may retry internally and buffers the reply before Strata checks it. Upstream errors may appear in diagnostics. Cancel to stop waiting and discard late results. The private chart cannot be saved or shared through Strata. A missing count is not zero.
 

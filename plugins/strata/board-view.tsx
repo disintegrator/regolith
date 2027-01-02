@@ -1,14 +1,17 @@
-// Frozen visits watch discussion revisions. The separate one-off read requires a person's approval.
+// Evidence routes never contain private dashboard configuration, values or approvals.
 import { IconButton, Button, SkeletonText } from "@earendil-works/elanor-react";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { useRead } from "./use-read.ts";
 import {
 	ChevronRightIcon,
 	ExpandMoreIcon,
 	ConfirmPopover,
 	ErrorLine,
+	locatedThing,
 	type ThingViewProps,
 	TitleRow,
 	useAction,
+	useLocate,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -17,6 +20,8 @@ import { seriesOf } from "./columns.ts";
 import { transformed } from "./transforms.ts";
 import { BoardActions } from "./catalog.tsx";
 import type { BoardKind } from "./contract.ts";
+import { Dashboard, DashboardEntry } from "./dashboard-view.tsx";
+import { McpPreview } from "./mcp-view.tsx";
 import { type Engine, jsEngine, loadEngine } from "./engine.ts";
 import { EvidenceLink, ReviewPanel, Tray } from "./evidence.tsx";
 import { expansion, highlights, indexFrames, instant, period, sceneTarget } from "./inspection.ts";
@@ -33,11 +38,36 @@ import { Trend } from "./trend.tsx";
 import { viewMessages } from "./view-messages.ts";
 
 export const BOARD_READ = ["manifest"] as const;
-export type Props = ThingViewProps<typeof BoardKind, typeof BOARD_READ, BoardSpot>;
+export type Props = ThingViewProps<typeof BoardKind, typeof BOARD_READ, BoardSpot> & { openDashboard?: () => void };
 export type Reader = NonNullable<Props["held"]["can"]["read"]>;
 type Metadata = Manifest["captures"][number];
 
-export function Board(props: Props) {
+export function Board(board: Props) {
+	const { workspace, thing, held } = board;
+	const location = useLocate({ kind: "thing", workspace, thing });
+	const row = locatedThing(location);
+	const session =
+		location.kind === "ready" && location.path.at(-1)?.kind === SessionWorkspace.name && row?.letIn && row.available;
+	const access =
+		session && board.route.value.kind !== "invalid" && held.can.read && held.can.edit && held.can.previewOnce;
+	const base = held.data.manifest.revision;
+	const key = JSON.stringify([workspace, thing, base, row?.from, board.route.value]);
+	const [selected, select] = useState<string>();
+	// A navigation to a mark, grant loss or a different revision must end even a paused private visit.
+	if (selected && (!access || selected !== key)) select(undefined);
+	if (access && selected === key)
+		return (
+			<Dashboard
+				{...{ board, base, access }}
+				onBack={() => select(undefined)}
+				legacy={<McpPreview {...{ board, base, access }} />}
+			/>
+		);
+	// Keep the evidence view mounted when Edit is withdrawn, including on ordinary boards.
+	return <Evidence {...board} openDashboard={access ? () => select(key) : undefined} />;
+}
+
+function Evidence(props: Props) {
 	const { t } = useMessages(viewMessages);
 	const { held, route } = props;
 	const { manifest } = held.data;
@@ -57,6 +87,7 @@ export function Board(props: Props) {
 		return (
 			<div className={styles.empty}>
 				<p>{t("noCapture")}</p>
+				<DashboardEntry open={props.openDashboard} />
 				<PreviewActions board={props} />
 				<BoardActions {...props} />
 			</div>
@@ -119,6 +150,7 @@ function Unavailable(props: Props) {
 	return (
 		<div data-strata-unavailable="" className={styles.empty}>
 			<p role="status">{t("missing")}</p>
+			<DashboardEntry open={props.openDashboard} />
 			<BoardActions {...props} />
 		</div>
 	);
@@ -395,6 +427,7 @@ function Header(props: InvestigationProps & { meta: Metadata }) {
 				name={`${service} · ${region}`}
 				actions={
 					<div className={styles.line}>
+						<DashboardEntry open={props.openDashboard} />
 						<strong>{t("frozen")}</strong>
 						<EvidenceLink board={props} spot={picked} />
 					</div>

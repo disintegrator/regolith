@@ -6,10 +6,14 @@ import layout from "./layout.module.css";
 import { liveMessages } from "./live-messages.ts";
 import type { Definition, Group, Panel } from "./model.ts";
 
+type Layout = Pick<Definition, "panels" | "groups"> & {
+	scope: Pick<Definition["scope"], "window" | "stepMs"> & { service?: string; region?: string };
+};
+
 type Item = Panel | { group: Group; items: Item[] };
 
 /** Create each branch on its first visible panel. This orders siblings without sorting, and omits empty groups. */
-function panelTree({ panels, groups }: Definition, alone?: string): Item[] {
+function panelTree({ panels, groups }: Layout, alone?: string): Item[] {
 	const visible = alone ? panels.filter((panel) => panel.id === alone) : panels;
 	if (!groups) return visible;
 	const root: Item[] = [];
@@ -36,14 +40,14 @@ export function PanelGroups({
 	alone,
 	children,
 }: {
-	definition: Definition;
+	definition: Layout;
 	alone?: string;
 	children: (panel: Panel) => ReactNode;
 }) {
 	const { t } = useMessages(liveMessages);
 	const prefix = useId();
 	const { service, region, window, stepMs } = definition.scope;
-	const scope = `${service} · ${region} · ${period(window)} · ${t("step", stepMs / 1000)}`;
+	const scope = [service, region, period(window), t("step", stepMs / 1000)].filter(Boolean).join(" · ");
 	function render(item: Item): ReactNode {
 		if (!("items" in item)) return children(item);
 		const { group, items } = item;
