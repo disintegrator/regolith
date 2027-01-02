@@ -26,6 +26,7 @@ import {
 	sourceSample,
 } from "./plot.ts";
 import { plotColors } from "./plot-colors.ts";
+import { seriesView, type SeriesMode } from "./plot-ranking.ts";
 import { plotMessages } from "./plot-messages.ts";
 import { Markers } from "./evidence.tsx";
 import { boundedInterval, clock, duration, instant, period, typedInterval } from "./inspection.ts";
@@ -57,21 +58,46 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 	const extent = "capture" in scene ? scene.capture.definition.scope.window : scene.window;
 	const window = focus.zoom ?? extent;
 	const { t: label } = useMessages(plotMessages);
-	const lines = useMemo(
+	const all = useMemo(
 		() =>
 			channels(blocks ?? series, panel.series).map((stream) =>
 				columns(stream, engine, window, scene.cursor.buffers, blocks),
 			),
 		[blocks, series, panel.series, engine, window, scene.cursor.buffers],
 	);
-	const colors = useMemo(
-		() =>
-			plotColors(lines.map((line) => line.series)).map(({ rank, hue, tone }) => ({
-				"data-color": rank,
-				style: { "--series-hue": hue, "--series-tone": tone } as React.CSSProperties,
-			})),
-		[lines],
-	);
+	const searchable = all.length > 8 && all.every((line) => line.series.unit === all[0].series.unit);
+	const dataset = blocks ?? series;
+	const summary = useRef<HTMLElement>(null);
+	const [query, setQuery] = useState<{ dataset: typeof dataset; reveal: number; filter: string; mode: SeriesMode }>();
+	// A new dataset may reuse every ID. Explicit restores must also reveal their
+	// original selection, whereas a zoom just recomputes the scores.
+	const current = query?.dataset === dataset && query.reveal === scene.reveal && searchable ? query : undefined;
+	if (query && !current) setQuery(undefined);
+	const filter = current?.filter ?? "";
+	const mode = current?.mode ?? "all";
+	const change = (filter: string, mode: SeriesMode) => {
+		scene.hold?.();
+		setQuery({ dataset, reveal: scene.reveal, filter, mode });
+	};
+	const {
+		visible: lines,
+		matched,
+		unsafe,
+	} = useMemo(() => seriesView(all, filter, mode, engine), [all, filter, mode, engine]);
+	// Keep the original palette even when a different subset wins after zooming.
+	const palette = useMemo(() => {
+		const colors = plotColors(all.map((line) => line.series));
+		return new Map(
+			all.map((line, i) => {
+				const { rank, hue, tone } = colors[i];
+				return [
+					line,
+					{ "data-color": rank, style: { "--series-hue": hue, "--series-tone": tone } as React.CSSProperties },
+				];
+			}),
+		);
+	}, [all]);
+	const colors = useMemo(() => lines.map((line) => palette.get(line)!), [lines, palette]);
 	const swatch = (i: number) => (
 		<span
 			aria-hidden="true"
@@ -80,11 +106,13 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 			data-offset={lines[i].series.offsetMs > 0 || undefined}
 		/>
 	);
-	const dense = "series" in scene && lines.length > (scene.controls ? 2 : 8);
+	const dense = searchable || ("series" in scene && all.length > (scene.controls ? 2 : 8));
 	const compact = "series" in scene && scene.controls === "compact";
 	const group = useId();
 	const selected = "series" in scene && focus.panel !== panel.id ? undefined : focus.selection.series;
 	const active = lines.find(({ series }) => series.id === selected) ?? lines.find((line) => line.latest) ?? lines[0];
+	const hidden =
+		selected && active?.series.id !== selected ? all.find((line) => line.series.id === selected) : undefined;
 	const choose = (id: string) => {
 		scene.hold?.();
 		scene.cursor.move();
@@ -93,6 +121,8 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 	// An empty selected layer remains selected. Borrow a populated layer's time
 	// axis for navigation only; never substitute its values for the selection.
 	const timeline = active?.latest ? active : lines.find((line) => line.latest);
+	// Filters and zoom never change the evidence selection. An explicit new
+	// interval, however, belongs to the line being inspected, not a hidden one.
 	const select = (interval: Interval) => {
 		scene.hold?.();
 		update({
@@ -123,37 +153,95 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 					</span>
 				)}
 			</div>
-			{dense && active ? (
+			{(filter.trim() || mode !== "all") && (
+				<div className={styles.line}>
+					<span role="status">
+						{label("countSeries", lines.length, all.length)} · {label(mode)}
+						{filter.trim() && (
+							<>
+								{" "}
+								· <bdi data-sensitive="">{filter.trim()}</bdi>
+							</>
+						)}
+					</span>
+					<Button
+						hierarchy="tertiary"
+						onClick={() => {
+							change("", "all");
+							summary.current?.focus();
+						}}
+					>
+						{label("resetSeries")}
+					</Button>
+				</div>
+			)}
+			{hidden && <p className={styles.warning}>{label("hiddenSeries", hidden.series.label)}</p>}
+			{unsafe > 0 && <p className={styles.warning}>{label("unsafeMeans", unsafe)}</p>}
+			{dense ? (
 				<details className={plot.legend} data-strata-display={display}>
-					<summary>
-						{label("series", lines.length)} · {swatch(lines.indexOf(active))}{" "}
-						<strong>{active.series.label}</strong> ·{" "}
-						{label("bucket", active.series.aggregation, duration(active.series.stepMs))}
+					<summary ref={summary}>
+						{label("series", all.length)}
+						{active && (
+							<>
+								{" "}
+								· {swatch(lines.indexOf(active))} <strong>{active.series.label}</strong> ·{" "}
+								{label("bucket", active.series.aggregation, duration(active.series.stepMs))}
+							</>
+						)}
 					</summary>
-					<div role="radiogroup" aria-label={label("series", lines.length)}>
-						{lines.map(({ series, latest }, i) => (
-							<label key={series.id}>
-								<input
-									type="radio"
-									name={group}
-									checked={series === active.series}
-									data-strata-series={series.id}
-									onChange={() => choose(series.id)}
-									onClick={() => {
-										if (series === active.series && !selected) choose(series.id);
-									}}
-								/>
-								{swatch(i)}
-								<span>
-									{series.label} ·{" "}
-									{label(
-										"latestValue",
-										latest?.value == null ? t("missingValue") : measurement(latest.value, series.unit),
-									)}
-								</span>
-							</label>
-						))}
-					</div>
+					{searchable && (
+						<div className={plot.filters}>
+							<input
+								type="search"
+								data-sensitive=""
+								autoCapitalize="none"
+								autoCorrect="off"
+								autoComplete="off"
+								spellCheck={false}
+								aria-label={label("filterSeries")}
+								placeholder={label("filterSeries")}
+								value={filter}
+								onChange={(event) => change(event.target.value, mode)}
+							/>
+							<select
+								aria-label={label("showSeries")}
+								value={mode}
+								onChange={(event) => change(filter, event.target.value as SeriesMode)}
+							>
+								{(["all", "peak", "mean"] as const).map((value) => (
+									<option key={value} value={value}>
+										{label(value)}
+									</option>
+								))}
+							</select>
+						</div>
+					)}
+					{active && (
+						<div role="radiogroup" aria-label={label("series", lines.length)}>
+							{lines.map(({ series, latest }, i) => (
+								<label key={series.id}>
+									<input
+										type="radio"
+										name={group}
+										checked={series === active.series}
+										data-strata-series={series.id}
+										onChange={() => choose(series.id)}
+										onClick={() => {
+											if (series === active.series && selected !== series.id) choose(series.id);
+										}}
+									/>
+									{swatch(i)}
+									<span>
+										{series.label} ·{" "}
+										{label(
+											"latestValue",
+											latest?.value == null ? t("missingValue") : measurement(latest.value, series.unit),
+										)}
+									</span>
+								</label>
+							))}
+						</div>
+					)}
 				</details>
 			) : (
 				<div className={styles.line} data-strata-display={display}>
@@ -184,7 +272,10 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 					})}
 				</div>
 			)}
-			{active?.max === undefined && (
+			{!active && searchable && unsafe === 0 && (
+				<p className={styles.empty}>{label(matched ? "noRank" : "noMatch")}</p>
+			)}
+			{(active || !searchable) && active?.max === undefined && (
 				<p className={styles.empty}>
 					{timeline && active ? `${active.series.label} · ` : null}
 					{"noData" in scene && !focus.zoom ? scene.noData : t("noSamples")}
@@ -224,7 +315,7 @@ export function Trend({ scene, panel }: { scene: TrendScene; panel: Extract<Pane
 					)}
 				</div>
 			)}
-			{!compact && (
+			{!compact && (!searchable || active) && (
 				<TimeForm
 					key={scene.reveal}
 					hold={scene.hold}

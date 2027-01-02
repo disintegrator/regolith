@@ -2,6 +2,17 @@ import { strataPlugin } from "./plugin.ts";
 export const plotMessages = strataPlugin.messages(
 	{
 		en: {
+			filterSeries: "Filter series",
+			showSeries: "Show series",
+			all: "All series",
+			peak: "Top 5 by peak",
+			mean: "Top 5 by mean",
+			resetSeries: "Reset series",
+			countSeries: (n: number, total: number) => `${n} of ${total} series`,
+			hiddenSeries: (name: string) => `Selected series hidden: ${name}`,
+			noMatch: "No matching series.",
+			noRank: "No values to rank in this range.",
+			unsafeMeans: (n: number) => `Skipped ${n} series: the sum exceeds the safe numeric range.`,
 			details: "Inspect",
 			detailsFor: (panel: string) => `Inspect ${panel}`,
 			series: (n: number) => `Select series (${n})`,
@@ -10,6 +21,18 @@ export const plotMessages = strataPlugin.messages(
 			latestValue: (value: string) => `Latest: ${value}`,
 		},
 		de: {
+			filterSeries: "Zeitreihen filtern",
+			showSeries: "Zeitreihen anzeigen",
+			all: "Alle Zeitreihen",
+			peak: "Top 5 nach Höchstwert",
+			mean: "Top 5 nach Mittelwert",
+			resetSeries: "Zeitreihen zurücksetzen",
+			countSeries: (n: number, total: number) => `${n} von ${total} Zeitreihen`,
+			hiddenSeries: (name: string) => `Ausgewählte Zeitreihe ausgeblendet: ${name}`,
+			noMatch: "Keine passenden Zeitreihen.",
+			noRank: "Keine Werte für die Rangfolge in diesem Zeitraum.",
+			unsafeMeans: (n: number) =>
+				`${n} Zeitreihen übersprungen: Die Summe liegt außerhalb des sicheren Zahlenbereichs.`,
 			details: "Untersuchen",
 			detailsFor: (panel: string) => `Untersuchen: ${panel}`,
 			series: (n: number) => `Zeitreihe wählen (${n})`,

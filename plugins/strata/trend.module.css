@@ -252,3 +252,22 @@
 	gap: var(--semantic-dimension-space-gap-small);
 	padding-block: var(--semantic-dimension-space-padding-small);
 }
+
+.filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding-block: var(--semantic-dimension-space-padding-small);
+}
+.filters input,
+.filters select {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	color: var(--semantic-color-text-primary);
+	background: var(--semantic-color-background-canvas);
+	border: var(--rule);
+	border-radius: var(--semantic-dimension-radius-small);
+	padding: var(--semantic-dimension-space-padding-small);
+	font: inherit;
+}

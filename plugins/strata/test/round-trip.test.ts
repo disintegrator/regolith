@@ -18,6 +18,7 @@ import { getThingWith, makeAsAgents } from "@earendil-works/pi-roam/v1/worker/ha
 import { pluginRepository } from "../../../shared/testing.ts";
 import { demo } from "../checkout.ts";
 import { BoardKind, BoardView } from "../contract.ts";
+import { mean, peak, rankedCapture } from "./ranking-samples.ts";
 
 let page: OpenedPage;
 let agent: TestHarness;
@@ -148,6 +149,46 @@ it("keeps only the content-named engine in Pi's cache and reopens the original a
 		2,
 	);
 	assert.equal(await browser.evaluate(`document.querySelector('[data-strata-span="payment"]').ariaPressed`), "true");
+	assert.deepEqual(await browser.leave(), []);
+	assert.deepEqual(page.server.errors, []);
+	assert.deepEqual(agent.errors, []);
+});
+
+// The component harness serves assets cross-origin. Exercise the actual same-origin
+// Wasm loader here, with the same synthetic columns as the component's fallback path.
+it("ranks large supplied series in the shipped Blood-backed evidence view", async () => {
+	const { browser } = page;
+	const { board, capture } = await agent.host.root(
+		async (ctx) => {
+			const here = await ctx.get(Workspace, { workspace: agent.workspace });
+			const board = await makeAsAgents(
+				here,
+				undefined,
+				BoardKind,
+				{ name: "Local samples", input: { publication: rankedCapture() } },
+				ctx,
+			);
+			const ref = await getThingWith(BoardKind, board, "read", ctx);
+			return { board, capture: ref.manifest.value.latest! };
+		},
+		within("publishing synthetic series", context),
+	);
+	await page.open(`/at/w/${agent.workspace}/t/${board}/-/capture/${capture}?view=${BoardView}`);
+	await browser.wait(visible(`${blood} [data-strata-plot]`));
+	await browser.click(`${blood} details[data-strata-display] summary`);
+	const order = `Array.from(document.querySelectorAll('${blood} input[data-strata-series]'), node=>node.dataset.strataSeries)`;
+	for (const [mode, expected] of [
+		["peak", peak],
+		["mean", mean],
+	] as const) {
+		await browser.evaluate(
+			`(() => {const choice=document.querySelector('${blood} details[data-strata-display] select'); choice.value='${mode}';choice.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+		);
+		await browser.wait(
+			`document.querySelector('${blood} input[data-strata-series]')?.dataset.strataSeries === '${expected[0]}'`,
+		);
+		assert.deepEqual(await browser.evaluate(order), expected);
+	}
 	assert.deepEqual(await browser.leave(), []);
 	assert.deepEqual(page.server.errors, []);
 	assert.deepEqual(agent.errors, []);
