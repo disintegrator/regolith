@@ -6,6 +6,7 @@
 
 ### Added
 
+- Filter series by label and show the top five by peak or mean in the visible chart window. Dense evidence uses Blood for ranking; short dashboard series use JavaScript.
 - Show a synthetic investigation in the transcript, validate supplied evidence offline or, after approval, publish a frozen session board with plots, logs, spans and notes.
 - Compare multiple Pi MCP metric sources in one dashboard. Reuse input queries for overlays, sums, differences, ratios and percentages. Portable drafts can include views and source hints.
 - Read a 15-, 30- or 60-minute interval ending up to 30 days ago without changing the dashboard’s saved refresh settings.

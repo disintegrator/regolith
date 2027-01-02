@@ -75,6 +75,12 @@ On a saved dashboard choose **15 min**, **30 min** or **60 min**. **Latest** end
 
 To inspect data already loaded, use the plot’s arrow keys and **Shift + arrows**, then **Enter** to select an interval. Zooming does not fetch history. Each vertical axis uses a single scale: for example, 41,250,032,894 bytes displays as **41.3 GB**. Counts, rates and short durations are abbreviated too. Open **Exact values** for the original numbers and timestamps.
 
+### Find the busiest series
+
+On a chart with more than eight series, open **Select series**. Filter by part of a label, then choose **Top 5 by peak** for spikes or **Top 5 by mean** for sustained activity. The chart starts with all series visible. **Reset series** restores them without another read.
+
+The ranking uses the original buckets overlapping the visible interval, including a partly visible first bucket. Zoom to rank again. A gap is not a zero: missing values don’t contribute to the mean, and a series with no readings can’t rank. Ties keep the original order. Colors stay with the same series. This is a local view of one result, not a query filter: it doesn’t change the source request, increase data limits or alter saved evidence.
+
 ### Manual and advanced setup
 
 Use **Advanced dashboard setup** to build your own dashboard, choose manual refresh or configure a custom source mapping.

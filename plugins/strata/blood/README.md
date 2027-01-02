@@ -1,7 +1,7 @@
 # Strata's column engine
 
 `strata.wasm` is built from `lib.blood` and `package.blood`, with Blood's MIT-licensed runtime and standard library
-(see `BLOOD-LICENSE.txt`). It has no imports, network access or WASI dependency. Pi needs only the checked-in 9,072-byte
+(see `BLOOD-LICENSE.txt`). It has no imports, network access or WASI dependency. Pi needs only the checked-in 12,419-byte
 asset, not the compiler. No plugin install or npm build step generates it.
 
 ## Rebuild
@@ -16,13 +16,14 @@ With the tools on `PATH` (or `BLOOD_CC` and `BLOOD_WASM_LD` set to the correspon
 timeout 60 plugins/strata/blood/build.sh
 sha256sum plugins/strata/blood/strata.wasm
 timeout 60 node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register \
-    --test --test-timeout=5000 plugins/strata/test/engine.test.ts
+    --test --test-timeout=5000 plugins/strata/test/engine.test.ts plugins/strata/test/engine-resident.test.ts \
+    plugins/strata/test/query-engine.test.ts
 timeout 60 node plugins/strata/blood/bench.ts
 ```
 
 The script checks versions, runs Blood's native tests, check and lint, then builds a release `wasm32-unknown-unknown`
 cdylib without SIMD. Two builds in separate directories on the reference host produced SHA-256
-`aacfb1230ecc8a4b54b778095e00d2c29106b216bc45c16ddabe26709af224ac`.
+`225f666591cd84ccc0c2ab445f83808fdc330618d02f47192354ea665e43c691`.
 
 ## Execution and limits
 
@@ -33,7 +34,8 @@ cdylib without SIMD. Two builds in separate directories on the reference host pr
   cache of evidence. Load failure leaves JS active. After a Wasm trap the board uses JS without calling that instance again.
 - `../engine-core.ts` passes slices as `(byte address, element count)` and copies the results out before reusing memory.
   One scratch block grows from 256 to at most 65,536 rows (24 bytes per row, 1.5 MiB maximum live scratch, plus runtime
-  and allocator overhead). Larger individual columns use JS for that call. These ceilings do not change publication limits.
+  and allocator overhead). A join can allocate up to 1 MiB of additional scratch for the right-hand inputs if they aren't
+  resident. Larger individual columns use JS for that call. These ceilings do not change publication limits.
 - The ordinary engine copies mutable inputs on every call. `resident()` is opt-in for **immutable** columns. The first call
   allocates one 1 MiB arena per instance. Subsequent uses of the same typed array reuse its address; new columns that
   don't fit use scratch instead. There is only one active dataset per instance. Switching datasets, `reset()` or
@@ -47,8 +49,61 @@ cdylib without SIMD. Two builds in separate directories on the reference host pr
 - `summary` scans a visible slice for the first finite value, minimum and maximum. It skips gaps. `combine` folds already
   aligned columns in input order. A missing operand, unsafe magnitude or division by zero leaves a gap. A percentage
   divides before multiplying by 100. Neither kernel matches labels, invents timestamps or interpolates missing rows.
+- `reduce` computes count, sum, mean and peak on the original visible rows of one column. An empty slice has count zero
+  and no scores. An unsafe operand or partial sum prevents a sum and mean, not a peak. Peak keeps negative values.
+  `topk` keeps a heap of at most _k_ indices, ignores non-finite scores and breaks ties by input order. The caller can
+  reuse a mutable score buffer because the engine copies it on every call, even for a resident dataset.
+- `join` walks two sorted clocks after offsets are applied. Inputs must have unique timestamps and matching lengths
+  within each time/value pair. Output follows the left clock, with a gap for each unmatched timestamp. This is not
+  interpolation, nearest-neighbour matching or a change to how source permissions or dashboard labels work.
 
-## Resident column measurements
+## Query measurements
+
+Run the synthetic comparisons separately, from the repository root. They use local arrays and the checked-in asset,
+not production sources. The 1,000- and 10,000-series inputs stress the engine **outside** the panel and board budgets.
+
+```sh
+timeout 60 node plugins/strata/blood/bench-query.ts
+timeout 60 node --import @earendil-works/pi-roam/v1/testing/register plugins/strata/blood/bench-joins.ts
+timeout 60 node plugins/strata/blood/bench-rolling.ts
+```
+
+One Node 26.15.1 run on Linux arm64 (`taskset -c 12`), 8 warmups and 24 measured rounds. Milliseconds p50 / p95
+for the **same** task in each column: compute finite means for a changing visible interval and find the top five.
+Typed inputs are ready before timing. JS uses bounded insertion for small _k_, not a full sort. The 10,000-series
+case reuses one arena, resetting every 1,000 rows of series; it cannot keep the entire input resident.
+
+| Series × buckets | JS            | Copy Blood    | Resident Blood |
+| ---------------- | ------------- | ------------- | -------------- |
+| 64 × 720         | 0.132 / 0.172 | 0.049 / 0.057 | 0.043 / 0.055  |
+| 16 × 4,096       | 0.190 / 0.228 | 0.061 / 0.074 | 0.053 / 0.063  |
+| 10,000 × 60      | 1.701 / 2.003 | 1.116 / 1.329 | 1.419 / 1.863  |
+
+Selecting fewer lines is a separate optimization. In the same run, one 64 × 720 evidence plot took 1.337 ms median
+for all paths and 0.197 ms for top five by mean, including column lookup, ranking when requested, scale and SVG strings.
+For a 100 × 60 dashboard panel in JS it took 0.268 and 0.068 ms. These are warm CPU measurements, not React, paint,
+transport or source latency. Packing short object rows can outweigh numeric savings. Dashboard queries stay in JS.
+
+The real `Trend` component benchmark is `page-tests/strata-bench/run/ranking.test.tsx` (command at the top).
+It compares the same zoom operations with all lines, highest peaks and highest means. It checks paths, legend and
+winners and reports DOM and geometry times separately. Ranking reduces visible layers; it does not fetch fewer rows.
+
+**Exact joins.** `bench-joins.ts` measures full transforms, including reading compact blocks, aligning timestamps,
+packing inputs when needed and returning ordinary series objects. With 4,096 buckets and 14 stages, compact input
+measured 0.495 ms median with the JS merge and 0.497 ms with resident Blood. The board keeps the JS cursor: converting
+and holding temporary join columns didn't deliver a consistent improvement. The Wasm join is exercised offline.
+
+**Incremental updates.** `bench/rolling-query.ts` is an experiment, not a live dashboard cache. It requires an
+ordered stream of authoritative patches, stable membership and explicit gaps. Current MCP reads replace a full
+snapshot and do not carry those guarantees. The benchmark compares every group against a full chronological scan
+on every update. With 10,000 synthetic series, 10 per group, a 60-minute window and 100 late integer corrections,
+a full Blood scan took 0.619 ms median and the incremental path 0.026 ms. Including a new minute for every series
+increased those times to 0.787 and 0.303 ms. Dense fractional updates reversed the result: 0.787 versus 1.021 ms.
+The incremental path caches safe integer partial sums in JS, rescans affected fractional groups in order and uses
+Blood for ranking in this comparison. It does not assume that subtracting an expired value reverses floating-point
+addition. The benchmark excludes seeding, transport and rendering.
+
+## Resident column measurements (`b2dc531`)
 
 These synthetic tests are local comparisons, not release gates. Run from the repository root; the Chromium comparison
 needs commit `89ce2ba` in Git history. No external data or credentials are required.
