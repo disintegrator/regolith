@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- Reuse time columns across linked selections and zooms on large investigations. Short dashboard series stay in JavaScript and skip unnecessary gap allocations.
+
 ### Added
 
 - Show a synthetic investigation in the transcript, validate supplied evidence offline or, after approval, publish a frozen session board with plots, logs, spans and notes.

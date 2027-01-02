@@ -312,4 +312,4 @@ For `supply`, `freeze`, `mark`, `comment` and `reply`, use a fresh `request` ID 
 - Up to 2,000 spans, 2,000 log rows and 64 events per result. Supply ordered records and parents before children. Keep IDs distinct within each signal. State actual `coverage` and `truncated` accurately.
 - Up to 32 initial marks. Each capture allows up to 128 marks, 128 threads, 128 requests to agents and 512 comments within a 1 MiB review. A reply can cite up to 12 anchors from that capture. One selection can include an interval, one series, one span and up to 100 event IDs. Up to 100 independent span expansions can be saved; ancestors of a selected span open automatically.
 
-See [data shapes](model.ts), [validation](planner.ts), [agent tools](worker.ts), [Blood time kernels](blood/README.md) and [synthetic benchmarks](bench/README.md).
+See [data shapes](model.ts), [validation](planner.ts), [agent tools](worker.ts), [Blood column engine and measurements](blood/README.md) and [synthetic benchmarks](bench/README.md).
