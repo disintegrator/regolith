@@ -1,5 +1,5 @@
 Package {
     name: "strata"
     version: "0.1.0"
-    ffi: Ffi { symbols: ["bound", "nearest", "intervals", "extrema", "summary", "combine"] }
+    ffi: Ffi { symbols: ["bound", "nearest", "intervals", "extrema", "summary", "combine", "reduce", "topk", "join"] }
 }

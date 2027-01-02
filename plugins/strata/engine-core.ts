@@ -3,6 +3,12 @@ export interface Summary {
 	min: number | undefined;
 	max: number | undefined;
 }
+export interface Aggregate {
+	peak: number | undefined;
+	count: number;
+	sum: number | undefined;
+	mean: number | undefined;
+}
 export type Operation = "sum" | "difference" | "ratio" | "percent";
 /** Optional instrumentation for parity checks; counters are shared by the instance's views. */
 export interface EngineStats {
@@ -10,6 +16,9 @@ export interface EngineStats {
 	hits: number;
 	overflows: number;
 	fallbacks: number;
+	aggregates?: number;
+	topKs?: number;
+	joins?: number;
 }
 
 /** Sorted finite epoch milliseconds, [from, to). All answers refer to the original columns. */
@@ -23,6 +32,18 @@ export interface Engine {
 	dispose?(): void;
 	/** First finite value and finite bounds of the index slice [start,end). */
 	summary?(values: Float64Array, start: number, end: number): Summary;
+	/** Finite rows of [start,end). Empty or unsafe sums also omit the mean. */
+	aggregate?(values: Float64Array, start: number, end: number): Aggregate;
+	/** Descending finite scores, ties by source index. Temporary scores may change between calls. */
+	topK?(scores: Float64Array, k: number): Int32Array;
+	/** Exact left join of distinct, ascending timestamps after offsets. No match yields NaN. */
+	join?(
+		op: Operation,
+		leftTimes: Float64Array,
+		leftValues: Float64Array,
+		rightTimes: Float64Array,
+		rightValues: Float64Array,
+	): Float64Array;
 	/** Aligned columns (2–16 for sum, 2 otherwise). Missing/unsafe inputs and intermediates produce NaN. */
 	combine?(op: Operation, inputs: readonly Float64Array[]): Float64Array;
 	/** First/min/max/last per pixel, in source order. -1 separates runs interrupted by missing (NaN) samples. */
@@ -75,37 +96,122 @@ function checkInputs(op: Operation, inputs: readonly Float64Array[]) {
 	return inputs[0].length;
 }
 const safe = (value: number) => Math.abs(value) <= Number.MAX_SAFE_INTEGER;
+function aggregate(values: Float64Array, start: number, end: number): Aggregate {
+	checkSlice(values, start, end);
+	let peak = -Infinity,
+		count = 0,
+		sum = 0;
+	for (let i = start; i < end; i++) {
+		const x = values[i];
+		if (!Number.isFinite(x)) continue;
+		count++;
+		if (x > peak) peak = x;
+		// Poison an unsafe partial sum even if later terms could cancel it.
+		sum += x;
+		if (!safe(x) || !safe(sum)) sum = NaN;
+	}
+	const valid = count > 0 && safe(sum);
+	return {
+		peak: count ? peak : undefined,
+		count,
+		sum: valid ? sum : undefined,
+		mean: valid ? sum / count : undefined,
+	};
+}
+function limit(scores: Float64Array, k: number) {
+	if (!Number.isSafeInteger(k) || k < 0) throw new RangeError("Strata: invalid top-k size");
+	return Math.min(scores.length, k);
+}
+function topK(scores: Float64Array, k: number) {
+	const size = limit(scores, k);
+	if (!size) return new Int32Array();
+	// Keep small rankings in order without allocating an index per candidate.
+	// Use a stable sort for larger requests to avoid quadratic insertion costs.
+	if (size > 32) {
+		const indices: number[] = [];
+		for (let i = 0; i < scores.length; i++) if (Number.isFinite(scores[i])) indices.push(i);
+		indices.sort((a, b) => scores[b] - scores[a]);
+		return Int32Array.from(indices.slice(0, size));
+	}
+	const best = new Int32Array(size);
+	let count = 0;
+	for (let i = 0; i < scores.length; i++) {
+		const value = scores[i];
+		if (!Number.isFinite(value) || (count === size && value <= scores[best[size - 1]])) continue;
+		let pos = Math.min(count, size - 1);
+		while (pos > 0 && value > scores[best[pos - 1]]) {
+			best[pos] = best[pos - 1];
+			pos--;
+		}
+		best[pos] = i;
+		if (count < size) count++;
+	}
+	return best.subarray(0, count);
+}
+function arithmetic(op: Operation, a: number, b: number) {
+	if (!safe(a) || !safe(b)) return NaN;
+	let value: number;
+	switch (op) {
+		case "sum":
+			value = a + b;
+			break;
+		case "difference":
+			value = a - b;
+			break;
+		case "ratio":
+			value = a / b;
+			break;
+		case "percent":
+			value = (a / b) * 100;
+			break;
+	}
+	return safe(value) ? value : NaN;
+}
 function combine(op: Operation, inputs: readonly Float64Array[]) {
 	const out = new Float64Array(checkInputs(op, inputs));
 	for (let row = 0; row < out.length; row++) {
-		let v = inputs[0][row];
-		for (let i = 1; i < inputs.length; i++) {
-			const b = inputs[i][row];
-			if (!safe(v) || !safe(b)) {
-				v = NaN;
-				break;
-			}
-			switch (op) {
-				case "sum":
-					v += b;
-					break;
-				case "difference":
-					v -= b;
-					break;
-				case "ratio":
-					v /= b;
-					break;
-				case "percent":
-					v = (v / b) * 100;
-					break;
-			}
-		}
-		out[row] = safe(v) ? v : NaN;
+		let value = inputs[0][row];
+		for (let i = 1; i < inputs.length; i++) value = arithmetic(op, value, inputs[i][row]);
+		out[row] = value;
+	}
+	return out;
+}
+function checkJoin(
+	op: Operation,
+	leftTimes: Float64Array,
+	leftValues: Float64Array,
+	rightTimes: Float64Array,
+	rightValues: Float64Array,
+) {
+	if (!Object.hasOwn(codes, op)) throw new RangeError("Strata: invalid operation");
+	checkPair(leftTimes, leftValues);
+	checkPair(rightTimes, rightValues);
+}
+function join(
+	op: Operation,
+	leftTimes: Float64Array,
+	leftValues: Float64Array,
+	rightTimes: Float64Array,
+	rightValues: Float64Array,
+) {
+	checkJoin(op, leftTimes, leftValues, rightTimes, rightValues);
+	const out = new Float64Array(leftTimes.length);
+	let right = 0;
+	for (let i = 0; i < out.length; i++) {
+		const at = leftTimes[i];
+		while (right < rightTimes.length && rightTimes[right] < at) right++;
+		if (right < rightTimes.length && rightTimes[right] === at) {
+			out[i] = arithmetic(op, leftValues[i], rightValues[right]);
+			right++;
+		} else out[i] = NaN;
 	}
 	return out;
 }
 
-export const jsEngine: Engine & { summary: typeof summary; combine: typeof combine } = {
+export const jsEngine: Engine & Required<Pick<Engine, "summary" | "combine" | "aggregate" | "topK" | "join">> = {
+	aggregate,
+	topK,
+	join,
 	summary,
 	combine,
 	kind: "js",
@@ -169,6 +275,21 @@ interface Kernels extends WebAssembly.Exports {
 	__wasm_call_ctors(): void;
 	blood_alloc(bytes: number, alignment: number): number;
 	blood_free(ptr: number, bytes: number): void;
+	reduce(ptr: number, n: number, out: number, count: number): number;
+	topk(scores: number, n: number, out: number, k: number): number;
+	join(
+		a: number,
+		n: number,
+		b: number,
+		m: number,
+		c: number,
+		r: number,
+		d: number,
+		s: number,
+		op: number,
+		out: number,
+		count: number,
+	): number;
 	summary(ptr: number, n: number, out: number, count: number): number;
 	combine(a: number, n: number, b: number, m: number, op: number, out: number, count: number): number;
 	bound(ptr: number, length: number, target: number): number;
@@ -208,6 +329,23 @@ export async function bloodEngine(bytes: ArrayBuffer, stats?: EngineStats): Prom
 	let capacity = 256;
 	let scratch = alloc(capacity * 24);
 	let heap = new Float64Array(wasm.memory.buffer);
+	// Joins need two more input slots only on a nonresident right-hand side.
+	// Neither aliases the output nor the left-hand inputs. At most 1 MiB.
+	let extra = 0,
+		extraCapacity = 0;
+	function rightSlot(n: number, slot: number) {
+		if (n > extraCapacity) {
+			if (extra) {
+				heap.fill(0, extra / 8, extra / 8 + extraCapacity * 2);
+				wasm.blood_free(extra, extraCapacity * 16);
+				extra = 0;
+			}
+			extraCapacity = 2 ** Math.ceil(Math.log2(n));
+			extra = alloc(extraCapacity * 16);
+			if (heap.buffer !== wasm.memory.buffer) heap = new Float64Array(wasm.memory.buffer);
+		}
+		return extra + slot * extraCapacity * 8;
+	}
 	// One lazy arena per instance. A different resident view starts a new
 	// dataset. Baseline calls only touch scratch and never evict the arena.
 	let owner: symbol | undefined;
@@ -220,6 +358,7 @@ export async function bloodEngine(bytes: ArrayBuffer, stats?: EngineStats): Prom
 		const current = new Float64Array(wasm.memory.buffer);
 		if (arena) current.fill(0, arena / 8, arena / 8 + (failed ? arenaElements : used));
 		if (scratch) current.fill(0, scratch / 8, scratch / 8 + capacity * 3);
+		if (extra) current.fill(0, extra / 8, extra / 8 + extraCapacity * 2);
 		owner = undefined;
 		columns = new WeakMap();
 		used = 0;
@@ -244,9 +383,10 @@ export async function bloodEngine(bytes: ArrayBuffer, stats?: EngineStats): Prom
 		function reset() {
 			if (dataset && owner === dataset) clear();
 		}
-		function input(column: Float64Array, slot: number) {
-			let ptr = scratch + slot * capacity * 8;
-			if (dataset && column.length) {
+		function input(column: Float64Array, slot: 0 | 1 | 2 | 3) {
+			if (!column.length) return scratch;
+			let ptr: number | undefined;
+			if (dataset) {
 				const saved = columns.get(column);
 				if (saved !== undefined) {
 					if (stats) stats.hits++;
@@ -258,6 +398,7 @@ export async function bloodEngine(bytes: ArrayBuffer, stats?: EngineStats): Prom
 					columns.set(column, ptr);
 				} else if (stats) stats.overflows++;
 			}
+			ptr ??= slot < 2 ? scratch + slot * capacity * 8 : rightSlot(column.length, slot - 2);
 			heap.set(column, ptr / 8);
 			if (stats) stats.copies++;
 			return ptr;
@@ -277,7 +418,7 @@ export async function bloodEngine(bytes: ArrayBuffer, stats?: EngineStats): Prom
 			return fallback();
 		}
 		function read(out: number, count: number, n: number) {
-			if (count < 0 || count > n) throw new RangeError("Strata: invalid kernel result");
+			if (!Number.isInteger(count) || count < 0 || count > n) throw new RangeError("Strata: invalid kernel result");
 			return new Int32Array(wasm.memory.buffer, out, count).slice();
 		}
 		return {
@@ -336,6 +477,73 @@ export async function bloodEngine(bytes: ArrayBuffer, stats?: EngineStats): Prom
 						return read(out, wasm.extrema(input(times, 0), n, input(values, 1), n, from, to, width, out, n), n);
 					},
 					() => jsEngine.extrema(times, values, from, to, width),
+				);
+			},
+			aggregate(values, start, end) {
+				checkSlice(values, start, end);
+				return run(
+					values.length,
+					() => {
+						const out = scratch + capacity * 16;
+						const count = wasm.reduce(input(values, 0) + start * 8, end - start, out, 3);
+						if (!Number.isInteger(count) || count < 0 || count > end - start)
+							throw new RangeError("Strata: invalid kernel result");
+						if (stats) stats.aggregates = (stats.aggregates ?? 0) + 1;
+						const i = out / 8;
+						const valid = count > 0 && safe(heap[i]);
+						return {
+							peak: count ? heap[i + 2] : undefined,
+							count,
+							sum: valid ? heap[i] : undefined,
+							mean: valid ? heap[i + 1] : undefined,
+						};
+					},
+					() => aggregate(values, start, end),
+					typeof wasm.reduce === "function",
+				);
+			},
+			topK(scores, k) {
+				const size = limit(scores, k);
+				return run(
+					scores.length,
+					() => {
+						// A score vector is per query, not part of the immutable dataset.
+						heap.set(scores, scratch / 8);
+						if (stats) stats.copies++;
+						const out = scratch + capacity * 16;
+						const result = read(out, wasm.topk(scratch, scores.length, out, size), size);
+						if (stats) stats.topKs = (stats.topKs ?? 0) + 1;
+						return result;
+					},
+					() => topK(scores, k),
+					typeof wasm.topk === "function",
+				);
+			},
+			join(op, leftTimes, leftValues, rightTimes, rightValues) {
+				checkJoin(op, leftTimes, leftValues, rightTimes, rightValues);
+				const n = leftTimes.length,
+					m = rightTimes.length;
+				return run(
+					Math.max(n, m),
+					() => {
+						const lt = input(leftTimes, 0),
+							lv = input(leftValues, 1),
+							rt = input(rightTimes, 2),
+							rv = input(rightValues, 3);
+						const keep = dataset && n > 0 && used + n <= arenaElements;
+						const out = keep ? arena + used * 8 : scratch + capacity * 16;
+						if (wasm.join(lt, n, lv, n, rt, m, rv, m, codes[op], out, n) !== n)
+							throw new RangeError("Strata: invalid kernel result");
+						const result = heap.slice(out / 8, out / 8 + n);
+						if (keep) {
+							columns.set(result, out);
+							used += n;
+						}
+						if (stats) stats.joins = (stats.joins ?? 0) + 1;
+						return result;
+					},
+					() => join(op, leftTimes, leftValues, rightTimes, rightValues),
+					typeof wasm.join === "function",
 				);
 			},
 			summary(values, start, end) {

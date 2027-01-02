@@ -140,6 +140,19 @@ fn safe(value: f64) -> bool {
     value >= -9007199254740991.0 && value <= 9007199254740991.0
 }
 
+/// Shared arithmetic for already-aligned columns and exact timestamp matches.
+fn arithmetic(x: f64, y: f64, op: u32) -> f64 {
+    if !safe(x) || !safe(y) { return std.f64.NAN }
+    let value = std.f64.NAN
+    if op == 0 { value = x + y }
+    else if op == 1 { value = x - y }
+    else if y != 0.0 {
+        value = x / y
+        if op == 3 { value *= 100.0 }
+    }
+    if safe(value) { value } else { std.f64.NAN }
+}
+
 /// One stage of a left fold over aligned columns. The host alternates two
 /// distinct output slices so even a sixteen-column sum needs no packed copy.
 /// An unsafe intermediate stays a gap regardless of later cancellation.
@@ -147,18 +160,7 @@ fn safe(value: f64) -> bool {
 pub fn combine(a: [f64], b: [f64], op: u32, mut out: [f64]) -> u32 {
     if op > 3 || a.len() != b.len() || a.len() != out.len() { return 0 }
     for i in 0..out.len() {
-        let x = a[i]
-        let y = b[i]
-        let value = std.f64.NAN
-        if safe(x) && safe(y) {
-            if op == 0 { value = x + y }
-            else if op == 1 { value = x - y }
-            else if y != 0.0 {
-                value = x / y
-                if op == 3 { value *= 100.0 }
-            }
-        }
-        out[i] = if safe(value) { value } else { std.f64.NAN }
+        out[i] = arithmetic(a[i], b[i], op)
     }
     out.len().to_u32()
 }
@@ -179,4 +181,145 @@ test "aligned arithmetic preserves gaps, denominator checks and percent order" {
     assert combine(a, b, 4, mut out) == 0
     let small: Vec<f64> = [1.0]
     assert combine(a, small, 0, mut out) == 0
+}
+
+/// Reduce one selected group or series slice in source order. Missing samples
+/// do not contribute. An unsafe term or partial sum poisons both sum and mean,
+/// but count and peak still describe every finite observation.
+@export("reduce")
+pub fn reduce(values: [f64], mut out: [f64]) -> u32 {
+    if out.len() != 3 { return 0 }
+    let count: u32 = 0
+    let sum = 0.0
+    let peak = std.f64.NAN
+    for value in values {
+        if !value.is_finite() { continue }
+        if count == 0 || value > peak { peak = value }
+        count += 1
+        sum += value
+        if !safe(value) || !safe(sum) { sum = std.f64.NAN }
+    }
+    if count == 0 { sum = std.f64.NAN }
+    out[0] = sum
+    out[1] = if count == 0 { std.f64.NAN } else { sum / count.to_f64() }
+    out[2] = peak
+    count
+}
+
+test "reductions separate missing, negative, zero and unsafe totals" {
+    let out: Vec<f64> = Vec.filled(3, 0.0)
+    let negatives: Vec<f64> = [-4.5, std.f64.NAN, -1.5]
+    assert reduce(negatives, mut out) == 2
+    assert out[0] == -6.0 && out[1] == -3.0 && out[2] == -1.5
+    let zero: Vec<f64> = [-1.0, 0.0, 1.0]
+    assert reduce(zero, mut out) == 3
+    assert out[0] == 0.0 && out[1] == 0.0 && out[2] == 1.0
+    let overflow: Vec<f64> = [9007199254740991.0, 1.0, -1.0]
+    assert reduce(overflow, mut out) == 3
+    assert out[0].is_nan() && out[1].is_nan() && out[2] == 9007199254740991.0
+    let unsafe_term: Vec<f64> = [-1.0, 9007199254740992.0]
+    assert reduce(unsafe_term, mut out) == 2
+    assert out[0].is_nan() && out[1].is_nan() && out[2] == 9007199254740992.0
+    let empty: Vec<f64> = [std.f64.NAN]
+    assert reduce(empty, mut out) == 0
+    assert out[0].is_nan() && out[1].is_nan() && out[2].is_nan()
+}
+
+/// Lowest score loses; a later equal score loses first. Only finite scores
+/// enter the heap, so this is a total ordering on selected source indices.
+fn worse(scores: [f64], a: i32, b: i32) -> bool {
+    let x = scores[a.to_u64()]
+    let y = scores[b.to_u64()]
+    x < y || (x == y && a > b)
+}
+
+fn sift(scores: [f64], mut heap: [i32], root: u64, size: u64, item: i32) {
+    let pos = root
+    while pos * 2 + 1 < size {
+        let child = pos * 2 + 1
+        if child + 1 < size && worse(scores, heap[child + 1], heap[child]) { child += 1 }
+        if !worse(scores, heap[child], item) { break }
+        heap[pos] = heap[child]
+        pos = child
+    }
+    heap[pos] = item
+}
+
+/// Keep at most k = out.len() indices in a worst-first heap. Popping them
+/// into the tail gives descending scores without a second buffer or full sort.
+@export("topk")
+pub fn topk(scores: [f64], mut out: [i32]) -> u32 {
+    if out.is_empty() { return 0 }
+    let size: u64 = 0
+    let i: u64 = 0
+    while i < scores.len() && size < out.len() {
+        if scores[i].is_finite() {
+            out[size] = i.to_i32()
+            size += 1
+        }
+        i += 1
+    }
+    let parent = size / 2
+    while parent > 0 {
+        parent -= 1
+        let item = out[parent]
+        sift(scores, mut out, parent, size, item)
+    }
+    while i < scores.len() {
+        if scores[i].is_finite() && scores[i] > scores[out[0].to_u64()] {
+            sift(scores, mut out, 0, size, i.to_i32())
+        }
+        i += 1
+    }
+    let count = size.to_u32()
+    while size > 1 {
+        size -= 1
+        let item = out[size]
+        out[size] = out[0]
+        sift(scores, mut out, 0, size, item)
+    }
+    count
+}
+
+test "rank only finite scores and break ties by source index even at cutoff" {
+    let scores: Vec<f64> = [std.f64.NAN, -2.0, -0.0, 1.0, 0.0, 3.0, 1.0, 0.0]
+    let few: Vec<i32> = Vec.filled(4, -1)
+    assert topk(scores, mut few) == 4
+    assert few[0] == 5 && few[1] == 3 && few[2] == 6 && few[3] == 2
+    let all: Vec<i32> = Vec.filled(8, -1)
+    assert topk(scores, mut all) == 7
+    assert all[4] == 4 && all[5] == 7 && all[6] == 1 && all[7] == -1
+    let none: Vec<i32> = Vec.filled(0, -1)
+    assert topk(scores, mut none) == 0
+}
+
+/// Exact left join on sorted unique timestamps. The caller has applied any
+/// clock offsets. Never match a neighbouring sample or interpolate a gap.
+@export("join")
+pub fn join(left: [f64], a: [f64], right: [f64], b: [f64], op: u32, mut out: [f64]) -> u32 {
+    if op > 3 || left.len() != a.len() || right.len() != b.len() || left.len() != out.len() { return 0 }
+    let j: u64 = 0
+    for i in 0..left.len() {
+        while j < right.len() && right[j] < left[i] { j += 1 }
+        if j < right.len() && right[j] == left[i] {
+            out[i] = arithmetic(a[i], b[j], op)
+            j += 1
+        } else {
+            out[i] = std.f64.NAN
+        }
+    }
+    out.len().to_u32()
+}
+
+test "exact left join preserves the left grid and arithmetic gaps" {
+    let left: Vec<f64> = [1000000000000.0, 1000000000001.0, 1000000000002.0, 1000000000004.0, 1000000000005.0]
+    let a: Vec<f64> = [7.0, 1.0, 3.0, 2.0, 8.0]
+    let right: Vec<f64> = [999999999999.0, 1000000000001.0, 1000000000003.0, 1000000000004.0]
+    let b: Vec<f64> = [2.0, 3.0, 5.0, 0.0]
+    let out: Vec<f64> = Vec.filled(5, 0.0)
+    assert join(left, a, right, b, 1, mut out) == 5
+    assert out[0].is_nan() && out[1] == -2.0 && out[2].is_nan() && out[3] == 2.0 && out[4].is_nan()
+    assert join(left, a, right, b, 3, mut out) == 5
+    assert out[1] == (1.0 / 3.0) * 100.0 && out[3].is_nan()
+    assert join(left, a, right, a, 0, mut out) == 0
 }
