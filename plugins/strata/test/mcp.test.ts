@@ -220,6 +220,36 @@ it("sends exactly one fixed call through the worker only after approval; the pro
 	});
 });
 
+const shortCounts = [3, 1, 4, 1, 5, 9, 2, 6, 5, 0];
+it("aligns ten reported minutes to the approved start, keeping zero and five trailing gaps", async () => {
+	const count = local.calls.length;
+	const { reply } = local.behavior;
+	try {
+		local.behavior.reply = async () => response(shortCounts);
+		await onBoard(async (ref, ctx) => {
+			const initial = ref.manifest!.value;
+			const plan = await prepare(ref, ctx);
+			const approve = () => ref.approveMcp!({ plan }, ctx);
+			const { snapshot } = await approve();
+			assert.deepEqual(snapshot.frames.coverage, plan.window);
+			assert.deepEqual(
+				snapshot.frames.series[0]!.samples,
+				[...shortCounts, null, null, null, null, null].map((value, i) => ({
+					at: plan.window.from + i * 60_000,
+					value,
+				})),
+			);
+			await assert.rejects(approve());
+			await assert.rejects(ref.freeze!({ id: snapshot.id, request: "short-private" }, ctx));
+			assert.equal(await ref.capture!({ capture: snapshot.id }, ctx), null);
+			assert.deepEqual(ref.manifest!.value, initial);
+		});
+		assert.equal(local.calls.length, count + 1);
+	} finally {
+		local.behavior.reply = reply;
+	}
+});
+
 it("accepts top-level MCP _meta but never returns or saves it, even on replay", async () => {
 	const count = local.calls.length;
 	const { reply } = local.behavior;
@@ -454,6 +484,7 @@ for (const [label, key, payload] of [
 	["tool error", "mcpTool", { isError: true, content: [{ type: "text", text: "private fixture diagnostic" }] }],
 	["RPC rejection", "mcpTool", rpcFailure],
 	["malformed response", "mcpReply", { content: [{ type: "text", text: "private fixture diagnostic" }] }],
+	["point count mismatch", "mcpReply", response(shortCounts.slice(0, 9), 10)],
 	["no data", "mcpNoData", response(counts.map(() => null))],
 ] as const) {
 	it(`reports only the fixed ${label} reason, without replay`, async () => {

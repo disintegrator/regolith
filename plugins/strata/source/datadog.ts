@@ -78,7 +78,7 @@ const series = Schema.Struct({
 	values: Schema.String,
 	start_time: Schema.String,
 	interval_ms: Schema.Literal(minuteMs),
-	point_count: Schema.Literal(mcpLimits.buckets),
+	point_count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: mcpLimits.buckets })),
 	scope: Schema.Literal("*"),
 });
 const decodeSeries = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Tuple([series])), {
@@ -104,17 +104,20 @@ export function parseDatadogResponse(reply: unknown, window: Interval, database:
 		if (
 			row.expression !== datadogQuery(database) ||
 			start !== iso(from) ||
-			from + row.interval_ms * row.point_count !== to
+			from + row.interval_ms * row.point_count > to
 		)
 			throw new Error();
 		const values = row.values.split(",");
-		if (values.length !== mcpLimits.buckets) throw new Error();
-		return values.map((value) => {
+		if (values.length !== row.point_count) throw new Error();
+		const counts = values.map((value) => {
 			if (value === "null") return null;
 			const count = Number(decodeCount(value));
 			if (!Number.isSafeInteger(count)) throw new Error();
 			return count;
 		});
+		// Recent minutes may not be available yet. Never shift the prefix or infer zeros.
+		while (counts.length < mcpLimits.buckets) counts.push(null);
+		return counts;
 	} catch {
 		throw new Error("Invalid metric reply.");
 	}

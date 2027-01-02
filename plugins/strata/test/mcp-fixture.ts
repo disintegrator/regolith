@@ -35,13 +35,13 @@ const rpc = Schema.decodeUnknownSync(
 	}),
 );
 export const rpcFailure = Symbol("RPC failure");
-export function response(samples = counts) {
+export function response(samples = counts, pointCount = samples.length) {
 	const metric = {
 		expression: datadogQuery(database),
 		values: samples.map(String).join(","),
 		start_time: new Date(now - 900000).toISOString(),
 		interval_ms: 60000,
-		point_count: 15,
+		point_count: pointCount,
 		scope: "*",
 	};
 	const text = `<METADATA>\n  <metrics_explorer_url>https://app.datadoghq.com/synthetic/path?test=1</metrics_explorer_url>\n</METADATA>\n<JSON_DATA>\n${JSON.stringify([metric])}\n</JSON_DATA>\n`;

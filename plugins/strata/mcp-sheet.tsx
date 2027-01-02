@@ -185,7 +185,7 @@ export function QueryReview({
 				<dd>
 					<Time at={plan.window.to} />
 					<br />
-					{t("interval")}
+					{t("interval")} {kind === "review" && t("availability")}
 				</dd>
 				{kind === "review" ? (
 					<>
@@ -238,9 +238,11 @@ function Connections({ samples }: { samples: Series["samples"] }) {
 	const common = useMessages(onceMessages);
 	const reported = samples.flatMap(({ value }) => (value === null ? [] : [value]));
 	const max = Math.max(1, ...reported);
+	const note = useId();
+	const gaps = reported.length !== samples.length;
 	return (
 		<>
-			<table className={preview.counts}>
+			<table className={preview.counts} aria-describedby={gaps ? note : undefined}>
 				<caption>{t("coverage", reported.length, samples.length)}</caption>
 				<thead>
 					<tr>
@@ -270,7 +272,11 @@ function Connections({ samples }: { samples: Series["samples"] }) {
 					))}
 				</tbody>
 			</table>
-			{reported.length !== samples.length && <p className={styles.note}>{t("gaps")}</p>}
+			{gaps && (
+				<p className={styles.note} id={note}>
+					{t("gaps")} {samples.at(-1)?.value === null && t("recent")}
+				</p>
+			)}
 		</>
 	);
 }

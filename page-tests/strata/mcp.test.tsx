@@ -231,7 +231,7 @@ it("requires an explicit server choice and one exact database ID; denial forgets
 	assert.equal(state.approved.length, 0);
 });
 
-it("reviews the fixed plan, runs only after consent and privately shows all 15 counts with a distinct gap", async () => {
+it("reviews the fixed plan, runs only after consent and privately shows all 15 minutes with a distinct gap", async () => {
 	const { page, plan, state, snapshot } = await fixture();
 	const address = location.href;
 	const run = await consent(page);
@@ -245,10 +245,8 @@ it("reviews the fixed plan, runs only after consent and privately shows all 15 c
 		text.replace(/\s/g, ""),
 		/"interval":60000.*"raw_data":true.*"response_format":"timeseries".*"max_tokens":2000.*"telemetry"/,
 	);
-	assert.match(
-		text,
-		/15 complete minutes.*60 seconds.*One Strata invocation.*MCP may retry internally.*Actual cost unknown/,
-	);
+	assert.match(text, /Requested: 15 complete minutes at 60-second intervals\. Some counts may be missing\./);
+	assert.match(text, /One Strata invocation.*MCP may retry internally.*Actual cost unknown/);
 	assert.match(
 		text,
 		/10 seconds.*buffers the reply.*65536-byte limit.*does not save or share.*diagnostics may record errors/,
@@ -261,7 +259,10 @@ it("reviews the fixed plan, runs only after consent and privately shows all 15 c
 	assert.deepEqual(state.approved, []);
 	run.focus();
 	await page.user.keyboard("{Enter}");
-	const table = await within(sheet).findByRole("table", { name: "Counts reported for 14 of 15 minutes" });
+	const table = await within(sheet).findByRole("table", {
+		name: "Counts reported for 14 of 15 minutes",
+		description: /missing, not zero\.$/,
+	});
 	assert.ok(
 		document.activeElement === within(sheet).getByRole("heading", { name: "Private result · New connections" }),
 	);
@@ -285,6 +286,39 @@ it("reviews the fixed plan, runs only after consent and privately shows all 15 c
 	await page.loaded();
 	assert.ok(!document.body.textContent!.includes(database));
 	assert.ok(!page.calls.log.some(({ method }) => /mcp|once|pilot|submit|poll|ask|freeze/i.test(method)));
+});
+
+it("keeps a reported zero and explains the five missing recent minutes without refreshing", async () => {
+	const { page, state, snapshot, plan } = await fixture();
+	// The worker keeps every requested slot and marks omitted trailing minutes as null.
+	const series = snapshot.frames.series[0]!;
+	series.samples = series.samples.map(({ at }, i) => ({ at, value: i < 10 ? i : null }));
+	await page.user.click(await consent(page));
+	const table = await page.screen.findByRole("table", {
+		name: "Counts reported for 10 of 15 minutes",
+		description: /missing, not zero.*recent minutes may arrive late.*preview won’t refresh/,
+	});
+	const cells = Array.from(table.querySelectorAll("tbody td"));
+	assert.equal(cells.length, 15);
+	assert.deepEqual(
+		cells.slice(0, 10).map((cell) => cell.textContent),
+		Array.from({ length: 10 }, (_, i) => String(i)),
+	);
+	for (const cell of cells.slice(10)) {
+		assert.equal(cell.textContent, "No data");
+		assert.ok(!cell.querySelector('[aria-hidden="true"]'), "a missing count has no bar");
+	}
+	page.setLanguage("de");
+	const translated = await page.screen.findByRole("table", {
+		name: "Zählwerte für 10 von 15 Minuten",
+		description: /nicht für 0 Verbindungen.*können verspätet eintreffen.*aktualisiert sich nicht/,
+	});
+	assert.equal(within(translated).getAllByText("Keine Daten").length, 5);
+	await press(page, "Ergebnis verwerfen");
+	await page.loaded();
+	assert.deepEqual(state.approved, [plan]);
+	assert.deepEqual(state.revoked, [plan.id]);
+	assert.ok(!document.body.textContent!.includes(database));
 });
 
 it("revokes a late preparation after Escape without reviving the sheet", async () => {
@@ -446,6 +480,10 @@ it("wraps the exact source, query and counts in a German phone review", async ()
 	fits();
 	await press(page, "Abfrage prüfen");
 	await page.user.click(await within(sheet).findByRole("checkbox", { name: "Sitzung, Server und Abfrage geprüft" }));
+	assert.match(
+		sheet.textContent!,
+		/Angefordert: 15 vollständige Minuten in 60-Sekunden-Intervallen\. Zählwerte können fehlen\./,
+	);
 	assert.match(sheet.textContent!, /Tatsächliche Kosten unbekannt/);
 	fits();
 	await press(page, "Einmal über Sitzung ausführen");

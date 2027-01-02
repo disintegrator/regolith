@@ -140,6 +140,56 @@ it("preserves literal zeros and explicit gaps in a single complete synthetic ser
 	assert.deepEqual(parseDatadogResponse({ ...reply(), isError: false }, window, database), counts);
 });
 
+it("keeps the approved start and marks only missing trailing minutes unavailable", () => {
+	for (const point_count of [1, 10, 15]) {
+		const prefix = Array.from({ length: point_count }, (_, i) => i);
+		const item = reply([{ ...series, point_count, values: prefix.join(",") }]);
+		assert.deepEqual(parseDatadogResponse(item, window, database), [
+			...prefix,
+			...Array.from({ length: 15 - point_count }, () => null),
+		]);
+	}
+	const gap = reply([{ ...series, point_count: 10, values: counts.slice(0, 10).map(String).join(",") }]);
+	assert.deepEqual(parseDatadogResponse({ ...gap, _meta: {} }, window, database), [
+		...counts.slice(0, 10),
+		null,
+		null,
+		null,
+		null,
+		null,
+	]);
+});
+
+it("leaves an all-null prefix for the server to report as no data", () => {
+	const item = reply([{ ...series, point_count: 2, values: "null,null" }]);
+	assert.deepEqual(
+		parseDatadogResponse(item, window, database),
+		Array.from({ length: 15 }, () => null),
+	);
+});
+
+it("refuses empty, shifted, clipped, truncated and inconsistent prefixes", () => {
+	const prefix = { ...series, point_count: 10, values: counts.slice(0, 10).map(String).join(",") };
+	for (const change of [
+		{ point_count: 0, values: "" },
+		{ point_count: 16, values: `${series.values},0` },
+		{ point_count: 9 },
+		{ point_count: 11 },
+		{ point_count: 10.5 },
+		{ point_count: "10" },
+		{ point_count: 1, values: "" },
+		{ values: prefix.values.slice(0, -1) },
+		{ start_time: "1970-01-01T00:01:00.000Z" },
+		{ start_time: "1970-01-01T00:05:00.000Z" },
+		{ interval_ms: 90000 },
+		{ truncated: true },
+		{ extra: true },
+	])
+		assert.throws(() => parseDatadogResponse(reply([{ ...prefix, ...change }]), window, database), {
+			message: "Invalid metric reply.",
+		});
+});
+
 it("rejects malformed, truncated, extra, oversize or misbound results without quoting their contents", () => {
 	const bad = [
 		...["", " 1", "-1", "0.1", "1e2", "9007199254740992", "private"].map((value) =>
