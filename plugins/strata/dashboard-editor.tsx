@@ -9,6 +9,8 @@ import { dashboardImportLimit, exportDashboard, importDashboard } from "./source
 import {
 	dashboardLimits,
 	type DashboardPanel,
+	type DashboardPresentation,
+	validPresentation,
 	type DashboardQuery,
 	type DashboardRecipe,
 	validPanel,
@@ -197,10 +199,11 @@ function Query({
 }
 
 type EditorProps = {
+	presentation?: DashboardPresentation;
 	recipe: DashboardRecipe;
 	onChange: (recipe: DashboardRecipe) => void;
 	onStaging?: (active: boolean) => void;
-	onImport?: () => void;
+	onImport?: (presentation?: DashboardPresentation) => void;
 };
 type Stage = "import" | "export" | "alias" | "kind";
 
@@ -208,14 +211,16 @@ type Stage = "import" | "export" | "alias" | "kind";
 // and storage to the parent, which disables both while a replacement is pending.
 function Transfer({
 	recipe,
+	presentation,
 	mode,
 	close,
 	replace,
 }: {
 	recipe: DashboardRecipe;
+	presentation?: DashboardPresentation;
 	mode: "import" | "export";
 	close: () => void;
-	replace: (recipe: DashboardRecipe) => void;
+	replace: (recipe: DashboardRecipe, presentation?: DashboardPresentation) => void;
 }) {
 	const { t, locale } = useMessages(dashboardEditorMessages);
 	const language = locale?.startsWith("de") ? "de" : "en";
@@ -232,7 +237,7 @@ function Transfer({
 	if (mode === "export") {
 		let output: string | undefined;
 		try {
-			output = exportDashboard(recipe, language);
+			output = exportDashboard(recipe, language, presentation);
 		} catch {
 			/* Refuse instead of rendering raw input. */
 		}
@@ -276,6 +281,15 @@ function Transfer({
 						<bdi>{checked.recipe.title}</bdi>
 					</strong>{" "}
 					· {t("summary", checked.recipe.panels.length)}
+					{(presentation || checked.presentation) && (
+						<p>
+							{t(
+								"replacement",
+								checked.presentation?.views?.length ?? 0,
+								checked.presentation?.sourceHints?.length ?? 0,
+							)}
+						</p>
+					)}
 					<ol>
 						{checked.recipe.panels.map((p) => (
 							<li key={p.id}>
@@ -293,7 +307,7 @@ function Transfer({
 					{t("cancel")}
 				</Button>
 				{checked ? (
-					<Button onClick={() => replace(checked.recipe)}>{t("replace")}</Button>
+					<Button onClick={() => replace(checked.recipe, checked.presentation)}>{t("replace")}</Button>
 				) : (
 					<Button disabled={!text.trim() || text.length > dashboardImportLimit} onClick={check}>
 						{t("check")}
@@ -348,7 +362,7 @@ function Filters({ recipe, onChange }: EditorProps) {
 	);
 }
 
-export function DashboardEditor({ recipe, onChange, onStaging, onImport }: EditorProps) {
+export function DashboardEditor({ recipe, presentation, onChange, onStaging, onImport }: EditorProps) {
 	const { t } = useMessages(dashboardEditorMessages);
 	const common = useMessages(authorMessages);
 	const [selected, select] = useState<string>();
@@ -366,7 +380,17 @@ export function DashboardEditor({ recipe, onChange, onStaging, onImport }: Edito
 	);
 	const panel = panels[index]!;
 	const aliases = [...new Set(panels.map((p) => p.source))];
-	const patch = (edits: Partial<DashboardRecipe>) => onChange({ ...recipe, ...edits });
+	const [blocked, block] = useState(false);
+	const patch = (edits: Partial<DashboardRecipe>) => {
+		const next = { ...recipe, ...edits };
+		if (presentation && !validPresentation(next, presentation)) {
+			block(true);
+			return false;
+		}
+		block(false);
+		onChange(next);
+		return true;
+	};
 	const change = (edits: Partial<DashboardPanel>) => patch({ panels: panels.with(index, { ...panel, ...edits }) });
 	const move = (delta: number) => {
 		select(panel.id);
@@ -384,10 +408,12 @@ export function DashboardEditor({ recipe, onChange, onStaging, onImport }: Edito
 				{stage === "import" || stage === "export" ? (
 					<Transfer
 						recipe={recipe}
+						presentation={presentation}
 						mode={stage}
 						close={() => staging()}
-						replace={(next) => {
-							onImport?.();
+						replace={(next, metadata) => {
+							block(false);
+							onImport?.(metadata);
 							select(undefined);
 							onChange(next);
 							staging();
@@ -431,7 +457,7 @@ export function DashboardEditor({ recipe, onChange, onStaging, onImport }: Edito
 			</div>
 		);
 	const { group, ...ungrouped } = panel;
-	const valid = validRecipe(recipe);
+	const valid = validRecipe(recipe) && (!presentation || validPresentation(recipe, presentation));
 	return (
 		<div data-sensitive="" className={styles.editor}>
 			<div className={styles.tools}>
@@ -480,8 +506,7 @@ export function DashboardEditor({ recipe, onChange, onStaging, onImport }: Edito
 					disabled={panels.length >= dashboardLimits.panels}
 					onClick={() => {
 						const next = initialPanel(panels, panel.source);
-						patch({ panels: [...panels, next] });
-						select(next.id);
+						if (patch({ panels: [...panels, next] })) select(next.id);
 					}}
 				>
 					{t("add")}
@@ -499,13 +524,14 @@ export function DashboardEditor({ recipe, onChange, onStaging, onImport }: Edito
 					hierarchy="tertiary"
 					disabled={panels.length === 1}
 					onClick={() => {
-						patch({ panels: panels.toSpliced(index, 1) });
+						if (!patch({ panels: panels.toSpliced(index, 1) })) return;
 						select(panels[index + 1]?.id ?? panels[index - 1]?.id);
 					}}
 				>
 					{t("remove")}
 				</Button>
 			</div>
+			{blocked && <div role="alert">{t("blocked")}</div>}
 			<div className={styles.grid}>
 				<Field label={common.t("title")} limit={120} value={panel.title} change={(title) => change({ title })} />
 				<Field

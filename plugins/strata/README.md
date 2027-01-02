@@ -4,11 +4,62 @@ Strata is a Pi Roam board for investigating metrics, traces and logs together. S
 
 A **board** holds a shared definition: groups, panels, transforms, links, time window, step, service and region. A **capture** freezes one result with its definition and revision. A **mark** gives a selection in that capture an ID (its **anchor**). People and agents can discuss the mark without changing the underlying records.
 
+## Explain a spike in a conversation
+
+Ask the agent to show an interactive investigation. Try this Code Mode call to see the synthetic checkout p99 chart and its annotations in a transcript widget. It creates no board and reads no source.
+
+```js
+return await tools.regolith__strata__board__investigation({ example: true });
+```
+
+For your own evidence, supply only data safe for the transcript. Here’s a synthetic queue spike and a related warning. The default **dry run** validates the snapshot offline and returns panel, note and byte counts, not a published chart.
+
+```js
+const from = Date.UTC(2026, 0, 1, 12);
+const snapshot = {
+	name: "Queue spike (synthetic)",
+	from,
+	to: from + 60_000,
+	stepMs: 15_000,
+	series: [{ id: "depth", label: "Queue depth", unit: "count", values: [4, 86, null, 7] }],
+	logs: [{ id: "retry", at: from + 17_000, service: "sample", severity: "warn", message: "Batch retried" }],
+	notes: [
+		{ at: from + 15_000, series: "depth", text: "Peak before a gap" },
+		{ row: "retry", text: "Same interval; cause not established" },
+	],
+};
+return await tools.regolith__strata__board__investigation(snapshot);
+```
+
+Review the exact snapshot, notes, current session and audience with the person. **Only after explicit approval**, repeat the call with `{ ...snapshot, approved: true }`. This shares a frozen capture on a new board with all readers of that session board. Notes become evidence marks. Keep the returned board and capture IDs; inspect rather than retry if the receipt is uncertain. The board can’t re-query a source.
+
+Use UTC milliseconds and `[from, to)`. Supply up to 16 regular series with `stepMs` and one value per step (`null` for a gap), ordered logs, spans with parents first, or a combination. Set `truncated: true` for partial evidence. Up to 32 notes can target a log `row`, a `span`, or a time `at` (one step unless `to` is supplied). The [snapshot limits](#data-limits) apply, including 512 KiB per publication.
+
+## Monitor delivery across two sources
+
+To compare sent and received counts over time, ask for a **private dashboard**, not a published snapshot. This Code Mode starter builds portable JSON offline. It doesn’t connect to either source.
+
+```js
+const draft = await tools.regolith__strata__board__dashboard({ example: "multi-source" });
+return draft.valid ? draft.json : draft.reason;
+```
+
+Open **Advanced dashboard setup → Import JSON** and paste the JSON. The example uses a Datadog count and a second tool returning timestamped JSON points. Replace the invented names, queries and mappings privately. Verify both sources count the same events in the same one-minute buckets. The starter uses manual refresh and a 15-minute window. [Choose the tools and run once](#manual-and-advanced-setup). The overlay shows whether the counts diverge; the ratio divides **received by sent**. Both charts reuse the same two reads. A missing reading, zero denominator or overflow leaves a gap.
+
+Strata uses compatible, bounded metric operations on Pi MCP servers. It doesn’t connect directly to PostHog or ClickHouse or run arbitrary SQL. A tool for either service must expose a supported read-only operation with compatible time bounds and response fields.
+
+### How the charts are built
+
+- `panels` define input queries. Optional `presentation.views` defines charts instead of displaying one per input. Each view names unique, ordered panel IDs of the same unit. Use every panel at least once; a view can’t read another view.
+- `overlay` shows one or more inputs. `sum` adds two or more. `difference`, `ratio` and `percent` take exactly two, in order: A − B, A / B and 100 × A / B. Use `scalar` for ratios, `%` for percentages and the input unit otherwise. These calculations happen in the browser, not at the source.
+- Arithmetic matches UTC minutes. Grouped queries match exact series labels even if only one group returns; unmatched labels have gaps. Automatic time-only matching requires all inputs to be ungrouped (JSON without `label` or `series`, Datadog without `by {...}`). Use `align: "label"` to require matching labels or `align: "singleton"` to deliberately combine single series by time even when labels differ. Singleton alignment rejects multiple series per input.
+- `presentation.sourceHints` can suggest one exact server name and tool per alias. Hints aren’t server IDs, credentials or permission. Check the actual destinations before enabling reads.
+
 ## Open a live dashboard
 
-1. Ask an agent to prepare a dashboard for you on a board. Describe the charts, filters and refresh interval using information safe for the conversation. An agent can propose a layout, but cannot enable access or read your private results.
+1. To receive a draft instead of importing JSON, ask an agent to prepare a dashboard for you on a board. Describe the charts, filters and refresh interval using information safe for the conversation. An agent can propose a layout, but cannot enable access or read your private results.
 2. Open the board by name in its project or session. You don’t need to find the conversation or start a worker. Strata opens your saved dashboard first. If you have none, it offers a pending draft addressed to you. Without a dashboard or draft, you’ll see the usual board. **Back to evidence** returns to the shared view. Capture, mark and discussion links still open the evidence they identify.
-3. If the session hasn’t reported its tools yet, choose **Connect to Datadog** to identify them. If exactly one configured Datadog tool matches, Strata selects it for review. If several match, choose the intended tool in **Settings**. Expand **Queries and access** to check the server, tool, queries, filters, window and refresh policy. Verify that the service enforces read-only access; a tool name or schema cannot prove it. Choose **Enable live dashboard** only if you want Strata to save this setup privately and read these charts whenever you view the dashboard. Matching alone never authorizes a metric read.
+3. If the session hasn’t reported its tools yet, choose **Connect to sources** (or **Connect to Datadog**) to identify them. If exactly one configured Datadog tool matches, Strata selects it for review. If several match, choose the intended tool in **Settings**. Expand **Queries and access** to check the server, tool, queries, filters, window and refresh policy. Verify that the service enforces read-only access; a tool name or schema cannot prove it. Choose **Enable live dashboard** only if you want Strata to save this setup privately and read these charts whenever you view the dashboard. Matching alone never authorizes a metric read.
 
 ### What happens on return
 
@@ -17,6 +68,12 @@ Your approval applies only to your exact setup on this board. An enabled dashboa
 Hiding or leaving the dashboard stops reads. Returning resumes an enabled dashboard unless you paused it yourself. Choose **Pause** to inspect a reading, then **Resume** to continue. **Settings → Disable live dashboard** turns off automatic reads for future visits, not just this tab. Stopping cannot recall a request already sent. Results stay private: they don’t become shared captures, appear in evidence links or go to a model.
 
 Each cycle uses one rolling UTC window and at most one tool invocation per panel. Pi may retry internally and buffers replies before Strata checks them. Upstream errors may appear in diagnostics. A gap is not a zero. If a read fails, check the last successful update before relying on the chart.
+
+### Inspect a past interval
+
+On a saved dashboard choose **15 min**, **30 min** or **60 min**. **Latest** ends at the last complete minute. For **At time**, enter **End (UTC)** on a whole minute up to 30 days back, inclusive. **Show range** pauses live refresh for one read without changing the saved window. Choose **Return to live** if enabled, or **Discard range** if not. This private snapshot is not shared evidence.
+
+To inspect data already loaded, use the plot’s arrow keys and **Shift + arrows**, then **Enter** to select an interval. Zooming does not fetch history. Each vertical axis uses a single scale: for example, 41,250,032,894 bytes displays as **41.3 GB**. Counts, rates and short durations are abbreviated too. Open **Exact values** for the original numbers and timestamps.
 
 ### Manual and advanced setup
 
@@ -34,11 +91,11 @@ For **JSON**, map a supported read-only metrics tool’s arguments and response,
 
 For **Datadog**, use a metric query and optionally a supported single-query formula. Import a dashboard **JSON definition**, not its URL. Review any warnings: some widgets, overlays and expressions cannot be converted. Replace wildcard template defaults with explicit filter values. Review chart units and aggregation before running.
 
-**Live dashboard limits:** up to 16 panels, 512 series and 24,576 samples per refresh, including gaps. Each panel can have up to 100 series and 6,000 samples. Each MCP reply must fit in 64 KiB. A longer window uses more samples per series; if the result exceeds the limit, shorten the window or narrow the filters.
+**Dashboard limits:** up to 16 input panels and 16 views. Each input or chart can contain 100 series and 6,000 samples at most. Inputs and rendered views each have a total budget of 512 series and 24,576 samples per cycle, including gaps. Reusing inputs costs no extra reads but counts toward the display budget. Each invocation allows 16 KiB of expanded arguments and a 64 KiB MCP reply. The read cycle has a 30-second timeout. Shorten the window or narrow filters if needed.
 
-**Sending an agent draft.** At your request, a session agent with board Edit can use `propose_dashboard({board,base,person,recipe})`. The proposal is stored for up to seven days for that recipient. It can replace a pending draft, never a saved dashboard. It grants no access, runs no query and contains no results. Submission does not confirm delivery or acceptance. Dismissing a proposal leaves shared evidence alone. Tool calls may appear in the session transcript: use only redacted templates and non-secret filters. Never put sensitive configuration, bindings or private results in a prompt, board description or comment.
+**Sending an agent draft.** After you confirm the draft and recipient, a session agent with board Edit can use `propose_dashboard({board,base,person,recipe,presentation})`. Split portable JSON with `const { presentation, ...recipe } = JSON.parse(draft.json)` and omit `presentation` if absent. The proposal is stored for up to seven days for that recipient. It can replace a pending draft, never a saved dashboard. It grants no access, runs no query and contains no results. Submission does not confirm delivery or acceptance. Dismissing a proposal leaves shared evidence alone. Tool calls may appear in the session transcript: use only redacted templates and non-secret filters. Never put sensitive configuration, bindings or private results in a prompt, board description or comment.
 
-**Export recipe** includes queries, aliases and filter values. Redact it before sharing. It does not include MCP server connections, access grants or results. Review the destination sources again after import. An agent can draft a two-source starter offline with `tools.regolith__strata__board__dashboard({})` or validate already redacted input with `{json}`. Never send private recipes or results to an agent for conversion.
+**Export recipe** includes queries, aliases, filter values and any views and source hints. Redact it before sharing. It does not include MCP server connections, access grants or results. Review the destination sources again after import. An agent can draft a two-source starter offline with `tools.regolith__strata__board__dashboard({})` or validate already redacted input with `{json}`. Never send private recipes or results to an agent for conversion.
 
 ## Try a local investigation
 

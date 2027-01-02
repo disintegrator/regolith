@@ -14,17 +14,20 @@ import { PanelGroups } from "./panel-groups.tsx";
 import { PanelTitle } from "./panels.tsx";
 import { plotMessages } from "./plot-messages.ts";
 import { plotCursor } from "./plot.ts";
-import { type DashboardRecipe, dashboardLimits } from "./source/dashboard-recipe.ts";
+import { type DashboardPresentation, type DashboardRecipe, dashboardLimits } from "./source/dashboard-recipe.ts";
+import { dashboardCharts, dashboardViews } from "./source/dashboard-views.ts";
 import plot from "./trend.module.css";
 import { Trend } from "./trend.tsx";
 import { viewMessages } from "./view-messages.ts";
 
-type Props = { recipe: DashboardRecipe; result: DashboardResult; hold: () => void; chartsFirst?: boolean };
+type Layout = { recipe: DashboardRecipe; presentation?: DashboardPresentation };
+type Props = Layout & { result: DashboardResult; hold: () => void; chartsFirst?: boolean };
 
 // Give arbitrary group titles local DOM-safe keys. Keep queries out of the chart model.
-function charts(recipe: DashboardRecipe, window: Interval) {
+function charts({ recipe, presentation }: Layout, window: Interval) {
+	const specs = dashboardCharts({ ...recipe, views: presentation?.views });
 	const groups = new Map<string, Group>();
-	const panels = recipe.panels.map(({ id, title, description, display, group }): Panel => {
+	const panels = specs.map(({ id, title, description, display, group }): Panel => {
 		if (group && !groups.has(group)) groups.set(group, { id: `group${groups.size}`, title: group, layout: "grid" });
 		return {
 			kind: "plot",
@@ -36,26 +39,26 @@ function charts(recipe: DashboardRecipe, window: Interval) {
 			group: group ? groups.get(group)?.id : undefined,
 		};
 	});
-	return { panels, groups: [...groups.values()], scope: { window, stepMs: dashboardLimits.stepMs } };
+	return { specs, panels, groups: [...groups.values()], scope: { window, stepMs: dashboardLimits.stepMs } };
 }
 
 // Reserve the real grid before a first reading. Neither pending permission nor a slow
 // source implies a zero, a sample line, an interactive inspector or a running read.
 export function DashboardLoading({
 	recipe,
+	presentation,
 	window,
 	busy,
-}: {
-	recipe: DashboardRecipe;
+}: Layout & {
 	window: Interval;
 	busy: boolean;
 }) {
 	const { t } = useMessages(dashboardMessages);
-	const definition = charts(recipe, window);
+	const definition = charts({ recipe, presentation }, window);
 	return (
 		<PanelGroups definition={definition}>
 			{(panel) => {
-				const spec = recipe.panels.find((item) => item.id === panel.id)!;
+				const spec = definition.specs.find((item) => item.id === panel.id)!;
 				return (
 					<section
 						key={panel.id}
@@ -89,11 +92,18 @@ export function DashboardLoading({
 }
 
 export function DashboardPanels(props: Props) {
+	const { t } = useMessages(dashboardMessages);
+	const { recipe, presentation, result } = props;
+	const projected = useMemo(
+		() => dashboardViews({ ...recipe, views: presentation?.views }, result),
+		[recipe, presentation, result],
+	);
+	if (!projected) return <p role="alert">{t("viewError")}</p>;
 	// A new read retires even an unfinished drag or time edit from the previous result.
-	return <Investigation key={props.result.createdAt} {...props} />;
+	return <Investigation key={result.createdAt} {...props} result={projected} />;
 }
 
-function Investigation({ recipe, result, hold, chartsFirst }: Props) {
+function Investigation({ recipe, presentation, result, hold, chartsFirst }: Props) {
 	const { t } = useMessages(viewMessages);
 	const { t: label } = useMessages(liveMessages);
 	const { t: chart } = useMessages(plotMessages);
@@ -102,7 +112,10 @@ function Investigation({ recipe, result, hold, chartsFirst }: Props) {
 	const [focus, update] = useState<Focus>({ selection: {} });
 	const [alone, isolate] = useState<string>();
 	const [inspecting, inspect] = useState<string>();
-	const definition = useMemo(() => charts(recipe, result.window), [recipe, result.window]);
+	const definition = useMemo(
+		() => charts({ recipe, presentation }, result.window),
+		[recipe, presentation, result.window],
+	);
 	const { interval, series } = focus.selection;
 	const selected = result.panels.find((panel) => panel.id === focus.panel)?.series.find((item) => item.id === series);
 	return (
@@ -127,7 +140,7 @@ function Investigation({ recipe, result, hold, chartsFirst }: Props) {
 					if (panel.kind !== "plot") return null;
 					const streams = result.panels.find((item) => item.id === panel.id)?.series ?? [];
 					const expanded = inspecting === panel.id;
-					const source = recipe.panels.find((item) => item.id === panel.id)?.source;
+					const source = definition.specs.find((item) => item.id === panel.id)?.source;
 					return (
 						<section
 							key={panel.id}

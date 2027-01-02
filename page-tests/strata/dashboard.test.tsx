@@ -17,7 +17,11 @@ import {
 	type DashboardClock,
 } from "../../plugins/strata/dashboard-view.tsx";
 import { strataPlugin } from "../../plugins/strata/plugin.ts";
-import type { DashboardBinding, DashboardRecipe } from "../../plugins/strata/source/dashboard-recipe.ts";
+import type {
+	DashboardBinding,
+	DashboardPresentation,
+	DashboardRecipe,
+} from "../../plugins/strata/source/dashboard-recipe.ts";
 import facet from "../../plugins/strata/web.tsx";
 
 const facets = [{ name: strataPlugin.name, facet }];
@@ -131,12 +135,11 @@ async function fixture(refresh: DashboardRecipe["refresh"] = 60, saved = true, a
 		recipe: recipe(refresh),
 		bindings: servers.map(({ alias, id, tool }) => ({ alias, source: id, tool, fingerprint: `schema-${alias}` })),
 	};
-	function result(): DashboardResult {
-		const to = epochOf(clock.now());
-		const from = epochOf(to - 900000);
+	function result(minutes = 15, to = epochOf(clock.now())): DashboardResult {
+		const from = epochOf(to - minutes * 60000);
 		return {
 			window: { from, to },
-			createdAt: to,
+			createdAt: epochOf(clock.now()),
 			panels: binding.recipe.panels.map(({ id, title, unit, aggregation }, index) => ({
 				id,
 				series: [
@@ -147,7 +150,7 @@ async function fixture(refresh: DashboardRecipe["refresh"] = 60, saved = true, a
 						aggregation,
 						stepMs: 60000,
 						offsetMs: 0,
-						samples: Array.from({ length: 15 }, (_, i) => ({
+						samples: Array.from({ length: minutes }, (_, i) => ({
 							at: epochOf(from + i * 60000),
 							value: i === 1 ? null : index * 100 + i,
 						})),
@@ -157,8 +160,13 @@ async function fixture(refresh: DashboardRecipe["refresh"] = 60, saved = true, a
 		};
 	}
 	const state = {
+		presentation: null as DashboardPresentation | null,
 		saved: saved ? binding : (null as DashboardBinding | null),
 		automatic,
+		ranges: [] as { minutes: number; to: number | null }[],
+		rangeLeases: [] as AbortSignal[],
+		rangeSignal: undefined as AbortSignal | undefined,
+		pendingRange: undefined as Promise<void> | undefined,
 		permissions: 0,
 		leases: [] as AbortSignal[],
 		autoApproved: [] as string[],
@@ -195,10 +203,10 @@ async function fixture(refresh: DashboardRecipe["refresh"] = 60, saved = true, a
 			return state.automatic;
 		},
 		holdDashboard: async (input, ctx) => {
-			assert.deepEqual(input, { base: 1, automatic: true });
+			assert.equal(input.base, 1);
 			const signal = ctx.abortSignal;
 			assert.ok(signal);
-			state.leases.push(signal);
+			(input.automatic ? state.leases : state.rangeLeases).push(signal);
 			if (!signal.aborted)
 				await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
 			return null;
@@ -211,7 +219,26 @@ async function fixture(refresh: DashboardRecipe["refresh"] = 60, saved = true, a
 			state.autoApproved.push(plan.id);
 			return { id: plan.id };
 		},
+		readDashboardRange: async ({ base, binding: registered, minutes, to }, ctx) => {
+			assert.equal(base, 1);
+			assert.deepEqual(registered, binding);
+			state.ranges.push({ minutes, to });
+			state.rangeSignal = ctx.abortSignal;
+			const answer = {
+				id: `snapshot-${state.ranges.length}`,
+				snapshot: result(minutes, to ?? epochOf(clock.now())),
+			};
+			await state.pendingRange;
+			return answer;
+		},
 		loadDashboard: async () => structuredClone(state.saved),
+		dashboardPresentation: async () => structuredClone(state.presentation),
+		saveDashboardWithViews: async ({ binding, presentation, trustReadOnly }) => {
+			assert.equal(trustReadOnly, true);
+			state.saved = structuredClone(binding);
+			state.presentation = structuredClone(presentation);
+			return null;
+		},
 		saveDashboard: async ({ binding, trustReadOnly }) => {
 			assert.equal(trustReadOnly, true);
 			state.saved = structuredClone(binding);
@@ -262,7 +289,7 @@ async function fixture(refresh: DashboardRecipe["refresh"] = 60, saved = true, a
 	return { page, state, advance, binding, result };
 }
 
-async function importRecipe(page: ComponentPage, draft: DashboardRecipe) {
+async function importRecipe(page: ComponentPage, draft: DashboardRecipe & { presentation?: DashboardPresentation }) {
 	await press(page, "Import JSON");
 	const input = await page.screen.findByRole("textbox", { name: "Dashboard JSON" });
 	// Paste a full recipe as one edit, not hundreds of individual keystrokes.
@@ -310,6 +337,52 @@ async function pick(page: ComponentPage, field: "server" | "tool", alias: string
 	item.focus();
 	await page.user.keyboard("{Enter}");
 }
+
+it("keeps views and exact source hints through import, editing, registration and export", async () => {
+	const { page, state, binding } = await fixture(0, false);
+	const presentation: DashboardPresentation = {
+		views: [
+			{
+				id: "combined",
+				title: "Total",
+				operation: "sum",
+				unit: "count",
+				display: "line",
+				inputs: binding.recipe.panels.map((p) => p.id),
+			},
+		],
+		sourceHints: servers.map(({ alias, name, tool }) => ({ alias, server: name, tool })),
+	};
+	await press(page, "Live dashboard");
+	await importRecipe(page, { ...binding.recipe, presentation });
+	await press(page, "Remove panel");
+	await page.screen.findByText(/Change not applied/);
+	await press(page, "Move down");
+	assert.equal(state.lists, 0);
+	await press(page, "Find sources");
+	for (const { alias, name, tool } of servers) {
+		await pick(page, "server", alias, new RegExp(name));
+		await pick(page, "tool", alias, new RegExp(tool));
+	}
+	await press(page, "Review & save");
+	for (const checkbox of await page.screen.findAllByRole("checkbox", { name: /I trust this server and tool/ })) {
+		checkbox.focus();
+		await page.user.keyboard(" ");
+	}
+	await press(page, "Save privately");
+	await press(page, "Back to evidence");
+	assert.deepEqual(state.presentation, presentation);
+	await press(page, "Live dashboard");
+	await press(page, "Edit dashboard");
+	await press(page, "Export recipe");
+	const portable = await page.screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Portable JSON" });
+	assert.deepEqual(JSON.parse(portable.value), {
+		...binding.recipe,
+		panels: binding.recipe.panels.toReversed(),
+		presentation,
+	});
+	assert.deepEqual(state.reads, []);
+});
 
 it("requires both server/tool choices and both trust checks, then reopens a private registration without running it", async () => {
 	const { page, state, binding, advance } = await fixture(60, false);
@@ -676,4 +749,86 @@ it("keeps the completion-based cadence across a lease boundary", async () => {
 	assert.equal(state.leases.length, 1);
 	advance(3 * 60000);
 	await waitFor(() => assert.deepEqual(state.reads, ["grant-1", "grant-1", "grant-2"]));
+});
+
+it("shows a UTC snapshot only on request and returns to the saved live cadence", async () => {
+	const { page, state, advance } = await fixture(60, true, true);
+	await press(page, "Live dashboard");
+	await page.screen.findByText("Live");
+	await press(page, "30 min");
+	await press(page, "At time");
+	const input = page.screen.getByLabelText("End (UTC)");
+	const show = page.screen.getByRole("button", { name: "Show range" });
+	for (const value of ["2025-12-02T11:59", "2026-01-01T12:01", ""]) {
+		fireEvent.input(input, { target: { value } });
+		await waitFor(() => assert.ok(disabled(show), `rejected ${value}`));
+	}
+	fireEvent.input(input, { target: { value: "2025-12-03T00:05" } });
+	await waitFor(() => assert.ok(!disabled(show), "valid end time"));
+	assert.deepEqual(state.ranges, []);
+	await page.user.click(show);
+	await page.screen.findByText("Snapshot");
+	await page.screen.findByText("2025-12-02 23:35–2025-12-03 00:05 UTC");
+	assert.ok(document.querySelector("[data-strata-plot]"));
+	assert.ok(state.leases[0]?.aborted);
+	advance(60000);
+	await page.loaded();
+	assert.deepEqual(state.ranges, [{ minutes: 30, to: Date.UTC(2025, 11, 3, 0, 5) }]);
+	assert.deepEqual(state.reads, ["grant-1"]);
+	await press(page, "Return to live");
+	await page.screen.findByText("Live");
+	assert.deepEqual(state.reads, ["grant-1", "grant-2"]);
+	assert.deepEqual(state.revoked, ["grant-1", "snapshot-1"]);
+	assert.ok(state.rangeLeases[0]?.aborted);
+});
+
+it("discards a snapshot without opting into live refresh, including after access loss", async () => {
+	const { page, state, advance } = await fixture(60, true, true);
+	state.automatic = false;
+	await press(page, "Live dashboard");
+	await press(page, "60 min");
+	await press(page, "Show range");
+	await page.screen.findByText("Snapshot");
+	assert.ok(document.querySelector("[data-strata-plot]"));
+	assert.deepEqual(state.ranges, [{ minutes: 60, to: null }]);
+	state.current = false;
+	advance(1000);
+	await page.screen.findByText(/Couldn’t verify access/);
+	assert.ok(!document.querySelector("[data-strata-plot]"));
+	await press(page, "Discard range");
+	assert.equal(state.automatic, false);
+	assert.deepEqual(state.reads, []);
+	assert.deepEqual(state.leases, []);
+	assert.deepEqual(state.revoked, ["snapshot-1"]);
+});
+
+it("drops late historical replies after returning to live or hiding the dashboard", async () => {
+	const { page, state, advance } = await fixture(60, true, true);
+	await press(page, "Live dashboard");
+	await page.screen.findByText("Live");
+	await press(page, "30 min");
+	for (const [i, action] of ["return", "hide"].entries()) {
+		const late = Promise.withResolvers<void>();
+		state.pendingRange = late.promise;
+		await press(page, "Show range");
+		await waitFor(() => assert.equal(state.ranges.length, i + 1));
+		assert.equal(document.querySelector("[data-strata-plot]"), null, "clear the prior window during lookup");
+		if (action === "return") {
+			await press(page, "Return to live");
+			await page.screen.findByText("Live");
+		} else {
+			window.dispatchEvent(new PageTransitionEvent("pagehide"));
+			window.dispatchEvent(new PageTransitionEvent("pageshow"));
+		}
+		await waitFor(() => assert.ok(state.rangeSignal?.aborted, "canceled lookup"));
+		assert.ok(state.rangeLeases[i]?.aborted);
+		late.resolve();
+		await waitFor(() => assert.ok(state.revoked.includes(`snapshot-${i + 1}`), "late ticket revoked"));
+		assert.equal(page.screen.queryByText("Snapshot"), null);
+		assert.equal(!!document.querySelector("[data-strata-plot]"), action === "return");
+	}
+	advance(60000);
+	await page.loaded();
+	assert.deepEqual(state.reads, ["grant-1", "grant-2"]);
+	assert.deepEqual(state.revoked, ["grant-1", "snapshot-1", "grant-2", "snapshot-2"]);
 });

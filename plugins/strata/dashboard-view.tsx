@@ -1,6 +1,6 @@
 // The private dashboard owns its visit, not an evidence route. Only a recipe is persisted, by explicit registration.
 import { Button, SkeletonText } from "@earendil-works/elanor-react";
-import { sessionOf, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import { type Context, sessionOf, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	ConfirmPopover,
@@ -30,7 +30,13 @@ import { period } from "./inspection.ts";
 import { messages } from "./messages.ts";
 import { onceMessages } from "./once-messages.ts";
 import { Time } from "./preview-details.tsx";
-import { type DashboardBinding, validBinding } from "./source/dashboard-recipe.ts";
+import { dashboardCharts } from "./source/dashboard-views.ts";
+import {
+	type DashboardBinding,
+	type DashboardPresentation,
+	validPresentation,
+	validBinding,
+} from "./source/dashboard-recipe.ts";
 
 export type { DashboardClock } from "./dashboard-cycle.ts";
 type PreviewAccess = NonNullable<Props["held"]["can"]["previewOnce"]>;
@@ -60,6 +66,10 @@ export type DashboardCalls = Pick<
 			| "dashboardAuto"
 			| "setDashboardAuto"
 			| "approveDashboardAuto"
+			| "dashboardPresentation"
+			| "readDashboardRange"
+			| "saveDashboardWithViews"
+			| "registerDashboardProposalWithViews"
 		>
 	>;
 export type DashboardAccess = DashboardCalls & Owned;
@@ -140,37 +150,51 @@ function NotConfigured({ retry, back, failed }: { retry: () => void; back?: () =
 	);
 }
 
+// Resolve presentation on the same private session as the exact saved recipe or proposal.
+// A failed metadata read must not turn transformed charts into unrelated raw inputs.
+type Configuration = { saved?: DashboardBinding; presentation?: DashboardPresentation };
+async function configuration(
+	{ access, board, base }: DashboardOptions,
+	draft: DashboardProposal | undefined,
+	ctx: Context,
+): Promise<Configuration | null> {
+	const saved = draft ? undefined : ((await access.loadDashboard({}, ctx)) ?? undefined);
+	if (saved && (!validBinding(saved) || saved.session !== sessionOf(board.workspace))) return null;
+	const recipe = draft?.recipe ?? saved?.recipe;
+	if (!recipe || !access.dashboardPresentation) return { saved };
+	ctx.abortSignal?.throwIfAborted();
+	const presentation = await access.dashboardPresentation({ base, recipe }, ctx);
+	if (presentation === null) return { saved };
+	return validPresentation(recipe, presentation) ? { saved, presentation } : null;
+}
+
 // A direct link resolving to a missing registration is not a request to open the editor.
 function Configured(props: DashboardOptions & { place: Destination }) {
-	const { access, board, proposal, onReload } = props;
+	const { access, board, base, proposal, onReload } = props;
 	const { t } = useMessages(dashboardMessages);
 	const { overlap } = useAction(access);
 	const [manual, advanced] = useState(false);
-	const [saved, setSaved] = useState<DashboardBinding | null>();
+	const [config, configure] = useState<Configuration | null>();
 	const [draft, setDraft] = useState(proposal);
-	const [failed, fail] = useState(false);
+
 	const retry = () => {
-		setSaved(undefined);
+		configure(undefined);
 		setDraft(undefined);
 		onReload?.();
 	};
 	useEffect(() => {
-		if (draft || saved !== undefined || manual) return;
+		if (config !== undefined || manual) return;
 		const controller = new AbortController();
 		const { signal } = controller;
 		queueMicrotask(async () => {
 			if (signal.aborted) return;
-			const reply = await overlap((ctx) => access.loadDashboard({}, withAbortSignal(signal, ctx)));
-			if (signal.aborted) return;
-			fail(reply.kind !== "done");
-			setSaved(
-				reply.kind === "done" && validBinding(reply.value) && reply.value.session === sessionOf(board.workspace)
-					? reply.value
-					: null,
+			const reply = await overlap((ctx) =>
+				configuration({ access, board, base }, draft, withAbortSignal(signal, ctx)),
 			);
+			if (!signal.aborted) configure(reply.kind === "done" ? reply.value : null);
 		});
 		return () => controller.abort();
-	}, [access, overlap, draft, saved, manual, board.workspace]);
+	}, [access, overlap, draft, config, manual, board, base]);
 	if (manual)
 		return (
 			<Visit
@@ -181,20 +205,21 @@ function Configured(props: DashboardOptions & { place: Destination }) {
 				}}
 			/>
 		);
-	if (!draft && saved === undefined)
+	if (config === undefined)
 		return (
 			<div role="status">
 				{t("loading")}
 				<SkeletonText lines={3} />
 			</div>
 		);
-	const recipe = draft?.recipe ?? saved?.recipe;
-	if (!recipe) return <NotConfigured failed={failed} retry={retry} back={props.onBack} />;
+	const recipe = draft?.recipe ?? config?.saved?.recipe;
+	if (!recipe || !config) return <NotConfigured failed={!config} retry={retry} back={props.onBack} />;
 	return (
 		<LiveBoard
 			{...props}
 			proposal={draft}
-			saved={saved ?? undefined}
+			saved={config.saved}
+			presentation={config.presentation}
 			recipe={recipe}
 			advanced={() => advanced(true)}
 			retry={retry}
@@ -215,22 +240,22 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 	const { phase, plan, result, expanded, issue } = state;
 	// Snapshot the entry only once. A later arrival cannot replace a local draft, a save or a running visit.
 	const [proposal] = useState(props.proposal);
-	const [screen, display] = useState<Screen>(proposal ? "proposal" : "loading");
+	const [screen, display] = useState<Screen>("loading");
+	const [presentation, present] = useState<DashboardPresentation>();
 	const [saved, setSaved] = useState<DashboardBinding>();
 	const [notice, notify] = useState<"saved" | "removed" | "removeError">();
 	const { run: read } = useAction(access);
 	const deletion = useAction(access);
-	const loaded = useRef(!!proposal);
+	const loaded = useRef(false);
 	const load = useCallback(async () => {
 		display("loading");
 		notify(undefined);
-		const answer = await read((ctx) => access.loadDashboard({}, ctx));
-		if (answer.kind !== "done" || (answer.value && !validBinding(answer.value))) return display("loadError");
-		const binding = answer.value ?? undefined;
-		if (binding && binding.session !== sessionOf(board.workspace)) return display("loadError");
-		setSaved(binding);
-		display(binding ? "ready" : "edit");
-	}, [read, access, board.workspace]);
+		const answer = await read((ctx) => configuration({ access, board, base }, proposal, ctx));
+		if (answer.kind !== "done" || !answer.value) return display("loadError");
+		setSaved(answer.value.saved);
+		present(answer.value.presentation);
+		display(proposal ? "proposal" : answer.value.saved ? "ready" : "edit");
+	}, [read, access, board, base, proposal]);
 	useEffect(() => {
 		if (loaded.current) return;
 		loaded.current = true;
@@ -244,6 +269,7 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 			return;
 		}
 		setSaved(undefined);
+		present(undefined);
 		notify("removed");
 		display("edit");
 	};
@@ -414,7 +440,7 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 				{screen === "stale" && <p role="alert">{t("proposalLost")}</p>}
 				{(editing || proposed) && (
 					<DashboardControls
-						{...{ access, board, base, place, saved, clock, online }}
+						{...{ access, board, base, place, saved, clock, online, presentation }}
 						proposal={proposed}
 						onStale={() => {
 							props.onForget?.();
@@ -428,7 +454,8 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 							notify(undefined);
 							display("ready");
 						}}
-						onSave={(binding) => {
+						onSave={(binding, next) => {
+							present(next);
 							props.onForget?.();
 							setSaved(binding);
 							notify("saved");
@@ -438,7 +465,7 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 				)}
 				{ready && !result && !phase && (
 					<div className={styles.outline}>
-						{ready.recipe.panels.map((panel) => (
+						{dashboardCharts({ ...ready.recipe, views: presentation?.views }).map((panel) => (
 							<div key={panel.id}>
 								<strong>
 									<bdi>{panel.title}</bdi>
@@ -451,7 +478,9 @@ function Visit(props: DashboardOptions & { place: Destination }) {
 					</div>
 				)}
 				{phase === "reading" && !result && <SkeletonText lines={5} />}
-				{ready && result && <DashboardPanels recipe={ready.recipe} result={result} hold={hold} />}
+				{ready && result && (
+					<DashboardPanels presentation={presentation} recipe={ready.recipe} result={result} hold={hold} />
+				)}
 				{!phase && !proposed && screen !== "loading" && screen !== "stale" && legacy && (
 					<details className={styles.legacy}>
 						<summary>{t("legacy")}</summary>

@@ -15,9 +15,12 @@ export const dashboardMessages = strataPlugin.messages(
 			checkingAccess: "Checking access…",
 			off: "Not live",
 			connect: "Connect to Datadog",
-			cold: "Connect to check which Datadog tools are available. This won’t run any queries.",
+			connectSources: "Connect to sources",
+			viewError:
+				"These results could not be combined into the requested charts. Check the inputs and series alignment.",
+			cold: "Connect to check which tools are available. This won’t run any queries.",
 			connecting: "Updating connection…",
-			connectionFailed: "Couldn’t connect to Datadog. Check the connection and try again.",
+			connectionFailed: "Couldn’t reach the sources. Check the connection and try again.",
 			retry: "Retry",
 			advancedOnly: "Use Advanced dashboard setup in Settings for manual runs or to register a custom tool.",
 			enableNote: (calls: number, seconds: number) =>
@@ -32,7 +35,8 @@ export const dashboardMessages = strataPlugin.messages(
 				"This view stopped, but saved permission may still be active. Try disabling again before reopening.",
 			proposed: "Proposed dashboard",
 			chooseMatch: "Several servers offer this Datadog tool. Choose one in Settings.",
-			noMatch: "No connected server offers this Datadog tool. Check your connection and try again.",
+			noMatch:
+				"No connected server offers the requested tool at the expected destination. Check your connection and try again.",
 			dismissProposal: "Dismiss proposal",
 			dismissError: "Couldn’t dismiss the proposal. Check your connection and try again.",
 			proposalLost: "The proposal changed, expired or is no longer available. Reload to check for an update.",
@@ -97,6 +101,7 @@ export const dashboardMessages = strataPlugin.messages(
 			manual: "Manual · one run",
 			live: "Live",
 			paused: "Paused",
+			history: "Snapshot",
 			once: "One-time result",
 			interval: (n: number) => `Every ${n} seconds`,
 			period: (n: number) => `Last ${n} complete minutes`,
@@ -147,9 +152,12 @@ export const dashboardMessages = strataPlugin.messages(
 			checkingAccess: "Zugriff wird geprüft…",
 			off: "Nicht live",
 			connect: "Mit Datadog verbinden",
-			cold: "Verbinde dich, um verfügbare Datadog-Werkzeuge zu prüfen. Es werden keine Abfragen ausgeführt.",
+			connectSources: "Mit Quellen verbinden",
+			viewError:
+				"Diese Ergebnisse lassen sich nicht wie gewünscht darstellen. Prüfe die Eingaben und die Zuordnung der Zeitreihen.",
+			cold: "Verbinde dich, um verfügbare Werkzeuge zu prüfen. Es werden keine Abfragen ausgeführt.",
 			connecting: "Verbindung wird aktualisiert…",
-			connectionFailed: "Keine Verbindung zu Datadog. Prüfe die Verbindung und versuche es erneut.",
+			connectionFailed: "Keine Verbindung zu den Quellen. Prüfe die Verbindung und versuche es erneut.",
 			retry: "Erneut versuchen",
 			advancedOnly:
 				"Für manuelle Abfragen oder eigene Werkzeuge öffne die erweiterte Dashboard-Einrichtung in den Einstellungen.",
@@ -166,7 +174,7 @@ export const dashboardMessages = strataPlugin.messages(
 			proposed: "Vorgeschlagenes Dashboard",
 			chooseMatch: "Mehrere Server bieten dieses Datadog-Werkzeug an. Wähle einen in den Einstellungen.",
 			noMatch:
-				"Kein verbundener Server bietet dieses Datadog-Werkzeug an. Prüfe deine Verbindung und versuche es erneut.",
+				"Das gewünschte Werkzeug ist am erwarteten Ziel nicht verfügbar. Prüfe deine Verbindung und versuche es erneut.",
 			dismissProposal: "Vorschlag verwerfen",
 			dismissError: "Vorschlag konnte nicht verworfen werden. Prüfe die Verbindung und versuche es erneut.",
 			proposalLost:
@@ -236,6 +244,7 @@ export const dashboardMessages = strataPlugin.messages(
 			manual: "Manuell · einmalig",
 			live: "Live",
 			paused: "Pausiert",
+			history: "Momentaufnahme",
 			once: "Einmaliges Ergebnis",
 			interval: (n: number) => `Alle ${n} Sekunden`,
 			period: (n: number) => `Letzte ${n} vollständige Minuten`,

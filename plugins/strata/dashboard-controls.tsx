@@ -4,26 +4,41 @@ import { PickRow, RowList, SheetFrame, useAction, useMessages, useSheet } from "
 import { useLayoutEffect, useRef, useState } from "react";
 import type { DashboardProposal, DashboardTool } from "./contract.ts";
 import { DashboardEditor, emptyRecipe } from "./dashboard-editor.tsx";
+import { dashboardEditorMessages } from "./dashboard-editor-messages.ts";
 import { dashboardMessages } from "./dashboard-messages.ts";
 import { useProposalGuard } from "./dashboard-proposal.ts";
 import { type Destination, type Example, example, type NamedSource, ReviewDashboard } from "./dashboard-review.tsx";
 import type { DashboardAccess, DashboardOptions } from "./dashboard-view.tsx";
 import styles from "./dashboard.module.css";
-import { type DashboardBinding, validBinding, validRecipe } from "./source/dashboard-recipe.ts";
+import {
+	type DashboardBinding,
+	type DashboardPresentation,
+	type DashboardSourceHint,
+	validBinding,
+	validPresentation,
+	validRecipe,
+} from "./source/dashboard-recipe.ts";
 
 type Server = { id: string; name: string };
-type Registration = { binding: DashboardBinding; sources: NamedSource[]; expanded: Example };
+type Registration = {
+	presentation?: DashboardPresentation;
+	binding: DashboardBinding;
+	sources: NamedSource[];
+	expanded: Example;
+};
 
 // A changed server clears the tool immediately. A late tool list belongs only to the selection that requested it.
 function Connect({
 	alias,
+	hint,
 	access,
-	servers,
+	servers: available,
 	restored,
 	options,
 	choose,
 }: {
 	alias: string;
+	hint?: DashboardSourceHint;
 	access: DashboardAccess;
 	servers: Server[];
 	restored?: NamedSource;
@@ -31,11 +46,12 @@ function Connect({
 	choose: (source?: NamedSource) => void;
 }) {
 	const { t } = useMessages(dashboardMessages);
+	const editor = useMessages(dashboardEditorMessages);
+	const servers = hint ? available.filter((s) => s.name === hint.server) : available;
 	const [server, select] = useState<Server | undefined>(() => servers.find((s) => s.id === restored?.source));
-	const [tools, list] = useState<DashboardTool[] | null | undefined>(options);
-	const [tool, pick] = useState<DashboardTool | undefined>(() =>
-		options?.find((tool) => tool.name === restored?.tool),
-	);
+	const [candidates, list] = useState<DashboardTool[] | null | undefined>(options);
+	const tools = hint && candidates ? candidates.filter((t) => t.name === hint.tool) : candidates;
+	const [tool, pick] = useState<DashboardTool | undefined>(() => tools?.find((tool) => tool.name === restored?.tool));
 	const { overlap } = useAction(access);
 	const current = useRef<AbortController>(undefined);
 	useLayoutEffect(() => () => current.current?.abort(), []);
@@ -57,41 +73,47 @@ function Connect({
 			<strong>
 				<code dir="ltr">{alias}</code>
 			</strong>
-			<RowList>
-				<PickRow
-					label={t("server")}
-					data={{ "data-strata-dashboard-server": alias }}
-					options={servers.map((s) => ({ value: s.id, label: s.name ? `${s.name} · ${s.id}` : s.id }))}
-					value={server?.id ?? ""}
-					placeholder={t("chooseServer")}
-					onPick={discover}
-				/>
-				{server && tools && tools.length > 0 && (
+			{!servers.length ? (
+				<p role="status">{editor.t("noMatch")}</p>
+			) : (
+				<RowList>
 					<PickRow
-						label={t("tool")}
-						data={{ "data-strata-dashboard-tool": alias }}
-						options={tools.map((item) => ({ value: item.name, label: item.name }))}
-						value={tool?.name ?? ""}
-						placeholder={t("chooseTool")}
-						onPick={(name) => {
-							const next = tools.find((item) => item.name === name);
-							pick(next);
-							choose(
-								next && {
-									alias,
-									source: server.id,
-									name: server.name,
-									tool: next.name,
-									fingerprint: next.fingerprint,
-								},
-							);
-						}}
+						label={t("server")}
+						data={{ "data-strata-dashboard-server": alias }}
+						options={servers.map((s) => ({ value: s.id, label: s.name ? `${s.name} · ${s.id}` : s.id }))}
+						value={server?.id ?? ""}
+						placeholder={t("chooseServer")}
+						onPick={discover}
 					/>
-				)}
-			</RowList>
+					{server && tools && tools.length > 0 && (
+						<PickRow
+							label={t("tool")}
+							data={{ "data-strata-dashboard-tool": alias }}
+							options={tools.map((item) => ({ value: item.name, label: item.name }))}
+							value={tool?.name ?? ""}
+							placeholder={t("chooseTool")}
+							onPick={(name) => {
+								const next = tools.find((item) => item.name === name);
+								pick(next);
+								choose(
+									next && {
+										alias,
+										source: server.id,
+										name: server.name,
+										tool: next.name,
+										fingerprint: next.fingerprint,
+									},
+								);
+							}}
+						/>
+					)}
+				</RowList>
+			)}
 			{server && !tools?.length && (
 				<p className={styles.hint} role="status">
-					{t(tools === null ? "unknownSources" : tools ? "noTools" : "fetching")}
+					{hint && tools
+						? editor.t("noMatch")
+						: t(tools === null ? "unknownSources" : tools ? "noTools" : "fetching")}
 				</p>
 			)}
 			{tool && (
@@ -109,6 +131,7 @@ export function DashboardControls({
 	board,
 	base,
 	saved,
+	presentation: initial,
 	proposal,
 	onStale,
 	onDismiss,
@@ -122,16 +145,20 @@ export function DashboardControls({
 	board: DashboardOptions["board"];
 	base: number;
 	saved?: DashboardBinding;
+	presentation?: DashboardPresentation;
 	proposal?: DashboardProposal;
 	onStale: () => void;
 	onDismiss: () => void;
 	place: Destination;
 	online: boolean;
 	clock: NonNullable<DashboardOptions["clock"]>;
-	onSave: (binding: DashboardBinding) => void;
+	onSave: (binding: DashboardBinding, presentation?: DashboardPresentation) => void;
 	cancel: () => void;
 }) {
 	const { t } = useMessages(dashboardMessages);
+	const editor = useMessages(dashboardEditorMessages);
+	const [presentation, setPresentation] = useState(initial);
+	const hints = presentation?.sourceHints ?? [];
 	const [recipe, change] = useState(() => proposal?.recipe ?? saved?.recipe ?? emptyRecipe());
 	const [staging, stage] = useState(false);
 	const [servers, list] = useState<Server[] | null>();
@@ -166,7 +193,10 @@ export function DashboardControls({
 		recipe,
 		bindings: sources.map(({ alias, source, tool, fingerprint }) => ({ alias, source, tool, fingerprint })),
 	};
-	const valid = validBinding(binding);
+	const valid =
+		validBinding(binding) &&
+		(!presentation || validPresentation(recipe, presentation)) &&
+		hints.every((h) => sources.some((s) => s.alias === h.alias && s.name === h.server && s.tool === h.tool));
 	const reset = () => {
 		current.current?.abort();
 		relist((n) => n + 1);
@@ -189,6 +219,14 @@ export function DashboardControls({
 				for (const previous of saved.bindings) {
 					const server = rows.find((s) => s.id === previous.source);
 					if (!server || !aliases.includes(previous.alias) || signal.aborted) continue;
+					const hint = hints.find((h) => h.alias === previous.alias);
+					if (
+						hint &&
+						(previous.tool !== hint.tool ||
+							server.name !== hint.server ||
+							rows.filter((r) => r.name === hint.server).length !== 1)
+					)
+						continue;
 					const available = tools.get(server.id) ?? (await access.dashboardTools({ source: server.id }, request));
 					tools.set(server.id, available);
 					if (available.some((t) => t.name === previous.tool && t.fingerprint === previous.fingerprint))
@@ -207,23 +245,32 @@ export function DashboardControls({
 		if (!valid || staging || !online) return;
 		const expanded = example(binding, clock.now());
 		if (!expanded) return fail(true);
-		setReview({ binding, sources, expanded });
+		setReview({ binding, sources, expanded, presentation });
 		setError(false);
 		sheet.open("register", { ended: () => setReview(undefined) });
 	};
 	const save = async () => {
 		if (!review || !online) return;
-		const registerProposal = access.registerDashboardProposal;
-		if (proposal && (!registerProposal || proposal.expiresAt <= clock.now())) return onStale();
+		if (proposal && proposal.expiresAt <= clock.now()) return onStale();
 		const input = { base, binding: review.binding, trustReadOnly: true };
-		const reply = await saving.run((ctx) =>
-			proposal && registerProposal
-				? registerProposal({ ...input, id: proposal.id }, ctx)
-				: access.saveDashboard(input, ctx),
-		);
+		// An explicit empty presentation replaces a prior mapping. Never fall back to a lossy legacy write.
+		const metadata = review.presentation;
+		const reply = await saving.run((ctx) => {
+			if (proposal) {
+				const request = { ...input, id: proposal.id };
+				if (metadata && access.registerDashboardProposalWithViews)
+					return access.registerDashboardProposalWithViews({ ...request, presentation: metadata }, ctx);
+				if (!metadata && access.registerDashboardProposal) return access.registerDashboardProposal(request, ctx);
+			} else {
+				if (metadata && access.saveDashboardWithViews)
+					return access.saveDashboardWithViews({ ...input, presentation: metadata }, ctx);
+				if (!metadata) return access.saveDashboard(input, ctx);
+			}
+			throw new Error(t("saveError"));
+		});
 		if (reply.kind === "done") {
 			sheet.close();
-			onSave(review.binding);
+			onSave(review.binding, review.presentation);
 		} else if (reply.kind === "failed") setError(true);
 	};
 	const revise = (next: typeof recipe) => {
@@ -257,9 +304,11 @@ export function DashboardControls({
 				)}
 				<DashboardEditor
 					recipe={recipe}
+					presentation={presentation}
 					onChange={revise}
 					onStaging={stage}
-					onImport={() => {
+					onImport={(next) => {
+						setPresentation(next ?? (initial ? {} : undefined));
 						reset();
 						markImported(true);
 					}}
@@ -277,6 +326,11 @@ export function DashboardControls({
 						</div>
 					</div>
 					<p className={styles.hint}>{t("sourceHelp")}</p>
+					{hints.map((h) => (
+						<p key={h.alias} className={styles.hint}>
+							<code>{h.alias}</code> · {editor.t("requiredSource", h.server, h.tool)}
+						</p>
+					))}
 					{listing.pending && <p role="status">{t("checking")}</p>}
 					{servers === null && <p role="alert">{t("unknownSources")}</p>}
 					{servers?.length === 0 && <p role="status">{t("empty")}</p>}
@@ -288,6 +342,7 @@ export function DashboardControls({
 									<Connect
 										key={alias}
 										{...{ alias, servers, access }}
+										hint={hints.find((h) => h.alias === alias)}
 										restored={picked}
 										options={restored?.get(picked?.source ?? "")}
 										choose={(choice) => choose(alias, choice)}

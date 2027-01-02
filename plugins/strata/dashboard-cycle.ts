@@ -2,11 +2,12 @@
 import { isChordError, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { messageOf, useAction, useSheet } from "@earendil-works/pi-roam/v1/web";
 import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "react";
-import type { DashboardPlan, DashboardResult } from "./contract.ts";
+import type { DashboardPlan, DashboardRange, DashboardResult } from "./contract.ts";
 import { cycles, type Destination, type Example, example } from "./dashboard-review.tsx";
 import type { DashboardOptions } from "./dashboard-view.tsx";
 import { useDashboardVisibility } from "./dashboard-visibility.ts";
 import { messages } from "./messages.ts";
+import { dashboardRangeEnd } from "./source/dashboard-args.ts";
 import type { DashboardBinding } from "./source/dashboard-recipe.ts";
 
 export type DashboardClock = { now: () => number; schedule: (callback: () => void, ms: number) => () => void };
@@ -52,10 +53,20 @@ function failure(error: unknown) {
 	return "failed" as const;
 }
 type Issue = ReturnType<typeof failure> | "hidden" | "expired" | "lost" | "stopped" | "invalid" | "offline";
-type Phase = "preparing" | "review" | "reading" | "live" | "paused" | "once";
-type Snapshot = { phase?: Phase; issue?: Issue; plan?: DashboardPlan; result?: DashboardResult; expanded?: Example };
+type Phase = "preparing" | "review" | "reading" | "live" | "paused" | "once" | "history";
+type Selection = Pick<DashboardRange, "minutes" | "to">;
+type Snapshot = {
+	range?: Selection;
+	phase?: Phase;
+	issue?: Issue;
+	plan?: DashboardPlan;
+	result?: DashboardResult;
+	expanded?: Example;
+};
 type Visit = {
 	automatic: boolean;
+	range?: Selection;
+	receipt?: string;
 	phase: Phase;
 	controller: AbortController;
 	plan?: DashboardPlan;
@@ -134,16 +145,18 @@ export function useDashboardCycle(
 			visit.next?.();
 			visit.expire?.();
 			visit.controller.abort();
-			if (visit.plan) revoke(visit.plan.id);
+			const id = visit.plan?.id ?? visit.receipt;
+			if (id) revoke(id);
 			if (visit.phase === "review" && isOpen("access")) close();
-			show({ issue });
+			show(visit.range && issue && issue !== "hidden" ? { issue, phase: "paused", range: visit.range } : { issue });
 		},
 		[close, isOpen, revoke],
 	);
 	const stop = useCallback(
 		(issue?: Issue) => {
 			armedAt.current = undefined;
-			release(issue);
+			if (!active.current && !issue) show({});
+			else release(issue);
 		},
 		[release],
 	);
@@ -176,10 +189,10 @@ export function useDashboardCycle(
 	};
 	// Access checks never dispatch a tool. Invalidate their replies before changing phase.
 	const check = async (visit: Visit) => {
-		if (!valid(visit) || !visit.plan) return false;
+		const id = visit.plan?.id ?? visit.receipt;
+		if (!valid(visit) || !id) return false;
 		const request = new AbortController();
 		visit.checking = request;
-		const { id } = visit.plan;
 		const { overlap: call, access: api } = latest.current;
 		const response = await call((ctx) => api.dashboardCurrent({ id }, withAbortSignal(request.signal, ctx)));
 		if (request.signal.aborted || !valid(visit)) return false;
@@ -253,17 +266,22 @@ export function useDashboardCycle(
 	// connects, wait only for its source listing; never retry a preparation, approval or read.
 	const connect = async (visit: Visit, binding: DashboardBinding) => {
 		const { dashboardAuto, holdDashboard } = access;
-		if (!binding.recipe.refresh || !dashboardAuto || !holdDashboard || !access.approveDashboardAuto) return false;
+		if (!holdDashboard) return false;
 		const { signal } = visit.controller;
 		const base = place.base;
 		// The server permits only one active automatic grant per board and person.
 		await revoking.current;
 		if (!valid(visit)) return false;
-		const allowed = await overlap((ctx) => dashboardAuto({ base }, withAbortSignal(signal, ctx)));
-		if (!valid(visit) || allowed.kind !== "done" || !allowed.value) return false;
-		void overlap((ctx) => holdDashboard({ base, automatic: true }, withAbortSignal(signal, ctx))).then(() => {
-			if (active.current === visit) stop("lost");
-		});
+		if (visit.automatic) {
+			if (!binding.recipe.refresh || !dashboardAuto || !access.approveDashboardAuto) return false;
+			const allowed = await overlap((ctx) => dashboardAuto({ base }, withAbortSignal(signal, ctx)));
+			if (!valid(visit) || allowed.kind !== "done" || !allowed.value) return false;
+		} else if (!visit.range) return false;
+		void overlap((ctx) => holdDashboard({ base, automatic: visit.automatic }, withAbortSignal(signal, ctx))).then(
+			() => {
+				if (active.current === visit) stop("lost");
+			},
+		);
 		visit.expire = clock.schedule(() => {
 			if (active.current === visit) stop("dashboardUnavailable");
 		}, 15000);
@@ -323,11 +341,72 @@ export function useDashboardCycle(
 			},
 		});
 	};
+	// An explicit selection replaces the live visit, never its binding or preference. This receipt
+	// can only monitor/discard the delivered range; it is never passed to refreshDashboard.
+	const readRange = async (binding: DashboardBinding, minutes: Selection["minutes"], to: Selection["to"]) => {
+		if (!online || !visible()) return;
+		stop();
+		const range = { minutes, to };
+		const visit: Visit = {
+			range,
+			automatic: false,
+			controller: new AbortController(),
+			phase: "reading",
+			remaining: 0,
+		};
+		active.current = visit;
+		show({ phase: visit.phase, range });
+		const { readDashboardRange } = access;
+		if (
+			!readDashboardRange ||
+			![15, 30, 60].includes(minutes) ||
+			(to !== null && (!dashboardRangeEnd(to, clock.now()) || to < minutes * 60000))
+		)
+			return stop("invalid");
+		const connected = await connect(visit, binding);
+		if (!valid(visit)) return;
+		if (!connected) return stop("lost");
+		// Bound local display even if the server's access monitor stalls. The server's
+		// five-minute receipt starts no earlier than this call.
+		visit.expire = clock.schedule(() => expire(visit), 300000);
+		const response = await overlap(async (ctx) => {
+			try {
+				return await readDashboardRange(
+					{ base: place.base, binding, minutes, to },
+					withAbortSignal(visit.controller.signal, ctx),
+				);
+			} catch (error) {
+				return failure(error);
+			}
+		});
+		if (!valid(visit)) {
+			if (response.kind === "done" && typeof response.value !== "string") revoke(response.value.id);
+			return;
+		}
+		if (response.kind !== "done") return stop("failed");
+		if (typeof response.value === "string") return stop(response.value);
+		const { id, snapshot } = response.value;
+		visit.receipt = id;
+		const { window, panels } = snapshot;
+		if (
+			panels.length !== binding.recipe.panels.length ||
+			panels.some((p, i) => p.id !== binding.recipe.panels[i]?.id) ||
+			window.to - window.from !== minutes * 60000 ||
+			window.to % 60000 !== 0 ||
+			window.to > snapshot.createdAt ||
+			(to === null ? snapshot.createdAt - window.to >= 180000 : window.to !== to)
+		)
+			return stop("dashboardReply");
+		if (!(await check(visit)) || !valid(visit)) return;
+		visit.phase = "history";
+		show({ phase: visit.phase, range, result: snapshot });
+	};
 	const review = async (binding: DashboardBinding) => {
 		if (!optedIn) await prepare(binding, false);
 	};
 	const resume = async () => {
 		if (!optedIn || !online || !visible()) return;
+		if (active.current?.range) stop();
 		await prepare(optedIn, true);
 	};
 	useLayoutEffect(() => {
@@ -363,5 +442,5 @@ export function useDashboardCycle(
 		if (reply.kind === "failed") return stop("lost");
 		await check(visit);
 	};
-	return { state, review, approve, hold, stop, resume, reviewing: isOpen("access") };
+	return { state, review, approve, hold, stop, resume, readRange, reviewing: isOpen("access") };
 }

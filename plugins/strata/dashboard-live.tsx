@@ -7,6 +7,8 @@ import { type BoardConfig, useDashboardConnection } from "./dashboard-connection
 import { useDashboardCycle, wallClock } from "./dashboard-cycle.ts";
 import { dashboardMessages } from "./dashboard-messages.ts";
 import { DashboardLoading, DashboardPanels } from "./dashboard-panels.tsx";
+import { dashboardRangeMessages } from "./dashboard-range-messages.ts";
+import { DashboardRange } from "./dashboard-range.tsx";
 import { DashboardDetails, type Destination, example, SourceName } from "./dashboard-review.tsx";
 import styles from "./dashboard.module.css";
 import { period } from "./inspection.ts";
@@ -19,6 +21,7 @@ type Props = BoardConfig & { place: Destination; advanced: () => void; retry: ()
 export function LiveBoard(props: Props) {
 	const { recipe, place, advanced, clock = wallClock, onBack } = props;
 	const { t } = useMessages(dashboardMessages);
+	const rangeText = useMessages(dashboardRangeMessages);
 	const server = useMessages(messages);
 	const connection = useRegistry(PageConnection);
 	const online = connection === undefined || connection === "connected";
@@ -28,24 +31,32 @@ export function LiveBoard(props: Props) {
 	const setup = useDashboardConnection(props, root, online);
 	const { status, matches, choices, aliases, binding, saved, proposal, ready, pending, release } = setup;
 	const enabled = status === "enabled";
-	const { state, stop, resume, hold } = useDashboardCycle(props, place, root, online, enabled ? saved : undefined);
-	const { phase, plan, result, issue } = state;
+	const { state, stop, resume, hold, readRange } = useDashboardCycle(
+		props,
+		place,
+		root,
+		online,
+		enabled ? saved : undefined,
+	);
+	const { phase, plan, result, issue, range } = state;
 	// Keep an explicitly started connection just until the live visit has its own hold.
 	useEffect(() => {
 		if (enabled && (phase === "reading" || phase === "live" || issue)) release();
 	}, [enabled, phase, issue, release]);
 	const [now] = useState(() => clock.now());
-	const window = dashboardWindow(recipe.minutes, now);
+	const minutes = range?.minutes ?? recipe.minutes;
+	const window = dashboardWindow(minutes, range?.to ?? clock.now());
 	const expanded = useMemo(() => example(binding, now), [binding, now]);
 	const active = enabled && (phase === "live" || phase === "reading" || phase === "preparing");
-	const busy = pending || status === "checking" || active;
-	const label = enabled
-		? phase === "reading" && result
-			? "updating"
-			: (phase ?? "paused")
-		: status === "checking"
-			? "checkingAccess"
-			: "off";
+	const busy = pending || status === "checking" || active || phase === "reading";
+	const label =
+		enabled || range
+			? phase === "reading" && result
+				? "updating"
+				: (phase ?? "paused")
+			: status === "checking"
+				? "checkingAccess"
+				: "off";
 	const ambiguous = !!matches && matches.length > 1;
 	const reload = setup.issue === "saveError" || setup.issue === "enableFailed" || setup.issue === "interrupted";
 	const sources = plan?.bindings ?? (choices.length ? choices : binding.bindings);
@@ -80,16 +91,28 @@ export function LiveBoard(props: Props) {
 							<strong role="status" data-active={phase === "live" || undefined}>
 								{t(label)}
 							</strong>
-							<span>{result ? period(result.window) : t("period", recipe.minutes)}</span>
-							<span>{recipe.refresh ? t("interval", recipe.refresh) : t("manual")}</span>
-							{enabled && (
+							<span>
+								{result ? period(result.window) : range ? period(window) : t("period", recipe.minutes)}
+							</span>
+							<span>{!range && recipe.refresh ? t("interval", recipe.refresh) : t("manual")}</span>
+							{range ? (
 								<Button
 									hierarchy="secondary"
-									disabled={!online || pending}
-									onClick={active ? (phase === "preparing" ? () => stop("stopped") : hold) : resume}
+									onClick={() => (enabled ? void resume() : stop())}
+									disabled={!online && enabled}
 								>
-									{t(active ? "pause" : "resume")}
+									{rangeText.t(enabled ? "live" : "discard")}
 								</Button>
+							) : (
+								enabled && (
+									<Button
+										hierarchy="secondary"
+										disabled={!online || pending}
+										onClick={active ? (phase === "preparing" ? () => stop("stopped") : hold) : resume}
+									>
+										{t(active ? "pause" : "resume")}
+									</Button>
+								)
 							)}
 						</div>
 					</div>
@@ -203,7 +226,7 @@ export function LiveBoard(props: Props) {
 					{status === "cold" && !saved && !reload && (
 						<div className={boardStyles.line}>
 							<Button hierarchy="primary" disabled={!online || pending} onClick={setup.start}>
-								{t("connect")}
+								{t(recipe.panels.some((panel) => panel.query.kind === "json") ? "connectSources" : "connect")}
 							</Button>
 							<p className={styles.hint}>{t("cold")}</p>
 						</div>
@@ -217,7 +240,7 @@ export function LiveBoard(props: Props) {
 						</div>
 					)}
 					{ambiguous && !ready && !reload && <p role="status">{t("chooseMatch")}</p>}
-					{ready && !reload && (
+					{ready && !reload && !range && (
 						<div className={styles.enable}>
 							<div className={styles.consent}>
 								{sources.map((source) => (
@@ -236,11 +259,26 @@ export function LiveBoard(props: Props) {
 							</Button>
 						</div>
 					)}
+					{saved && props.access.readDashboardRange && (enabled || (ready && !reload)) && (
+						<DashboardRange
+							initial={recipe.minutes}
+							enabled={enabled}
+							disabled={!online || pending || phase === "reading" || phase === "preparing"}
+							now={() => clock.now()}
+							read={(minutes, to) => void readRange(saved, minutes, to)}
+						/>
+					)}
 				</header>
-				{result && enabled ? (
-					<DashboardPanels chartsFirst recipe={recipe} result={result} hold={inspect} />
+				{result && (enabled || range) ? (
+					<DashboardPanels
+						presentation={props.presentation}
+						chartsFirst
+						recipe={recipe}
+						result={result}
+						hold={inspect}
+					/>
 				) : (
-					<DashboardLoading {...{ recipe, window, busy }} />
+					<DashboardLoading presentation={props.presentation} {...{ recipe, window, busy }} />
 				)}
 			</div>
 		</div>

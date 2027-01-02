@@ -2,6 +2,10 @@
 
 ### Added
 
+- Show a synthetic investigation in the transcript, validate supplied evidence offline or, after approval, publish a frozen session board with plots, logs, spans and notes.
+- Compare multiple Pi MCP metric sources in one dashboard. Reuse input queries for overlays, sums, differences, ratios and percentages. Portable drafts can include views and source hints.
+- Read a 15-, 30- or 60-minute interval ending up to 30 days ago without changing the dashboard’s saved refresh settings.
+- Read compact, consistently scaled axes for bytes, counts, rates and durations. Exact values retain source precision.
 - Open a project or session board directly to your saved dashboard or, if none, a draft addressed to you. Agent proposals persist for up to seven days without granting access or running queries. Evidence links keep their original destinations.
 - Review a unique Datadog match and enable the exact dashboard in one step. Approved charts refresh only while visible, without a model turn. Returning resumes refresh unless manually paused. Disable automatic reads across visits.
 - Distinguish chart lines with a larger palette for light and dark themes. Legend swatches match the lines, and selecting a series brings it to the front.

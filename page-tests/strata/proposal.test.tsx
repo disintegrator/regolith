@@ -21,7 +21,11 @@ import {
 import { type DashboardCalls, SessionDashboard } from "../../plugins/strata/dashboard-view.tsx";
 import { strataPlugin } from "../../plugins/strata/plugin.ts";
 import { dashboardWindow } from "../../plugins/strata/source/dashboard-args.ts";
-import type { DashboardBinding, DashboardRecipe } from "../../plugins/strata/source/dashboard-recipe.ts";
+import type {
+	DashboardBinding,
+	DashboardPresentation,
+	DashboardRecipe,
+} from "../../plugins/strata/source/dashboard-recipe.ts";
 import { datadogTool } from "../../plugins/strata/source/datadog-template.ts";
 import { boardPage } from "../../plugins/strata/web.tsx";
 
@@ -78,6 +82,7 @@ function readings(): DashboardResult {
 // Keep the real view, session hold, permissions and route. Replace only dashboard RPCs with local answers.
 type Mode =
 	| "home"
+	| "mixed"
 	| "stale"
 	| "cold"
 	| "ambiguous"
@@ -140,6 +145,38 @@ async function fixture(mode: Mode = "home") {
 	});
 	for (const type of [Mentions, AgentConversation])
 		page.calls.refuseHolds(type, "Dashboard must not open a conversation");
+	const configured = structuredClone(recipe);
+	const presentation: DashboardPresentation = {
+		sourceHints: [
+			{ alias: "sky", server: source.name, tool: tool.name },
+			{ alias: "field", server: other.name, tool: "read_metrics" },
+		],
+		views: [
+			{
+				id: "total",
+				title: "Combined samples",
+				group: "Derived",
+				display: "line",
+				operation: "sum",
+				align: "singleton",
+				unit: "count",
+				inputs: ["Dawn", "Dusk"],
+			},
+		],
+	};
+	if (mode === "mixed")
+		configured.panels[1] = {
+			...configured.panels[1],
+			source: "field",
+			query: {
+				kind: "json",
+				args: '{"from":"${from}","to":"${to}"}',
+				rows: "rows",
+				time: "time",
+				value: "value",
+				timestamp: "ms",
+			},
+		};
 	const proposal: DashboardProposal = {
 		id: "proposal",
 		base: mode === "stale" ? 2 : 1,
@@ -147,13 +184,15 @@ async function fixture(mode: Mode = "home") {
 		home: project,
 		session,
 		expiresAt: epochOf(Date.now() + 3600000),
-		recipe,
+		recipe: configured,
 	};
 	const binding: DashboardBinding = {
-		recipe,
+		recipe: configured,
 		session,
 		bindings: [{ alias: "sky", source: source.id, tool: tool.name, fingerprint: tool.fingerprint }],
 	};
+	if (mode === "mixed")
+		binding.bindings.push({ alias: "field", source: other.id, tool: "read_metrics", fingerprint: tool.fingerprint });
 	const visibility = (shown: boolean) =>
 		page.things.setSwitch({ workspace: session, item: { kind: "thing", thing }, shown });
 	if (mode === "denied") await visibility(false);
@@ -202,7 +241,7 @@ async function fixture(mode: Mode = "home") {
 		dashboardSources: async () => {
 			state.listed++;
 			if (mode === "cold" && !state.holds.length) return [];
-			return mode === "ambiguous" || mode === "incomplete" ? [source, other] : [source];
+			return mode === "mixed" || mode === "ambiguous" || mode === "incomplete" ? [source, other] : [source];
 		},
 		dashboardTools: async ({ source }) => {
 			state.checked.push(source);
@@ -211,6 +250,16 @@ async function fixture(mode: Mode = "home") {
 			return mode === "unsupported" ? [generic] : [generic, tool];
 		},
 		loadDashboard: async () => structuredClone(state.registered),
+		dashboardPresentation: async ({ recipe: input }) => {
+			assert.deepEqual(input, configured);
+			return mode === "mixed" ? presentation : null;
+		},
+		registerDashboardProposalWithViews: async ({ presentation: shown, ...input }, ctx) => {
+			assert.equal(mode, "mixed");
+			assert.deepEqual(shown, presentation);
+			state.events.push("views");
+			return calls.registerDashboardProposal!(input, ctx);
+		},
 		registerDashboardProposal: async ({ id, base, binding: input, trustReadOnly }, ctx) => {
 			state.events.push("register");
 			if (mode === "registering") {
@@ -243,7 +292,11 @@ async function fixture(mode: Mode = "home") {
 				...proposal,
 				id: `grant-${++state.grants}`,
 				timeoutMs: 30000,
-				bindings: [{ ...input.bindings[0]!, name: source.name, generation: "one" }],
+				bindings: input.bindings.map((item) => ({
+					...item,
+					name: item.source === source.id ? source.name : other.name,
+					generation: "one",
+				})),
 			};
 		},
 		approveDashboard: async () => assert.fail("manual approval cannot start a live visit"),
@@ -258,7 +311,13 @@ async function fixture(mode: Mode = "home") {
 			state.reads.push(id);
 			state.signal = ctx.abortSignal;
 			assert.ok(state.enabled);
-			return mode === "pending" && state.reads.length === 1 ? late.promise : readings();
+			if (mode === "pending" && state.reads.length === 1) return late.promise;
+			const result = readings();
+			if (mode === "mixed") {
+				result.panels[1].series[0].samples[0].value = 11;
+				result.panels[1].series[0].samples[1].value = null;
+			}
+			return result;
 		},
 		revokeDashboard: async ({ id }) => {
 			state.revoked.push(id);
@@ -353,6 +412,31 @@ it("opens the proposed dashboard at project home and plots both series after one
 	assert.ok(
 		!page.calls.log.some(({ method }) => /mcp|dashboardSources|refreshDashboard|supply|revise|freeze/i.test(method)),
 	);
+});
+
+it("matches a mixed proposal by exact destinations, then projects only the requested sum and keeps gaps", async () => {
+	const { page, state, binding } = await fixture("mixed");
+	const button = await ready(page);
+	await page.loaded();
+	assert.deepEqual(state.checked, [source.id, other.id]);
+	assert.deepEqual(state.events, []);
+	assert.equal(state.holds.length, 0);
+	for (const label of [source.name, other.name, "read_metrics", tool.name])
+		assert.ok(document.body.textContent!.includes(label));
+	const waiting = document.querySelectorAll("[data-strata-waiting]");
+	assert.equal(waiting.length, 1);
+	assert.equal(waiting[0].getAttribute("aria-label"), "Combined samples");
+	await page.user.click(button);
+	const slider = await page.screen.findByRole("slider");
+	assert.deepEqual(state.events, ["views", "register", "enable", "prepare", "approve", "read"]);
+	assert.deepEqual(state.registered, binding);
+	assert.equal(slider.closest("[data-strata-panel]")?.getAttribute("data-strata-panel"), "total");
+	assert.equal(document.querySelectorAll(plot).length, 1);
+	slider.focus();
+	await page.user.keyboard("{Home}");
+	await waitFor(() => assert.match(slider.ariaValueText ?? "", /821 count/));
+	await page.user.keyboard("{ArrowRight}");
+	await waitFor(() => assert.match(slider.ariaValueText ?? "", /No sample/));
 });
 
 it("opens saved approval directly to charts, with setup behind Settings and a persistent opt-out", async () => {

@@ -3,6 +3,12 @@ import { strataPlugin } from "./plugin.ts";
 export const dashboardEditorMessages = strataPlugin.messages(
 	{
 		en: {
+			blocked:
+				"Change not applied. A view or source hint needs these panels, units or aliases. To change them together, export the recipe, edit the JSON and import it again.",
+			replacement: (views: number, hints: number) =>
+				`This also replaces all views and source hints. New custom views: ${views}. New source hints: ${hints}.`,
+			requiredSource: (server: string, tool: string) => `Required server: ${server} · Tool: ${tool}.`,
+			noMatch: "No matching server or tool is available.",
 			badFilter: "Give each filter a unique, non-reserved name, a label and one literal value.",
 			badPath: "Choose different time and value paths. Use at most 12 simple keys or indices per path.",
 			badFormula: "Unsupported formula. Use only query0 and the operations shown above.",
@@ -74,13 +80,19 @@ export const dashboardEditorMessages = strataPlugin.messages(
 			transfer: "Paste a portable recipe or Datadog dashboard. Check the conversion before replacing your draft.",
 			summary: (n: number) =>
 				`Panels: ${n}. Replacing the draft discards unsaved edits. Review source aliases before saving.`,
-			share: "Includes queries, logical aliases and filter values. Check for private data before copying. Does not include source connections, approvals or results.",
+			share: "Includes queries, logical aliases, filter values, views and source hints. Check for private data before copying. Does not include source connections, approvals or results.",
 			invalid:
 				"Check titles, filter values, query placeholders and response paths. Credentials and URLs aren’t allowed.",
 			invalidJson: "Enter a JSON object.",
 			large: "This JSON is too large to import.",
 		},
 		de: {
+			blocked:
+				"Änderung nicht übernommen. Eine Ansicht oder ein Quellenhinweis benötigt diese Panels, Einheiten oder Aliase. Für gemeinsame Änderungen das Rezept exportieren, JSON bearbeiten und erneut importieren.",
+			replacement: (views: number, hints: number) =>
+				`Auch alle Ansichten und Quellenhinweise werden ersetzt. Neue eigene Ansichten: ${views}. Neue Quellenhinweise: ${hints}.`,
+			requiredSource: (server: string, tool: string) => `Erforderlicher Server: ${server} · Werkzeug: ${tool}.`,
+			noMatch: "Kein passender Server oder kein passendes Werkzeug verfügbar.",
 			badFilter:
 				"Jeder Filter benötigt einen eindeutigen, nicht reservierten Namen, eine Beschriftung und einen festen Wert.",
 			badPath:
@@ -155,7 +167,7 @@ export const dashboardEditorMessages = strataPlugin.messages(
 			transfer: "Portables Rezept oder Datadog-Dashboard einfügen. Umwandlung vor dem Ersetzen des Entwurfs prüfen.",
 			summary: (n: number) =>
 				`Panels: ${n}. Ersetzen verwirft ungespeicherte Änderungen. Vor dem Speichern Quellenaliase prüfen.`,
-			share: "Enthält Abfragen, Aliase und Filterwerte. Vor dem Kopieren auf private Daten prüfen. Keine Verbindungen, Freigaben oder Ergebnisse enthalten.",
+			share: "Enthält Abfragen, Aliase, Filterwerte, Ansichten und Quellenhinweise. Vor dem Kopieren auf private Daten prüfen. Keine Verbindungen, Freigaben oder Ergebnisse enthalten.",
 			invalid: "Titel, Filterwerte, Platzhalter und Antwortpfade prüfen. Zugangsdaten und URLs sind nicht erlaubt.",
 			invalidJson: "Ein JSON-Objekt eingeben.",
 			large: "Dieses JSON ist zu groß für den Import.",

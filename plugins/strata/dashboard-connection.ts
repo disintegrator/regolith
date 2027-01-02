@@ -3,11 +3,17 @@ import { type Context, sessionOf, withAbortSignal } from "@earendil-works/pi-roa
 import { useAction } from "@earendil-works/pi-roam/v1/web";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { waitForListing, wallClock } from "./dashboard-cycle.ts";
+import { hintedSources } from "./dashboard-matching.ts";
 import { useProposalGuard } from "./dashboard-proposal.ts";
 import type { NamedSource } from "./dashboard-review.tsx";
-import type { DashboardAccess, DashboardOptions } from "./dashboard-view.tsx";
+import type { DashboardOptions } from "./dashboard-view.tsx";
 import { useDashboardVisibility } from "./dashboard-visibility.ts";
-import { type DashboardBinding, type DashboardRecipe, validBinding } from "./source/dashboard-recipe.ts";
+import {
+	type DashboardBinding,
+	type DashboardRecipe,
+	type DashboardPresentation,
+	validBinding,
+} from "./source/dashboard-recipe.ts";
 import { datadogTool } from "./source/datadog-template.ts";
 
 type Match = Omit<NamedSource, "alias">;
@@ -23,12 +29,28 @@ type Status =
 	| "enabled"
 	| "disableFailed";
 type Catalog = { status: Status; matches?: Match[]; sources?: NamedSource[] };
-export type BoardConfig = DashboardOptions & { recipe: DashboardRecipe; saved?: DashboardBinding };
+export type BoardConfig = DashboardOptions & {
+	recipe: DashboardRecipe;
+	presentation?: DashboardPresentation;
+	saved?: DashboardBinding;
+};
 
 // Never replace a registered server with another matching tool, or infer a unique match from a partial report.
-async function catalog(access: DashboardAccess, saved: DashboardBinding | undefined, ctx: Context): Promise<Catalog> {
+async function catalog(
+	{ access, recipe, presentation }: Pick<BoardConfig, "access" | "recipe" | "presentation">,
+	saved: DashboardBinding | undefined,
+	ctx: Context,
+): Promise<Catalog> {
 	const rows = await access.dashboardSources({}, ctx);
 	if (!rows.length) return { status: "cold" };
+	if (new Set(rows.map((row) => row.id)).size !== rows.length) return { status: "unknownSources" };
+	if (!saved && presentation?.sourceHints?.length) {
+		const sources = await hintedSources(recipe, presentation, rows, (source) => {
+			ctx.abortSignal?.throwIfAborted();
+			return access.dashboardTools({ source }, ctx);
+		});
+		return sources ? { status: "disabled", sources } : { status: "noMatch" };
+	}
 	const matches: Match[] = [];
 	const sources: NamedSource[] = [];
 	for (const row of rows) {
@@ -55,7 +77,7 @@ async function catalog(access: DashboardAccess, saved: DashboardBinding | undefi
 }
 
 export function useDashboardConnection(options: BoardConfig, root: RefObject<HTMLElement | null>, online: boolean) {
-	const { access, base, board, recipe, clock = wallClock } = options;
+	const { access, base, board, recipe, presentation, clock = wallClock } = options;
 	const [saved, register] = useState(options.saved);
 	const proposal = saved ? undefined : options.proposal;
 	const [{ status, matches, sources }, set] = useState<Catalog>({ status: "checking" });
@@ -111,14 +133,20 @@ export function useDashboardConnection(options: BoardConfig, root: RefObject<HTM
 				!setDashboardAuto ||
 				!holdDashboard ||
 				!approveDashboardAuto ||
-				(!saved && recipe.panels.some((panel) => panel.query.kind !== "datadog"))
+				(!saved && presentation && !access.registerDashboardProposalWithViews) ||
+				(!saved &&
+					recipe.panels.some(
+						(panel) =>
+							panel.query.kind !== "datadog" &&
+							!presentation?.sourceHints?.some((hint) => hint.alias === panel.source),
+					))
 			)
 				return set({ status: "advancedOnly" });
 			const result = await overlap(async (ctx): Promise<Catalog> => {
 				const request = withAbortSignal(signal, ctx);
 				if (saved && (await dashboardAuto({ base }, request))) return { status: "enabled" };
 				signal.throwIfAborted();
-				return catalog(access, saved, request);
+				return catalog({ access, recipe, presentation }, saved, request);
 			});
 			if (!signal.aborted) set(result.kind === "done" ? result.value : { status: "unknownSources" });
 		});
@@ -129,6 +157,7 @@ export function useDashboardConnection(options: BoardConfig, root: RefObject<HTM
 		base,
 		online,
 		recipe,
+		presentation,
 		saved,
 		dashboardAuto,
 		setDashboardAuto,
@@ -172,7 +201,7 @@ export function useDashboardConnection(options: BoardConfig, root: RefObject<HTM
 		const expire = clock.schedule(fail, 15000);
 		try {
 			while (visible() && !signal.aborted) {
-				const answer = await catalog(access, saved, withAbortSignal(signal, ctx));
+				const answer = await catalog(options, saved, withAbortSignal(signal, ctx));
 				if (signal.aborted) return false;
 				if (answer.status !== "cold") {
 					set(answer);
@@ -205,8 +234,15 @@ export function useDashboardConnection(options: BoardConfig, root: RefObject<HTM
 			const call = withAbortSignal(request.signal, ctx);
 			if (status === "cold" && !(await connect(call))) return false;
 			if (!stored) {
-				if (!proposal || !access.registerDashboardProposal || proposal.expiresAt <= clock.now()) return false;
-				await access.registerDashboardProposal({ base, id: proposal.id, binding, trustReadOnly: true }, call);
+				if (!proposal || proposal.expiresAt <= clock.now()) return false;
+				const input = { base, id: proposal.id, binding, trustReadOnly: true };
+				if (presentation) {
+					if (!access.registerDashboardProposalWithViews) return false;
+					await access.registerDashboardProposalWithViews({ ...input, presentation }, call);
+				} else {
+					if (!access.registerDashboardProposal) return false;
+					await access.registerDashboardProposal(input, call);
+				}
 				if (request.signal.aborted) return false;
 				stored = true;
 				// The saved choice is now fixed even if the separate opt-in fails.
