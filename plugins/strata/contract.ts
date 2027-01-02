@@ -10,6 +10,7 @@ import {
 	obj,
 	opt,
 	participant,
+	PersonId,
 	SessionId,
 	type Static,
 	str,
@@ -272,13 +273,42 @@ export const DashboardPlan = obj({
 	timeoutMs: int(),
 });
 export type DashboardPlan = Static<typeof DashboardPlan>;
-export const DashboardPanels = arr(obj({ id: Key, series: arr(Series, { max: 100 }) }), {
+export const DashboardPanels = arr(obj({ id: Key, series: arr(Series, { max: dashboardLimits.panelSeries }) }), {
 	min: 1,
 	max: dashboardLimits.panels,
 });
 export const DashboardResult = obj({ createdAt: EpochMs, window: Interval, panels: DashboardPanels });
 export type DashboardResult = Static<typeof DashboardResult>;
-export const BoardKind = BoardKindV4.evolve((e) =>
+const dashboardGives = [
+	"read",
+	"prepareOnce",
+	"approveOnce",
+	"revokeOnce",
+	"shareOnce",
+	"pilotAvailable",
+	"pilotCurrent",
+	"preparePilot",
+	"approvePilot",
+	"revokePilot",
+	"mcpEnabled",
+	"mcpSources",
+	"mcpCurrent",
+	"prepareMcp",
+	"approveMcp",
+	"revokeMcp",
+	"dashboardSources",
+	"dashboardTools",
+	"saveDashboard",
+	"loadDashboard",
+	"removeDashboard",
+	"prepareDashboard",
+	"approveDashboard",
+	"dashboardCurrent",
+	"refreshDashboard",
+	"pauseDashboard",
+	"revokeDashboard",
+] as const;
+export const BoardKindV5 = BoardKindV4.evolve((e) =>
 	e
 		.addMembers({
 			methods: {
@@ -297,34 +327,39 @@ export const BoardKind = BoardKindV4.evolve((e) =>
 		})
 		.changeTick("previewOnce", {
 			label: messages.message("tickDashboard"),
+			gives: [...dashboardGives],
+		}),
+);
+// An addressed draft has no physical bindings, registration or authorization.
+export const DashboardProposal = obj({
+	id: Key,
+	board: BoardId,
+	base: registration.base,
+	home: Key,
+	session: SessionId,
+	recipe: DashboardRecipe,
+	expiresAt: EpochMs,
+});
+export type DashboardProposal = Static<typeof DashboardProposal>;
+export const BoardKind = BoardKindV5.evolve((e) =>
+	e
+		.addMembers({
+			methods: {
+				proposeDashboard: method(obj({ base: registration.base, person: PersonId, recipe: DashboardRecipe })),
+				dashboardProposal: method(obj({}), nullable(DashboardProposal)),
+				dashboardProposalSession: method(obj({}), nullable(SessionId)),
+				dismissDashboardProposal: method(Receipt),
+				registerDashboardProposal: method(obj({ ...registration, id: Key, trustReadOnly: bool() })),
+			},
+		})
+		.changeTick("edit", { gives: ["discuss", "pin", "revise", "rerun", "supply", "proposeDashboard"] })
+		.changeTick("previewOnce", {
 			gives: [
-				"read",
-				"prepareOnce",
-				"approveOnce",
-				"revokeOnce",
-				"shareOnce",
-				"pilotAvailable",
-				"pilotCurrent",
-				"preparePilot",
-				"approvePilot",
-				"revokePilot",
-				"mcpEnabled",
-				"mcpSources",
-				"mcpCurrent",
-				"prepareMcp",
-				"approveMcp",
-				"revokeMcp",
-				"dashboardSources",
-				"dashboardTools",
-				"saveDashboard",
-				"loadDashboard",
-				"removeDashboard",
-				"prepareDashboard",
-				"approveDashboard",
-				"dashboardCurrent",
-				"refreshDashboard",
-				"pauseDashboard",
-				"revokeDashboard",
+				...dashboardGives,
+				"dashboardProposalSession",
+				"dashboardProposal",
+				"dismissDashboardProposal",
+				"registerDashboardProposal",
 			],
 		}),
 );

@@ -1,7 +1,27 @@
-import { arr, lit, obj, opt, str, union } from "@earendil-works/pi-roam/v1";
+import {
+	arr,
+	bool,
+	checkValue,
+	type Ctx,
+	int,
+	lit,
+	obj,
+	opt,
+	type PersonId,
+	type PiRoamPrincipal,
+	type Static,
+	str,
+	union,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import { fromRoam, refusal, runRoam } from "../../shared/roam.ts";
+import { type BoardId, BoardKind } from "./contract.ts";
 import { dashboardImportLimit, exportDashboard, importDashboard } from "./source/dashboard-import.ts";
-import type { DashboardRecipe } from "./source/dashboard-recipe.ts";
+import { DashboardRecipe } from "./source/dashboard-recipe.ts";
 
 const starter: DashboardRecipe = {
 	version: 1,
@@ -53,6 +73,52 @@ export const dashboardTool = defineTool({
 		} catch {
 			// Parser errors may quote private input.
 			return invalid;
+		}
+	},
+});
+
+// The person is an address, never an assertion of who approved anything. Unlike
+// the local converter above, accepting this tool twice could replace a later draft.
+const id = { min: 1, max: 96, pattern: "^[a-zA-Z0-9_.:-]+$" };
+const Proposal = obj({
+	board: str<BoardId>(id),
+	base: int({ min: 1 }),
+	person: str<PersonId>(id),
+	recipe: DashboardRecipe,
+});
+class Proposer extends Context.Service<Proposer, Ctx<PiRoamPrincipal>>()("regolith.strata/Proposer") {}
+const unavailable = () => refusal("Dashboard proposal not confirmed.");
+const submit = Effect.fnUntraced(function* (input: Static<typeof Proposal>) {
+	const ctx = yield* Proposer;
+	if (ctx.principal?.kind !== "worker" || checkValue(Proposal, input) !== undefined) return yield* unavailable();
+	const { board, base, person, recipe } = input;
+	// Require the portable form, including checks inside the JSON argument template.
+	// Never convert a dashboard export or silently strip extra fields on delivery.
+	yield* Effect.try({ try: () => exportDashboard(recipe), catch: unavailable });
+	const workspace = ctx.principal.session;
+	// Open only through this worker's own session. No lookup at another workspace,
+	// and no fallback through a board's home if this session lacks Edit.
+	const ref = yield* fromRoam(() => ctx.get(BoardKind.contract, { workspace, thing: board }));
+	const editor = withTicks(ref, "edit");
+	if (!editor || editor.state.value.kind !== "live" || editor.manifest.value.revision !== base)
+		return yield* unavailable();
+	yield* fromRoam((call) => editor.proposeDashboard({ base, person, recipe }, call));
+});
+
+export const proposeDashboardTool = defineTool({
+	name: "propose-dashboard",
+	description:
+		"Offer one person an untrusted portable draft on a board in this session (Edit required). Ask before sending or replacing their pending draft. Use the board ID, base = current manifest.revision, recipient person ID and recipe object (parse the json from the offline dashboard tool first). Send only redacted templates and non-secret filters, never endpoints, credentials, bindings, data or approvals. Expires in one hour. Does not save, register or run anything. submitted acknowledges submission only. Delivery, eligibility and acceptance remain unknown. Do not retry.",
+	parameters: Proposal,
+	structuredOutputSchema: obj({ submitted: bool() }),
+	replay: "unsafe",
+	execute: async (input, _api, context) => {
+		try {
+			await chord((ctx) => runRoam(submit(input).pipe(Effect.provideService(Proposer, ctx)), ctx), context);
+			return answered({ submitted: true });
+		} catch {
+			// Keep parser, authorization and transport diagnostics out of the transcript.
+			return answered({ submitted: false });
 		}
 	},
 });

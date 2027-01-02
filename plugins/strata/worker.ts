@@ -28,7 +28,7 @@ import { Definition, Frames, Interval, Key, Mark, Note, Panel, Publication, Supp
 import { preview, validatePublication } from "./planner.ts";
 import { serveDashboardWorker } from "./source/dashboard-worker.ts";
 import { serveMcpWorker } from "./source/mcp-worker.ts";
-import { dashboardTool } from "./worker-dashboard.ts";
+import { dashboardTool, proposeDashboardTool } from "./worker-dashboard.ts";
 import { edited, EditResult, replacing } from "./worker-edits.ts";
 import { Cursor, Discussion, Inspection, PreviewPage, previewPage, untrusted } from "./worker-pages.ts";
 import { asWorker, inspect, publish, Published, readThread, registerExpander } from "./worker-reads.ts";
@@ -51,6 +51,7 @@ export default defineFacet((host, self) => {
 			"Strata: publish boards, preview synthetic signals, freeze and inspect metrics, traces and logs, mark evidence and answer questions. Synthetic or supplied data only.",
 		tools: ({ here }) => [
 			dashboardTool,
+			proposeDashboardTool,
 			defineTool({
 				name: "preflight",
 				description:

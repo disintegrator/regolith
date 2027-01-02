@@ -15,6 +15,7 @@ import { RoamContext, refusal, type RoamError } from "../../../shared/roam.ts";
 import type { BoardId, DashboardPlan, DashboardResult } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { OnceAccess } from "../once.ts";
+import { serveProposals } from "./dashboard-proposals.ts";
 import { McpSession } from "./mcp-server.ts";
 import { dashboardArgs, dashboardWindow } from "./dashboard-args.ts";
 import { serveInbox, unavailable, type Inbox, type Cycle } from "./dashboard-mailbox.ts";
@@ -51,7 +52,7 @@ interface Grant {
 }
 
 // Enforce bounds across the whole board, not per reply. No panel can be omitted or substituted.
-function projected(plan: DashboardPlan, window: DashboardResult["window"], panels: DashboardResult["panels"]) {
+export function projected(plan: DashboardPlan, window: DashboardResult["window"], panels: DashboardResult["panels"]) {
 	const { recipe } = plan;
 	let count = 0,
 		samples = 0;
@@ -82,8 +83,7 @@ function projected(plan: DashboardPlan, window: DashboardResult["window"], panel
 }
 export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effect<number>) {
 	const grants = new Map<string, Grant>();
-	// Serialize registration edits with preparation, including another tab saving an identical recipe.
-	const editing = new Set<string>();
+	const proposals = serveProposals(host, clock);
 	const { boxes, page } = serveInbox(host, () => {
 		for (const g of grants.values()) if (!present(g)) destroy(g);
 	});
@@ -210,21 +210,30 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 	}).pipe(Effect.mapError(unavailable));
 	function exclusive<A, R>(action: Effect.Effect<A, RoamError, R>) {
 		return Effect.gen(function* () {
-			const { board, actor } = yield* OnceAccess;
-			const key = `${board}\0${actor}`;
-			return yield* Effect.acquireUseRelease(
-				Effect.suspend(() => (editing.has(key) ? Effect.fail(unavailable()) : Effect.succeed(editing.add(key)))),
-				() => action,
-				() => Effect.sync(() => editing.delete(key)),
-			);
+			const { board } = yield* OnceAccess;
+			const { person } = yield* DashboardAccess;
+			return yield* proposals.exclusive(board, person, action);
 		}).pipe(Effect.mapError(unavailable));
 	}
-	const save = (input: Registration & { trustReadOnly: boolean }) =>
+	const save = (input: Registration & { trustReadOnly: boolean }, proposal?: string) =>
 		exclusive(
 			Effect.gen(function* () {
 				if (!input.trustReadOnly) return yield* unavailable();
 				const access = yield* DashboardAccess;
+				if (proposal !== undefined && (yield* access.load) !== null) return yield* unavailable();
 				const before = yield* inspect(input);
+				const offered = ({ details, now }: typeof before) =>
+					proposal === undefined ||
+					proposals.matches(
+						details.board,
+						access.person,
+						details.session,
+						details.base,
+						details.home,
+						now,
+						proposal,
+					);
+				if (!offered(before)) return yield* unavailable();
 				yield* resolve(input.binding, before.now);
 				invalidate(before.details.board, access.person);
 				// Once a save commits, complete the recheck or clean up even if the page leaves.
@@ -232,8 +241,9 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 					yield* access.save(input.binding);
 					yield* Effect.gen(function* () {
 						const after = yield* inspect(input);
-						if (!isDeepStrictEqual(before.details, after.details) || before.box !== after.box)
+						if (!offered(after) || !isDeepStrictEqual(before.details, after.details) || before.box !== after.box)
 							return yield* unavailable();
+						proposals.clear(before.details.board, access.person);
 					}).pipe(Effect.onError(() => access.remove.pipe(Effect.ignore)));
 				}).pipe(Effect.provideService(RoamContext, BACKGROUND_CONTEXT), Effect.uninterruptible);
 				return null;
@@ -245,6 +255,7 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 			const access = yield* DashboardAccess;
 			yield* check;
 			invalidate(board, access.person);
+			proposals.clear(board, access.person);
 			return yield* access.remove;
 		}),
 	);
@@ -410,6 +421,10 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 		refresh,
 		pause,
 		revoke,
-		clear: (board: BoardId) => invalidate(board),
+		proposals,
+		clear: (board: BoardId) => {
+			invalidate(board);
+			proposals.clear(board);
+		},
 	};
 }

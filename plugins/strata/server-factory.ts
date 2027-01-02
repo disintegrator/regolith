@@ -8,6 +8,8 @@ import {
 	defineFacet,
 	type PiRoamPrincipal,
 	type Ctx,
+	type PersonId,
+	type SessionId,
 } from "@earendil-works/pi-roam/v1";
 import {
 	callerOf,
@@ -20,6 +22,7 @@ import {
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
 import { McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
+import { ProposalAccess } from "./source/dashboard-proposals.ts";
 import { serveDashboard, DashboardAccess } from "./source/dashboard-server.ts";
 import { DashboardStore, serveDashboardStore } from "./source/dashboard-store.ts";
 import { serveMcp, McpSession, mcpUnavailable, validMcpId } from "./source/mcp-server.ts";
@@ -64,7 +67,7 @@ export function server(
 		const dashboard = serveDashboard(host, clock);
 		serveStore(host, clock, once, pilot);
 		thingServer(host, BoardKind, {
-			accepts: { 1: {}, 2: {}, 3: {}, 4: {} },
+			accepts: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {} },
 			making: async ({ thing: board, input, by }, ctx) => {
 				// The make hook's principal is the server. Only `by` says who supplied the publication.
 				const maker = callerOf(by);
@@ -89,6 +92,60 @@ export function server(
 				const things = self.get(Things, {});
 				const registrations = self.get(DashboardStore, {});
 				const runtime = self.registry(ServerRuntime);
+				function proposalCall<A>(
+					action: Effect.Effect<A, RoamError, ProposalAccess>,
+					ctx: Ctx<PiRoamPrincipal>,
+					target?: PersonId,
+					session: SessionId = sessionOf(workspace),
+				) {
+					const { principal } = ctx;
+					if (
+						target !== undefined
+							? principal?.kind !== "worker" ||
+								principal.session !== session ||
+								workspace !== session ||
+								caller.kind !== "agent" ||
+								caller.session !== session
+							: principal?.kind !== "person" || caller.kind !== "person" || caller.person !== principal.person
+					)
+						return Promise.reject(unavailable().cause);
+					const person = principal?.kind === "person" ? principal.person : target;
+					if (person === undefined) return Promise.reject(unavailable().cause);
+					const sender = fromRoam(async (call) => {
+						if (principal?.kind === "worker") {
+							const current = runtime.value.currentWorker(session);
+							if (current !== undefined && current !== ctx.incarnation) throw unavailable().cause;
+						}
+						const agent = await things.answerOf(
+							{ workspace: session, thing: board, callerKey: callerKeyOf({ kind: "agent", session }) },
+							call,
+						);
+						if (!agent?.ticks.includes("edit")) throw unavailable().cause;
+						const home = await runtime.value.host.root(async (root) => {
+							const place = await root.get(ThingPlace, { thing: board });
+							if (place.state.value.kind !== "live" || !place.workspace.value) throw unavailable().cause;
+							return place.workspace.value;
+						}, call);
+						return { home, revision: await store.revision({ board }, call) };
+					}).pipe(Effect.timeout(2000), Effect.mapError(unavailable));
+					const eligible = fromRoam(async (call) => {
+						const recipient = callerKeyOf({ kind: "person", person });
+						const permissions = await things.answerOf(
+							{ workspace: session, thing: board, callerKey: recipient },
+							call,
+						);
+						if (!permissions?.ticks.includes("edit") || !permissions.ticks.includes("previewOnce")) return false;
+						const send = await runtime.value.host.root(async (root) => {
+							const { answer } = await root.get(SessionAccess, { session, callerKey: recipient });
+							return (await until(answer, (x) => x !== undefined, call))?.ticks.includes("send");
+						}, call);
+						return !!send && (await registrations.load({ board, person }, call)) === null;
+					}).pipe(Effect.timeout(2000), Effect.mapError(unavailable));
+					return runRoam(
+						Effect.provideService(action, ProposalAccess, { session, board, person, sender, eligible }),
+						ctx,
+					);
+				}
 				function privateCall<A>(
 					action: Effect.Effect<A, RoamError, OnceAccess | McpSession | DashboardAccess>,
 					ctx: Ctx<PiRoamPrincipal>,
@@ -194,6 +251,34 @@ export function server(
 					);
 				}
 				return {
+					proposeDashboard: (input, ctx) => proposalCall(dashboard.proposals.propose(input), ctx, input.person),
+					dashboardProposalSession: async (_, ctx) => {
+						if (
+							ctx.principal?.kind !== "person" ||
+							caller.kind !== "person" ||
+							ctx.principal.person !== caller.person
+						)
+							return null;
+						const session = dashboard.proposals.candidate(board, caller.person, workspace);
+						if (!session) return null;
+						return proposalCall(
+							Effect.gen(function* () {
+								const access = yield* ProposalAccess;
+								const current = yield* fromRoam((call) =>
+									things.answerOf({ workspace, thing: board, callerKey: callerKeyOf(caller) }, call),
+								);
+								if (!current?.ticks.includes("previewOnce") || !current.ticks.includes("edit")) return null;
+								const proposal = yield* dashboard.proposals.read;
+								return proposal?.home === workspace ? access.session : null;
+							}).pipe(Effect.orElseSucceed(() => null)),
+							ctx,
+							undefined,
+							session,
+						);
+					},
+					dashboardProposal: (_, ctx) => proposalCall(dashboard.proposals.read, ctx),
+					dismissDashboardProposal: ({ id }, ctx) => proposalCall(dashboard.proposals.dismiss(id), ctx),
+					registerDashboardProposal: (input, ctx) => privateCall(dashboard.save(input, input.id), ctx),
 					dashboardSources: (_, ctx) => privateCall(dashboard.sources, ctx),
 					dashboardTools: ({ source }, ctx) => privateCall(dashboard.tools(source), ctx),
 					loadDashboard: (_, ctx) => privateCall(dashboard.load, ctx),

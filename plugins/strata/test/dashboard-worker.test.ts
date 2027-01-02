@@ -18,6 +18,7 @@ import { McpServerKind, type McpServerId } from "@earendil-works/pi-roam/v1/mcp"
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	builtInPlugin,
+	ids,
 	owner,
 	person,
 	type PagePerson,
@@ -34,7 +35,18 @@ import { BoardKind, type BoardId, type DashboardResult } from "../contract.ts";
 import { DashboardChannel } from "../source/dashboard-channel.ts";
 import type { DashboardBinding, DashboardRecipe } from "../source/dashboard-recipe.ts";
 import { tool as metricTool } from "./mcp-fixture.ts";
-import { endpoint, recipe, groupedQuery, groupedReply } from "./dashboard-worker-fixture.ts";
+import { jsEngine } from "../engine-core.ts";
+import { channels, columns, path, plotCursor, scale } from "../plot.ts";
+import {
+	endpoint,
+	recipe,
+	groupedQuery,
+	groupedReply,
+	largeRecipe,
+	largeReply,
+	scope,
+	widths,
+} from "./dashboard-worker-fixture.ts";
 
 const repository = await pluginRepository("strata");
 const clock = join(repository, "clock");
@@ -248,6 +260,266 @@ it("requires separate private registration and exact approval, without an operat
 	assert.deepEqual([left.calls, right.calls], [[], []]);
 });
 
+// Proposals cross the actual worker/page boundary. The tool wrapper is tested separately.
+function onWorker<A>(run: (ref: Board, ctx: Context) => Promise<A>, sender = worker) {
+	return sender.host.root(
+		async (ctx) => run(await ctx.get(BoardKind.contract, { thing: board, workspace: worker.workspace }), ctx),
+		context,
+	);
+}
+function offer(draft: DashboardRecipe = recipe, base = 1) {
+	return onWorker((ref, ctx) => ref.proposeDashboard!({ person: ann.person, base, recipe: draft }, ctx));
+}
+
+it("delivers a private worker proposal but requires separate registration and approval before both reads", async () => {
+	await onBoard(async (ref, ctx) => {
+		const initial = ref.manifest!.value;
+		assert.equal(await ref.dashboardProposal!({}, ctx), null);
+		assert.equal(await offer(), null);
+		const proposal = await ref.dashboardProposal!({}, ctx);
+		assert.ok(proposal);
+		assert.partialDeepStrictEqual(proposal, {
+			board,
+			base: 1,
+			session: worker.session,
+			recipe,
+			expiresAt: start + 3_600_000,
+		});
+		assert.equal(await ref.loadDashboard!({}, ctx), null);
+		await onBoard(async (peer, call) => {
+			assert.equal(await peer.dashboardProposal!({}, call), null);
+			assert.equal(await peer.loadDashboard!({}, call), null);
+			await peer.dismissDashboardProposal!({ id: proposal.id }, call);
+			assert.deepEqual(peer.manifest!.value, initial);
+		}, other);
+		assert.deepEqual(await ref.dashboardProposal!({}, ctx), proposal);
+		const binding = await discover(ref, ctx, proposal.recipe);
+		await assert.rejects(ref.prepareDashboard!({ base: 1, binding }, ctx));
+		await assert.rejects(ref.refreshDashboard!({ id: proposal.id }, ctx));
+		const accept = { id: proposal.id, base: 1, binding, trustReadOnly: true };
+		await assert.rejects(ref.registerDashboardProposal!({ ...accept, trustReadOnly: false }, ctx));
+		await onBoard(async (peer, call) => {
+			await assert.rejects(peer.registerDashboardProposal!(accept, call));
+			assert.equal(await peer.loadDashboard!({}, call), null);
+		}, other);
+		assert.equal(await ref.loadDashboard!({}, ctx), null);
+		await ref.registerDashboardProposal!(accept, ctx);
+		assert.equal(await ref.dashboardProposal!({}, ctx), null);
+		assert.deepEqual(await ref.loadDashboard!({}, ctx), binding);
+		await assert.rejects(ref.registerDashboardProposal!(accept, ctx));
+		const plan = await ref.prepareDashboard!({ base: 1, binding }, ctx);
+		const grant = await ref.approveDashboard!({ plan }, ctx);
+		assert.deepEqual([left.calls, right.calls], [[], []]);
+		checkCycle(await ref.refreshDashboard!(grant, ctx), start, 0);
+		assert.deepEqual(order, ["left", "right"]);
+		await ref.revokeDashboard!(grant, ctx);
+		assert.deepEqual(ref.manifest!.value, initial);
+	});
+	assert.equal(worker.sections().size, 0);
+});
+
+it("uses the session hold for an inherited board while the same page also holds its home", async () => {
+	// The harness session is directly under Pi. Put the board on that parent, not in the session.
+	const home = (await thingsStore(server.host, context)).pi;
+	const editor = await owner(server, context);
+	const client = await server.client(editor, context);
+	board = await server.host.root(
+		async (ctx) =>
+			(
+				await makeThing(
+					await ctx.get(Things, {}),
+					BoardKind,
+					{
+						workspace: home,
+						by: { kind: "person", person: editor.person },
+						name: "Inherited trial",
+						input: {},
+					},
+					ctx,
+				)
+			).thing,
+		context,
+	);
+	// Inherited boards are not editable by a worker without the explicit session grant.
+	await role(board, true, "editor");
+	await client.root(async (ctx) => {
+		const parent = await ctx.get(BoardKind.contract, { workspace: home, thing: board });
+		const initial = parent.manifest!.value;
+		assert.equal(await parent.dashboardProposalSession!({}, ctx), null);
+		await onWorker((ref, call) => ref.proposeDashboard!({ base: 1, person: editor.person, recipe }, call));
+		assert.equal(await parent.dashboardProposalSession!({}, ctx), worker.session);
+		assert.equal(await parent.dashboardProposal!({}, ctx), null);
+		assert.deepEqual(await parent.dashboardSources!({}, ctx), []);
+		const inherited = await ctx.get(BoardKind.contract, { workspace: worker.workspace, thing: board });
+		const proposal = await inherited.dashboardProposal!({}, ctx);
+		assert.ok(proposal);
+		assert.equal(proposal.home, home);
+		assert.equal(proposal.session, worker.session);
+		const binding = await discover(inherited, ctx, proposal.recipe);
+		const tab = await server.client(editor, context);
+		await tab.root(async (call) => {
+			const watcher = await call.get(BoardKind.contract, { workspace: home, thing: board });
+			const poll = async () => {
+				for (let i = 0; i < 4; i++) {
+					const target = await watcher.dashboardProposalSession!({}, call);
+					assert.ok(target === worker.session || target === null);
+				}
+			};
+			await Promise.all([
+				inherited.registerDashboardProposal!({ id: proposal.id, base: 1, binding, trustReadOnly: true }, ctx),
+				poll(),
+			]);
+		}, context);
+		assert.equal(await parent.dashboardProposalSession!({}, ctx), null);
+		assert.deepEqual(await inherited.loadDashboard!({}, ctx), binding);
+		const plan = await inherited.prepareDashboard!({ base: 1, binding }, ctx);
+		assert.equal(plan.home, home);
+		const grant = await inherited.approveDashboard!({ plan }, ctx);
+		await assert.rejects(parent.refreshDashboard!(grant, ctx));
+		assert.deepEqual([left.calls, right.calls], [[], []]);
+		checkCycle(await inherited.refreshDashboard!(grant, ctx), start, 0);
+		await inherited.revokeDashboard!(grant, ctx);
+		assert.deepEqual(parent.manifest!.value, initial);
+	}, context);
+	assert.deepEqual(order, ["left", "right"]);
+});
+
+it("never overwrites a registration saved by another tab during proposal review", async () => {
+	await onBoard(async (ref, ctx) => {
+		await offer();
+		const proposal = await ref.dashboardProposal!({}, ctx);
+		assert.ok(proposal);
+		const binding = await discover(ref, ctx);
+		const saved = { ...binding, recipe: { ...recipe, title: "Other tab's private setup" } };
+		await onBoard(
+			async (tab, call) => {
+				await tab.saveDashboard!({ base: 1, binding: saved, trustReadOnly: true }, call);
+			},
+			await server.client(ann, context),
+		);
+		const accept = { id: proposal.id, base: 1, binding, trustReadOnly: true };
+		await assert.rejects(ref.registerDashboardProposal!(accept, ctx));
+		assert.equal(await ref.dashboardProposal!({}, ctx), null);
+		assert.equal(await offer(), null);
+		assert.equal(await ref.dashboardProposal!({}, ctx), null);
+		assert.deepEqual(await ref.loadDashboard!({}, ctx), saved);
+		await ref.removeDashboard!({}, ctx);
+		assert.equal(await ref.dashboardProposal!({}, ctx), null);
+		await assert.rejects(ref.registerDashboardProposal!(accept, ctx));
+	});
+	assert.deepEqual([left.calls, right.calls], [[], []]);
+});
+
+it("replaces only the pending offer, ignores stale dismissal and expires the replacement", async () => {
+	await onBoard(async (ref, ctx) => {
+		const pending = () => ref.dashboardProposal!({}, ctx);
+		await offer();
+		const old = await pending();
+		assert.ok(old);
+		await offer({ ...recipe, title: "Replacement" });
+		const latest = await pending();
+		assert.ok(latest);
+		assert.notEqual(latest.id, old.id);
+		assert.equal(latest.recipe.title, "Replacement");
+		const binding = await discover(ref, ctx);
+		const accept = (id: string) => ref.registerDashboardProposal!({ id, base: 1, binding, trustReadOnly: true }, ctx);
+		await assert.rejects(accept(old.id));
+		await ref.dismissDashboardProposal!({ id: old.id }, ctx);
+		await setTime(latest.expiresAt - 1);
+		assert.deepEqual(await pending(), latest);
+		await setTime(latest.expiresAt);
+		await assert.rejects(accept(latest.id));
+		assert.equal(await pending(), null);
+		await offer();
+		const next = await pending();
+		assert.ok(next);
+		await ref.dismissDashboardProposal!({ id: next.id }, ctx);
+		await ref.dismissDashboardProposal!({ id: next.id }, ctx);
+		assert.equal(await pending(), null);
+		await assert.rejects(accept(next.id));
+		assert.equal(await ref.loadDashboard!({}, ctx), null);
+	});
+	assert.deepEqual([left.calls, right.calls], [[], []]);
+});
+
+it("refuses page-authored, malformed and stale proposals and drops offers on board revision", async () => {
+	await onBoard(async (ref, ctx) => {
+		const pending = () => ref.dashboardProposal!({}, ctx);
+		assert.ok(ref.proposeDashboard);
+		await assert.rejects(ref.proposeDashboard({ person: ann.person, base: 1, recipe }, ctx));
+		await assert.rejects(offer({ ...recipe, panels: [recipe.panels[0]!, recipe.panels[0]!] }));
+		await assert.rejects(offer(recipe, 2));
+		assert.equal(await pending(), null);
+		await offer();
+		assert.ok(await pending());
+		assert.ok((await ref.revise!({ base: 1, definition: ref.manifest!.value.definition }, ctx)).applied);
+		assert.equal(await pending(), null);
+		await assert.rejects(offer());
+	});
+	assert.deepEqual([left.calls, right.calls], [[], []]);
+});
+
+it("rejects another session's proposal even when that agent can edit this board", async () => {
+	const another = await testHarness(server, { plugins: [] }, context);
+	try {
+		const by = { kind: "manual" } as const;
+		const party = { kind: "agent", session: another.session } as const;
+		const store = await thingsStore(server.host, context);
+		await store.setRole(
+			{ workspace: worker.workspace, thing: board, party, role: "editor", source: by, by },
+			context,
+		);
+		await onWorker(async (ref, ctx) => {
+			assert.ok(ref.proposeDashboard);
+			await assert.rejects(ref.proposeDashboard({ person: ann.person, base: 1, recipe }, ctx));
+		}, another);
+		await onBoard(async (ref, ctx) => assert.equal(await ref.dashboardProposal!({}, ctx), null));
+	} finally {
+		await another.close(context);
+	}
+	assert.deepEqual([left.calls, right.calls], [[], []]);
+});
+
+it("requires board edit for the sending worker and the addressed person", async () => {
+	await onWorker(async (ref, ctx) => {
+		assert.equal(await ref.proposeDashboard!({ base: 1, person: ids.person("absent"), recipe }, ctx), null);
+	});
+	await role(board, false, "viewer");
+	assert.equal(await offer(), null);
+	await role(board, false, "editor");
+	await onBoard(async (ref, ctx) => assert.equal(await ref.dashboardProposal!({}, ctx), null));
+	await role(board, true, "viewer");
+	await onWorker(async (ref, ctx) => {
+		await until(ref.state, () => !ref.proposeDashboard, within("worker loses board edit", ctx));
+	});
+	assert.deepEqual([left.calls, right.calls], [[], []]);
+});
+
+it("withdraws the pending offer on loss of session Send despite retained board and source permissions", async () => {
+	for (const thing of [board, first, second]) await role(thing, false, "editor");
+	await onBoard(async (ref, ctx) => {
+		const binding = await discover(ref, ctx);
+		await offer();
+		const proposal = await ref.dashboardProposal!({}, ctx);
+		assert.ok(proposal);
+		const accept = () =>
+			ref.registerDashboardProposal!({ id: proposal.id, base: 1, binding, trustReadOnly: true }, ctx);
+		try {
+			await role(undefined, false, "viewer");
+			assert.ok(ref.revise);
+			assert.equal(await ref.dashboardProposal!({}, ctx), null);
+			await assert.rejects(accept());
+			assert.equal(await offer(), null);
+		} finally {
+			await role(undefined, false, "editor");
+		}
+		assert.equal(await ref.dashboardProposal!({}, ctx), null);
+		await assert.rejects(accept());
+		assert.equal(await ref.loadDashboard!({}, ctx), null);
+	});
+	assert.deepEqual([left.calls, right.calls], [[], []]);
+});
+
 it("preflights the second panel’s arguments before sending the first call", async () => {
 	await onBoard(async (ref, ctx) => {
 		const binding = await discover(ref, ctx);
@@ -436,14 +708,14 @@ for (const [failure, key] of [
 		}
 	});
 }
-async function role(thing: ThingId, agent: boolean, level: "editor" | "viewer" | "none") {
+async function role(thing: ThingId | undefined, agent: boolean, level: "editor" | "viewer" | "none") {
 	const by = { kind: "manual" } as const;
 	const party = agent
 		? ({ kind: "agent", session: worker.session } as const)
 		: ({ kind: "person", person: ann.person } as const);
 	await (
 		await thingsStore(server.host, context)
-	).setRole({ thing, workspace: worker.workspace, party, role: level, source: by, by }, context);
+	).setRole({ ...(thing && { thing }), workspace: worker.workspace, party, role: level, source: by, by }, context);
 }
 for (const cause of ["revoke", "cancel", "pause", "worker use", "person configure", "person edit"] as const) {
 	it(`withdraws the complete cycle on ${cause}, including loss of access to the other server`, async () => {
@@ -503,6 +775,57 @@ for (const cause of ["revoke", "cancel", "pause", "worker use", "person configur
 		}
 	});
 }
+
+it("delivers seven grouped panels over the worker and page links and plots all 260 streams", async () => {
+	await page.root(async (call) => {
+		const mcp = await call.get(McpServerKind.contract, { workspace: worker.workspace, thing: second });
+		const { tool, reply } = right.behavior;
+		const from = start - 30 * 60_000;
+		try {
+			right.behavior.tool = metricTool;
+			right.behavior.reply = async () => largeReply(from, right.calls.length - 1);
+			await mcp.reconnect!(call);
+			await onBoard(async (ref, ctx) => {
+				const binding = await discover(ref, ctx, largeRecipe);
+				const plan = await register(ref, ctx, {
+					...binding,
+					bindings: binding.bindings.filter(({ alias }) => alias === right.alias),
+				});
+				const grant = await ref.approveDashboard!({ plan }, ctx);
+				const { panels, window } = await ref.refreshDashboard!(grant, ctx);
+				assert.equal(left.calls.length, 0);
+				assert.equal(right.calls.length, widths.length);
+				assert.deepEqual(window, { from, to: start });
+				assert.deepEqual(
+					panels.map((panel) => panel.series.length),
+					widths,
+				);
+				// Follow Trend's channel selection, shared numeric buffers and SVG path projection.
+				const { buffers } = plotCursor();
+				for (const [index, panel] of panels.entries()) {
+					assert.equal(panel.id, largeRecipe.panels[index]!.id);
+					const lines = channels(panel.series).map((s) => columns(s, jsEngine, window, buffers));
+					assert.equal(lines.length, widths[index]);
+					const domain = scale(lines);
+					for (const [n, line] of lines.entries()) {
+						assert.equal(line.series.label, scope(n));
+						assert.equal(line.end - line.start, 30);
+						for (let i = 0; i < 30; i++) {
+							assert.equal(line.times[i], from + i * 60_000);
+							assert.equal(line.values[i], i === 1 ? NaN : index * 10000 + n * 100 + i);
+						}
+						assert.match(path(jsEngine, line, 480, window, domain, false), /^M.+M/);
+					}
+				}
+				await ref.revokeDashboard!(grant, ctx);
+			});
+		} finally {
+			right.behavior.tool = tool;
+			right.behavior.reply = reply;
+			await mcp.reconnect!(call);
+		}
+	}, context);
+});
 
 it("combines grouped JSON and Datadog panels in order on one approved minute grid", async () => {
 	await page.root(async (call) => {

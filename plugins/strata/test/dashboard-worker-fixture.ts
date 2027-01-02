@@ -72,6 +72,38 @@ export function groupedReply(from: number) {
 		point_count: 3,
 		values: index === 0 ? "3,null,0" : "0,7,1",
 	}));
+	return groupedEnvelope(rows);
+}
+
+// 260 lines, 7,800 samples. Each individual call fits one panel; only the worker's projection is large.
+export const widths = [13, 38, 40, 41, 42, 43, 43];
+export const largeRecipe: DashboardRecipe = {
+	...recipe,
+	refresh: 0,
+	minutes: 30,
+	panels: widths.map((_, i) => ({
+		...recipe.panels[1]!,
+		id: `panel-${i}`,
+		title: `Panel ${i}`,
+		group: i < 3 ? "First" : "Second",
+		query: { kind: "datadog", query: groupedQuery.replace("synthetic", `synthetic.${i}`) },
+	})),
+};
+export const scope = (line: number) => `site:${"x".repeat(100)}-${line}`;
+export function largeReply(from: number, panel: number) {
+	return groupedEnvelope(
+		Array.from({ length: widths[panel]! }, (_, line) => ({
+			expression: `sum:synthetic.${panel}{place:demo} by {site}.weighted()`,
+			scope: scope(line),
+			start_time: new Date(from).toISOString(),
+			interval_ms: 60_000,
+			point_count: 30,
+			values: Array.from({ length: 30 }, (_, i) => (i === 1 ? "null" : panel * 10000 + line * 100 + i)).join(","),
+		})),
+	);
+}
+
+function groupedEnvelope(rows: unknown[]) {
 	const envelope = response();
 	const block = envelope.content[0]!;
 	block.text = block.text.replace(
