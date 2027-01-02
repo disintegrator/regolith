@@ -98,3 +98,85 @@ test "gap between extrema" {
     assert out[0] == 0 && out[1] == 1 && out[2] == 3 && out[3] == 4
     assert out[4] == -1 && out[5] == 6
 }
+
+/// The caller passes only the visible slice of a resident column. Keep the
+/// first occurrence of each extremum, including ties between signed zeros.
+@export("summary")
+pub fn summary(values: [f64], mut out: [f64]) -> u32 {
+    if out.len() != 3 { return 0 }
+    let first = std.f64.NAN
+    let low = std.f64.NAN
+    let high = std.f64.NAN
+    let count: u32 = 0
+    for value in values {
+        if !value.is_finite() { continue }
+        if count == 0 {
+            first = value
+            low = value
+            high = value
+        } else {
+            if value < low { low = value }
+            if value > high { high = value }
+        }
+        count += 1
+    }
+    out[0] = first
+    out[1] = low
+    out[2] = high
+    count
+}
+
+test "visible window summary ignores gaps and clears previous values" {
+    let values: Vec<f64> = [std.f64.NAN, 2.5, 8.0, std.f64.NAN, -3.0, 4.0]
+    let out: Vec<f64> = Vec.filled(3, 0.0)
+    assert summary(values, mut out) == 4
+    assert out[0] == 2.5 && out[1] == -3.0 && out[2] == 8.0
+    let gaps: Vec<f64> = [std.f64.NAN]
+    assert summary(gaps, mut out) == 0
+    assert out[0].is_nan() && out[1].is_nan() && out[2].is_nan()
+}
+
+fn safe(value: f64) -> bool {
+    value >= -9007199254740991.0 && value <= 9007199254740991.0
+}
+
+/// One stage of a left fold over aligned columns. The host alternates two
+/// distinct output slices so even a sixteen-column sum needs no packed copy.
+/// An unsafe intermediate stays a gap regardless of later cancellation.
+@export("combine")
+pub fn combine(a: [f64], b: [f64], op: u32, mut out: [f64]) -> u32 {
+    if op > 3 || a.len() != b.len() || a.len() != out.len() { return 0 }
+    for i in 0..out.len() {
+        let x = a[i]
+        let y = b[i]
+        let value = std.f64.NAN
+        if safe(x) && safe(y) {
+            if op == 0 { value = x + y }
+            else if op == 1 { value = x - y }
+            else if y != 0.0 {
+                value = x / y
+                if op == 3 { value *= 100.0 }
+            }
+        }
+        out[i] = if safe(value) { value } else { std.f64.NAN }
+    }
+    out.len().to_u32()
+}
+
+test "aligned arithmetic preserves gaps, denominator checks and percent order" {
+    let a: Vec<f64> = [1.0, 2.0, std.f64.NAN, 9007199254740991.0, -4.0]
+    let b: Vec<f64> = [3.0, -0.0, 2.0, 1.0, std.f64.NAN]
+    let out: Vec<f64> = Vec.filled(5, 0.0)
+    assert combine(a, b, 0, mut out) == 5
+    assert out[0] == 4.0 && out[1] == 2.0 && out[2].is_nan() && out[3].is_nan() && out[4].is_nan()
+    let next: Vec<f64> = Vec.filled(5, 0.0)
+    assert combine(out, b, 1, mut next) == 5
+    assert next[0] == 1.0 && next[3].is_nan()
+    assert combine(a, b, 2, mut out) == 5
+    assert out[0] == 1.0 / 3.0 && out[1].is_nan() && out[3] == 9007199254740991.0
+    assert combine(a, b, 3, mut out) == 5
+    assert out[0] == (1.0 / 3.0) * 100.0 && out[1].is_nan() && out[3].is_nan()
+    assert combine(a, b, 4, mut out) == 0
+    let small: Vec<f64> = [1.0]
+    assert combine(a, small, 0, mut out) == 0
+}

@@ -1,6 +1,30 @@
+export interface Summary {
+	first: number | undefined;
+	min: number | undefined;
+	max: number | undefined;
+}
+export type Operation = "sum" | "difference" | "ratio" | "percent";
+/** Optional instrumentation for parity checks; counters are shared by the instance's views. */
+export interface EngineStats {
+	copies: number;
+	hits: number;
+	overflows: number;
+	fallbacks: number;
+}
+
 /** Sorted finite epoch milliseconds, [from, to). All answers refer to the original columns. */
 export interface Engine {
 	readonly kind: "blood" | "js";
+	/** New dataset view. Inputs (including reused outputs) must be immutable until reset or disposal. */
+	resident?(): Engine;
+	/** Forget the current dataset before mutating any of its columns. */
+	reset?(): void;
+	/** Forget the dataset and permanently switch this view, not its parent, to JS. */
+	dispose?(): void;
+	/** First finite value and finite bounds of the index slice [start,end). */
+	summary?(values: Float64Array, start: number, end: number): Summary;
+	/** Aligned columns (2–16 for sum, 2 otherwise). Missing/unsafe inputs and intermediates produce NaN. */
+	combine?(op: Operation, inputs: readonly Float64Array[]): Float64Array;
 	/** First/min/max/last per pixel, in source order. -1 separates runs interrupted by missing (NaN) samples. */
 	extrema(times: Float64Array, values: Float64Array, from: number, to: number, width: number): Int32Array;
 	/** Earlier on ties; -1 if empty. */
@@ -25,7 +49,65 @@ function checkPair(a: Float64Array, b: Float64Array): void {
 	if (a.length !== b.length) throw new RangeError("Strata: mismatched column lengths");
 }
 
-export const jsEngine: Engine = {
+function checkSlice(values: Float64Array, start: number, end: number) {
+	if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end || end > values.length)
+		throw new RangeError("Strata: invalid column slice");
+}
+function summary(values: Float64Array, start: number, end: number): Summary {
+	checkSlice(values, start, end);
+	let first: number | undefined;
+	let min = Infinity;
+	let max = -Infinity;
+	for (let i = start; i < end; i++) {
+		const v = values[i];
+		if (!Number.isFinite(v)) continue;
+		first ??= v;
+		if (v < min) min = v;
+		if (v > max) max = v;
+	}
+	return { first, min: first === undefined ? undefined : min, max: first === undefined ? undefined : max };
+}
+const codes = { sum: 0, difference: 1, ratio: 2, percent: 3 };
+function checkInputs(op: Operation, inputs: readonly Float64Array[]) {
+	if (!Object.hasOwn(codes, op) || inputs.length < 2 || inputs.length > 16 || (op !== "sum" && inputs.length !== 2))
+		throw new RangeError("Strata: invalid operation or arity");
+	for (let i = 1; i < inputs.length; i++) checkPair(inputs[0], inputs[i]);
+	return inputs[0].length;
+}
+const safe = (value: number) => Math.abs(value) <= Number.MAX_SAFE_INTEGER;
+function combine(op: Operation, inputs: readonly Float64Array[]) {
+	const out = new Float64Array(checkInputs(op, inputs));
+	for (let row = 0; row < out.length; row++) {
+		let v = inputs[0][row];
+		for (let i = 1; i < inputs.length; i++) {
+			const b = inputs[i][row];
+			if (!safe(v) || !safe(b)) {
+				v = NaN;
+				break;
+			}
+			switch (op) {
+				case "sum":
+					v += b;
+					break;
+				case "difference":
+					v -= b;
+					break;
+				case "ratio":
+					v /= b;
+					break;
+				case "percent":
+					v = (v / b) * 100;
+					break;
+			}
+		}
+		out[row] = safe(v) ? v : NaN;
+	}
+	return out;
+}
+
+export const jsEngine: Engine & { summary: typeof summary; combine: typeof combine } = {
+	summary,
+	combine,
 	kind: "js",
 	nearest(times, time) {
 		const i = bound(times, time);
@@ -87,6 +169,8 @@ interface Kernels extends WebAssembly.Exports {
 	__wasm_call_ctors(): void;
 	blood_alloc(bytes: number, alignment: number): number;
 	blood_free(ptr: number, bytes: number): void;
+	summary(ptr: number, n: number, out: number, count: number): number;
+	combine(a: number, n: number, b: number, m: number, op: number, out: number, count: number): number;
 	bound(ptr: number, length: number, target: number): number;
 	nearest(ptr: number, length: number, target: number): number;
 	intervals(a: number, n: number, b: number, m: number, from: number, to: number, out: number, count: number): number;
@@ -103,106 +187,202 @@ interface Kernels extends WebAssembly.Exports {
 	): number;
 }
 
-// One reusable block with two f64 inputs and one i32 output. No kernel allocates,
-// yields, or calls back into JS. Copy results before the next call can reuse the block.
+// Inputs are byte-addressed, not retained views: either allocation can grow
+// memory, detaching every previous view of the Wasm heap. Calls are synchronous
+// and the kernels neither allocate nor call back into JS.
 export const maxBloodRows = 65_536;
+const arenaElements = 2 * maxBloodRows;
 
-function scratch(wasm: Kernels, capacity: number) {
-	const bytes = capacity * 20;
-	const a = wasm.blood_alloc(bytes, 16) >>> 0;
-	if (a === 0) throw new RangeError("Strata: Wasm allocation failed");
-	const b = a + capacity * 8;
-	const out = b + capacity * 8;
-	// Allocating can grow memory and detach all previous views.
-	const buffer = wasm.memory.buffer;
-	const result = new Int32Array(buffer, out, capacity);
-	return {
-		capacity,
-		a,
-		b,
-		out,
-		first: new Float64Array(buffer, a, capacity),
-		second: new Float64Array(buffer, b, capacity),
-		read(count: number) {
-			return result.slice(0, count);
-		},
-		free() {
-			wasm.blood_free(a, bytes);
-		},
-	};
-}
-
-export async function bloodEngine(bytes: ArrayBuffer): Promise<Engine> {
+export async function bloodEngine(bytes: ArrayBuffer, stats?: EngineStats): Promise<Engine> {
 	const { instance } = await WebAssembly.instantiate(bytes);
 	const wasm = instance.exports as Kernels;
 	wasm.__wasm_call_ctors();
-	let block = scratch(wasm, 256);
 	let failed = false;
-
-	function run<T>(
-		first: Float64Array,
-		second: Float64Array | undefined,
-		kernel: (s: typeof block, n: number) => T,
-		fallback: () => T,
-	): T {
-		if (second) checkPair(first, second);
-		const n = first.length;
-		if (failed || n > maxBloodRows) return fallback();
-		try {
-			if (n > block.capacity) {
-				block.free();
-				block = scratch(wasm, 2 ** Math.ceil(Math.log2(n)));
+	function alloc(size: number) {
+		const ptr = wasm.blood_alloc(size, 16) >>> 0;
+		if (!ptr) throw new RangeError("Strata: Wasm allocation failed");
+		return ptr;
+	}
+	// One shared scratch block: two f64 inputs, one f64 or i32 output.
+	// Multi-column sums alternate the first and last slots; never alias a kernel input.
+	let capacity = 256;
+	let scratch = alloc(capacity * 24);
+	let heap = new Float64Array(wasm.memory.buffer);
+	// One lazy arena per instance. A different resident view starts a new
+	// dataset. Baseline calls only touch scratch and never evict the arena.
+	let owner: symbol | undefined;
+	let arena = 0;
+	let used = 0;
+	let columns = new WeakMap<Float64Array, number>();
+	function clear() {
+		// Even after a trap we can wipe our live allocations from JS without
+		// re-entering Wasm. A partial result may extend past the last committed offset.
+		const current = new Float64Array(wasm.memory.buffer);
+		if (arena) current.fill(0, arena / 8, arena / 8 + (failed ? arenaElements : used));
+		if (scratch) current.fill(0, scratch / 8, scratch / 8 + capacity * 3);
+		owner = undefined;
+		columns = new WeakMap();
+		used = 0;
+	}
+	function prepare(n: number, dataset: symbol | undefined) {
+		if (dataset && dataset !== owner) {
+			if (owner) clear();
+			if (!arena) arena = alloc(arenaElements * 8);
+			owner = dataset;
+		}
+		if (n > capacity) {
+			new Float64Array(wasm.memory.buffer, scratch, capacity * 3).fill(0);
+			wasm.blood_free(scratch, capacity * 24);
+			scratch = 0;
+			capacity = 2 ** Math.ceil(Math.log2(n));
+			scratch = alloc(capacity * 24);
+		}
+		if (heap.buffer !== wasm.memory.buffer) heap = new Float64Array(wasm.memory.buffer);
+	}
+	function view(dataset?: symbol): Engine {
+		let disposed = false;
+		function reset() {
+			if (dataset && owner === dataset) clear();
+		}
+		function input(column: Float64Array, slot: number) {
+			let ptr = scratch + slot * capacity * 8;
+			if (dataset && column.length) {
+				const saved = columns.get(column);
+				if (saved !== undefined) {
+					if (stats) stats.hits++;
+					return saved;
+				}
+				if (used + column.length <= arenaElements) {
+					ptr = arena + used * 8;
+					used += column.length;
+					columns.set(column, ptr);
+				} else if (stats) stats.overflows++;
 			}
-			block.first.set(first);
-			if (second) block.second.set(second);
-			return kernel(block, n);
-		} catch {
-			// Blood forbids re-entry after a trap. Never reuse that instance.
-			failed = true;
+			heap.set(column, ptr / 8);
+			if (stats) stats.copies++;
+			return ptr;
+		}
+		function run<T>(n: number, kernel: () => T, fallback: () => T, available = true): T {
+			if (!failed && !disposed && n <= maxBloodRows && available) {
+				try {
+					prepare(n, dataset);
+					return kernel();
+				} catch {
+					// A trap poisons the entire instance, including all sibling views.
+					failed = true;
+					clear();
+				}
+			}
+			if (stats) stats.fallbacks++;
 			return fallback();
 		}
+		function read(out: number, count: number, n: number) {
+			if (count < 0 || count > n) throw new RangeError("Strata: invalid kernel result");
+			return new Int32Array(wasm.memory.buffer, out, count).slice();
+		}
+		return {
+			get kind() {
+				return failed || disposed ? "js" : "blood";
+			},
+			...(dataset
+				? {
+						reset,
+						dispose() {
+							reset();
+							disposed = true;
+						},
+					}
+				: { resident: () => view(Symbol()) }),
+			nearest(times, time) {
+				const n = times.length;
+				return run(
+					n,
+					() => wasm.nearest(input(times, 0), n, time),
+					() => jsEngine.nearest(times, time),
+				);
+			},
+			range(times, from, to) {
+				const n = times.length;
+				return run<[number, number]>(
+					n,
+					() => {
+						const ptr = input(times, 0);
+						const start = wasm.bound(ptr, n, from);
+						return [start, to > from ? wasm.bound(ptr, n, to) : start];
+					},
+					() => jsEngine.range(times, from, to),
+				);
+			},
+			intervals(starts, ends, from, to) {
+				checkPair(starts, ends);
+				if (!(to > from)) return new Int32Array();
+				const n = starts.length;
+				return run(
+					n,
+					() => {
+						const out = scratch + capacity * 16;
+						return read(out, wasm.intervals(input(starts, 0), n, input(ends, 1), n, from, to, out, n), n);
+					},
+					() => jsEngine.intervals(starts, ends, from, to),
+				);
+			},
+			extrema(times, values, from, to, width) {
+				checkPair(times, values);
+				const n = times.length;
+				return run(
+					n,
+					() => {
+						const out = scratch + capacity * 16;
+						return read(out, wasm.extrema(input(times, 0), n, input(values, 1), n, from, to, width, out, n), n);
+					},
+					() => jsEngine.extrema(times, values, from, to, width),
+				);
+			},
+			summary(values, start, end) {
+				checkSlice(values, start, end);
+				return run(
+					values.length,
+					() => {
+						const out = scratch + capacity * 16;
+						const count = wasm.summary(input(values, 0) + start * 8, end - start, out, 3);
+						const i = out / 8;
+						return count
+							? { first: heap[i], min: heap[i + 1], max: heap[i + 2] }
+							: { first: undefined, min: undefined, max: undefined };
+					},
+					() => summary(values, start, end),
+					typeof wasm.summary === "function",
+				);
+			},
+			combine(op, inputs) {
+				const n = checkInputs(op, inputs);
+				return run(
+					n,
+					() => {
+						let left = input(inputs[0], 0);
+						for (let i = 1; i < inputs.length; i++) {
+							const right = input(inputs[i], 1);
+							const keep = dataset && n > 0 && i === inputs.length - 1 && used + n <= arenaElements;
+							const out = keep ? arena + used * 8 : i % 2 === 1 ? scratch + capacity * 16 : scratch;
+							if (wasm.combine(left, n, right, n, codes[op], out, n) !== n)
+								throw new RangeError("Strata: invalid kernel result");
+							left = out;
+							if (keep) {
+								const result = heap.slice(out / 8, out / 8 + n);
+								columns.set(result, out);
+								used += n;
+								return result;
+							}
+						}
+						return heap.slice(left / 8, left / 8 + n);
+					},
+					() => combine(op, inputs),
+					typeof wasm.combine === "function",
+				);
+			},
+		};
 	}
-
-	return {
-		get kind(): Engine["kind"] {
-			return failed ? "js" : "blood";
-		},
-		nearest(times, time) {
-			return run(
-				times,
-				undefined,
-				(s, n) => wasm.nearest(s.a, n, time),
-				() => jsEngine.nearest(times, time),
-			);
-		},
-		range(times, from, to) {
-			return run<[number, number]>(
-				times,
-				undefined,
-				(s, n) => {
-					const start = wasm.bound(s.a, n, from);
-					return [start, to > from ? wasm.bound(s.a, n, to) : start];
-				},
-				() => jsEngine.range(times, from, to),
-			);
-		},
-		intervals(starts, ends, from, to) {
-			return run(
-				starts,
-				ends,
-				(s, n) => (to > from ? s.read(wasm.intervals(s.a, n, s.b, n, from, to, s.out, n)) : new Int32Array()),
-				() => jsEngine.intervals(starts, ends, from, to),
-			);
-		},
-		extrema(times, values, from, to, width) {
-			return run(
-				times,
-				values,
-				(s, n) => s.read(wasm.extrema(s.a, n, s.b, n, from, to, width, s.out, n)),
-				() => jsEngine.extrema(times, values, from, to, width),
-			);
-		},
-	};
+	return view();
 }
 
 /** A missing asset or a browser that disallows WebAssembly must not hide the evidence. */
