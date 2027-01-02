@@ -283,7 +283,7 @@ it("delivers a private worker proposal but requires separate registration and ap
 			base: 1,
 			session: worker.session,
 			recipe,
-			expiresAt: start + 3_600_000,
+			expiresAt: start + 7 * 86_400_000,
 		});
 		assert.equal(await ref.loadDashboard!({}, ctx), null);
 		await onBoard(async (peer, call) => {
@@ -345,8 +345,9 @@ it("uses the session hold for an inherited board while the same page also holds 
 	await client.root(async (ctx) => {
 		const parent = await ctx.get(BoardKind.contract, { workspace: home, thing: board });
 		const initial = parent.manifest!.value;
-		assert.equal(await parent.dashboardProposalSession!({}, ctx), null);
+		assert.equal(await parent.dashboardSession!({}, ctx), null);
 		await onWorker((ref, call) => ref.proposeDashboard!({ base: 1, person: editor.person, recipe }, call));
+		assert.equal(await parent.dashboardSession!({}, ctx), worker.session);
 		assert.equal(await parent.dashboardProposalSession!({}, ctx), worker.session);
 		assert.equal(await parent.dashboardProposal!({}, ctx), null);
 		assert.deepEqual(await parent.dashboardSources!({}, ctx), []);
@@ -361,7 +362,7 @@ it("uses the session hold for an inherited board while the same page also holds 
 			const watcher = await call.get(BoardKind.contract, { workspace: home, thing: board });
 			const poll = async () => {
 				for (let i = 0; i < 4; i++) {
-					const target = await watcher.dashboardProposalSession!({}, call);
+					const target = await watcher.dashboardSession!({}, call);
 					assert.ok(target === worker.session || target === null);
 				}
 			};
@@ -371,7 +372,10 @@ it("uses the session hold for an inherited board while the same page also holds 
 			]);
 		}, context);
 		assert.equal(await parent.dashboardProposalSession!({}, ctx), null);
+		assert.equal(await parent.dashboardSession!({}, ctx), worker.session);
 		assert.deepEqual(await inherited.loadDashboard!({}, ctx), binding);
+		await assert.rejects(parent.setDashboardAuto!({ base: 1, binding, enabled: true }, ctx));
+		assert.equal(await inherited.dashboardAuto!({ base: 1 }, ctx), false);
 		const plan = await inherited.prepareDashboard!({ base: 1, binding }, ctx);
 		assert.equal(plan.home, home);
 		const grant = await inherited.approveDashboard!({ plan }, ctx);
@@ -380,6 +384,12 @@ it("uses the session hold for an inherited board while the same page also holds 
 		checkCycle(await inherited.refreshDashboard!(grant, ctx), start, 0);
 		await inherited.revokeDashboard!(grant, ctx);
 		assert.deepEqual(parent.manifest!.value, initial);
+		await role(board, true, "viewer");
+		assert.equal(await parent.dashboardSession!({}, ctx), null);
+		await role(board, true, "editor");
+		assert.equal(await parent.dashboardSession!({}, ctx), worker.session);
+		await inherited.removeDashboard!({}, ctx);
+		assert.equal(await parent.dashboardSession!({}, ctx), null);
 	}, context);
 	assert.deepEqual(order, ["left", "right"]);
 });
@@ -516,6 +526,143 @@ it("withdraws the pending offer on loss of session Send despite retained board a
 		assert.equal(await ref.dashboardProposal!({}, ctx), null);
 		await assert.rejects(accept());
 		assert.equal(await ref.loadDashboard!({}, ctx), null);
+	});
+	assert.deepEqual([left.calls, right.calls], [[], []]);
+});
+
+it("keeps automatic startup private to a person and binding, and checks opt-in again on activation", async () => {
+	const binding = await onBoard(async (ref, ctx) => {
+		const binding = await discover(ref, ctx);
+		const input = { base: 1, binding, enabled: true };
+		assert.equal(await ref.dashboardAuto!({ base: 1 }, ctx), false);
+		await assert.rejects(ref.setDashboardAuto!(input, ctx));
+		const plan = await register(ref, ctx, binding);
+		await assert.rejects(ref.approveDashboardAuto!({ plan }, ctx));
+		const deadline = AbortSignal.timeout(1000);
+		await assert.rejects(ref.holdDashboard!({ base: 1, automatic: true }, withAbortSignal(deadline, ctx)));
+		assert.ok(!deadline.aborted, "an automatic session hold must fail before lease acquisition without opt-in");
+		await ref.setDashboardAuto!(input, ctx);
+		assert.equal(await ref.dashboardAuto!({ base: 1 }, ctx), true);
+		await onBoard(async (peer, call) => {
+			assert.equal(await peer.dashboardSession!({}, call), null);
+			assert.equal(await peer.dashboardAuto!({ base: 1 }, call), false);
+			await assert.rejects(peer.setDashboardAuto!(input, call));
+			for (const automatic of [true, false]) {
+				const denied = AbortSignal.timeout(1000);
+				await assert.rejects(peer.holdDashboard!({ base: 1, automatic }, withAbortSignal(denied, call)));
+				assert.ok(!denied.aborted, "another person cannot acquire a session lease through this registration");
+			}
+		}, other);
+		return binding;
+	});
+	const tab = await server.client(ann, context);
+	await onBoard(async (ref, ctx) => {
+		const base = 1;
+		const prepare = () => ref.prepareDashboard!({ base, binding }, ctx);
+		assert.equal(await ref.dashboardAuto!({ base }, ctx), true);
+		const plan = await prepare();
+		await onWorker(async (agent, call) => {
+			if (agent.setDashboardAuto)
+				await assert.rejects(agent.setDashboardAuto({ base, binding, enabled: true }, call));
+			if (agent.approveDashboardAuto) await assert.rejects(agent.approveDashboardAuto({ plan }, call));
+		});
+		const grant = await ref.approveDashboardAuto!({ plan }, ctx);
+		await assert.rejects(ref.approveDashboardAuto!({ plan }, ctx));
+		await onBoard(async (peer, call) => {
+			const duplicate = await peer.prepareDashboard!({ base, binding }, call);
+			await assert.rejects(peer.approveDashboardAuto!({ plan: duplicate }, call));
+		});
+		const manual = await ref.approveDashboard!({ plan: await prepare() }, ctx);
+		const pending = await prepare();
+		assert.deepEqual([left.calls, right.calls], [[], []]);
+		checkCycle(await ref.refreshDashboard!(grant, ctx), start, 0);
+		await onBoard((peer, call) => peer.setDashboardAuto!({ base, binding, enabled: false }, call));
+		assert.equal(await ref.dashboardAuto!({ base }, ctx), false);
+		assert.equal(await ref.dashboardCurrent!(grant, ctx), false);
+		await assert.rejects(ref.approveDashboardAuto!({ plan: pending }, ctx));
+		await setTime(start + 60_000);
+		await assert.rejects(ref.refreshDashboard!(grant, ctx));
+		assert.equal(await ref.dashboardCurrent!(manual, ctx), true);
+		checkCycle(await ref.refreshDashboard!(manual, ctx), start + 60_000, 1);
+		await ref.revokeDashboard!(manual, ctx);
+	}, tab);
+	assert.deepEqual(order, ["left", "right", "left", "right"]);
+});
+
+it("does not let an expired automatic grant block the next visit", async () => {
+	await onBoard(async (ref, ctx) => {
+		const binding = await discover(ref, ctx);
+		const firstPlan = await register(ref, ctx, binding);
+		await ref.setDashboardAuto!({ base: 1, binding, enabled: true }, ctx);
+		const old = await ref.approveDashboardAuto!({ plan: firstPlan }, ctx);
+		// The earlier tab is still linked but did not poll status while asleep.
+		await setTime(firstPlan.expiresAt + 1);
+		await onBoard(
+			async (tab, call) => {
+				const plan = await tab.prepareDashboard!({ base: 1, binding }, call);
+				const fresh = await tab.approveDashboardAuto!({ plan }, call);
+				await tab.revokeDashboard!(fresh, call);
+			},
+			await server.client(ann, context),
+		);
+		assert.equal(await ref.dashboardCurrent!(old, ctx), false);
+	});
+	assert.deepEqual([left.calls, right.calls], [[], []]);
+});
+
+it("invalidates automatic startup when the recipe, registration or board revision changes", async () => {
+	await onBoard(async (ref, ctx) => {
+		const binding = await discover(ref, ctx);
+		const changed = { ...binding, recipe: { ...recipe, title: "Other setup" } };
+		const enable = (target: DashboardBinding) =>
+			ref.setDashboardAuto!({ base: 1, binding: target, enabled: true }, ctx);
+		const save = (target: DashboardBinding) =>
+			ref.saveDashboard!({ base: 1, binding: target, trustReadOnly: true }, ctx);
+		const opted = () => ref.dashboardAuto!({ base: 1 }, ctx);
+		const manual = { ...binding, recipe: { ...recipe, refresh: 0 as const } };
+		await save(manual);
+		await assert.rejects(enable(manual));
+		await save(binding);
+		await assert.rejects(enable(changed));
+		await assert.rejects(
+			enable({ ...binding, bindings: binding.bindings.map((item) => ({ ...item, fingerprint: "changed" })) }),
+		);
+		for (const next of [binding, changed]) {
+			await enable(binding);
+			assert.equal(await opted(), true);
+			await save(next);
+			assert.equal(await opted(), false);
+		}
+		await enable(changed);
+		await ref.removeDashboard!({}, ctx);
+		await save(changed);
+		assert.equal(await opted(), false);
+		await enable(changed);
+		const plan = await ref.prepareDashboard!({ base: 1, binding: changed }, ctx);
+		assert.ok((await ref.revise!({ base: 1, definition: ref.manifest!.value.definition }, ctx)).applied);
+		assert.equal(await opted(), false);
+		assert.equal(await ref.dashboardAuto!({ base: 2 }, ctx), false);
+		await assert.rejects(ref.approveDashboardAuto!({ plan }, ctx));
+	});
+	assert.deepEqual([left.calls, right.calls], [[], []]);
+});
+
+it("hides the saved session and disables automatic reads after loss of source Configure", async () => {
+	await onBoard(async (ref, ctx) => {
+		const binding = await discover(ref, ctx);
+		const plan = await register(ref, ctx, binding);
+		await ref.setDashboardAuto!({ base: 1, binding, enabled: true }, ctx);
+		assert.equal(await ref.dashboardSession!({}, ctx), worker.session);
+		try {
+			await role(second, false, "viewer");
+			assert.equal(await ref.dashboardSession!({}, ctx), null);
+			assert.equal(await ref.dashboardAuto!({ base: 1 }, ctx), false);
+			await assert.rejects(ref.approveDashboardAuto!({ plan }, ctx));
+			await ref.setDashboardAuto!({ base: 1, binding, enabled: false }, ctx);
+		} finally {
+			await role(second, false, "editor");
+		}
+		assert.equal(await ref.dashboardAuto!({ base: 1 }, ctx), false);
 	});
 	assert.deepEqual([left.calls, right.calls], [[], []]);
 });
@@ -717,7 +864,15 @@ async function role(thing: ThingId | undefined, agent: boolean, level: "editor" 
 		await thingsStore(server.host, context)
 	).setRole({ ...(thing && { thing }), workspace: worker.workspace, party, role: level, source: by, by }, context);
 }
-for (const cause of ["revoke", "cancel", "pause", "worker use", "person configure", "person edit"] as const) {
+for (const cause of [
+	"revoke",
+	"cancel",
+	"pause",
+	"disable auto",
+	"worker use",
+	"person configure",
+	"person edit",
+] as const) {
 	it(`withdraws the complete cycle on ${cause}, including loss of access to the other server`, async () => {
 		// Re-check even a completed panel's permissions before delivery, and not-yet-called panels before dispatch.
 		const held = cause === "person configure" ? right : left;
@@ -727,7 +882,13 @@ for (const cause of ["revoke", "cancel", "pause", "worker use", "person configur
 		const { reply } = held.behavior;
 		try {
 			await onBoard(async (ref, ctx) => {
-				const grant = await authorize(ref, ctx);
+				const automatic = cause === "disable auto" ? await discover(ref, ctx) : null;
+				const autoGrant = async (binding: DashboardBinding) => {
+					const plan = await register(ref, ctx, binding);
+					await ref.setDashboardAuto!({ base: 1, binding, enabled: true }, ctx);
+					return ref.approveDashboardAuto!({ plan }, ctx);
+				};
+				const grant = automatic ? await autoGrant(automatic) : await authorize(ref, ctx);
 				const stop = new AbortController();
 				const entered = Promise.withResolvers<{ cancelled: Promise<void> }>();
 				const release = Promise.withResolvers<void>();
@@ -747,6 +908,7 @@ for (const cause of ["revoke", "cancel", "pause", "worker use", "person configur
 					if (cause === "cancel") stop.abort();
 					else if (cause === "pause") await ref.pauseDashboard!(grant, ctx);
 					else if (cause === "revoke") await ref.revokeDashboard!(grant, ctx);
+					else if (automatic) await ref.setDashboardAuto!({ base: 1, binding: automatic, enabled: false }, ctx);
 					else await role(target, workerAccess, workerAccess ? "none" : "viewer");
 					if (!roleChange)
 						assert.equal(
@@ -924,10 +1086,23 @@ it("invalidates all panels on second-source schema drift before calling either t
 	assert.deepEqual([left.calls, right.calls], [[], []]);
 });
 
-it("does not wake an offline session, replay a saved binding or start a model turn", async () => {
-	await onBoard(async (ref, ctx) => {
+// This case closes the shared harness. Keep it last: only the data directory survives the restart.
+it("persists opt-in and a seven-day offer without waking an offline session or replaying a grant", async () => {
+	const pendingBoard = await makeBoard();
+	const target = { workspace: worker.workspace, thing: pendingBoard };
+	await worker.host.root(async (ctx) => {
+		const ref = await ctx.get(BoardKind.contract, target);
+		await ref.proposeDashboard!({ person: ann.person, base: 1, recipe }, ctx);
+	}, context);
+	const proposal = await page.root(
+		async (ctx) => (await ctx.get(BoardKind.contract, target)).dashboardProposal!({}, ctx),
+		context,
+	);
+	assert.ok(proposal);
+	const preserved = await onBoard(async (ref, ctx) => {
 		const binding = await discover(ref, ctx);
 		const plan = await register(ref, ctx, binding);
+		await ref.setDashboardAuto!({ base: 1, binding, enabled: true }, ctx);
 		const grant = await ref.approveDashboard!({ plan }, ctx);
 		assert.equal(worker.sections().size, 0);
 		await worker.close(within("the dashboard worker stops", context));
@@ -935,5 +1110,28 @@ it("does not wake an offline session, replay a saved binding or start a model tu
 		await assert.rejects(ref.prepareDashboard!({ base: 1, binding }, ctx));
 		assert.deepEqual(await ref.dashboardSources!({}, ctx), []);
 		assert.deepEqual([left.calls, right.calls], [[], []]);
+		return { grant, binding };
 	});
+	await setTime(proposal.expiresAt - 1);
+	server = await server.restart(within("restart the disposable dashboard server", context));
+	page = await server.client(ann, context);
+	await onBoard(async (ref, ctx) => {
+		assert.equal(await ref.dashboardSession!({}, ctx), worker.session);
+		assert.deepEqual(await ref.loadDashboard!({}, ctx), preserved.binding);
+		assert.equal(await ref.dashboardAuto!({ base: 1 }, ctx), true);
+		assert.equal(await ref.dashboardCurrent!(preserved.grant, ctx), false);
+		await assert.rejects(ref.refreshDashboard!(preserved.grant, ctx));
+		assert.deepEqual(await ref.dashboardSources!({}, ctx), []);
+		await ref.setDashboardAuto!({ base: 1, binding: preserved.binding, enabled: false }, ctx);
+		assert.equal(await ref.dashboardAuto!({ base: 1 }, ctx), false);
+	});
+	await page.root(async (ctx) => {
+		const pending = await ctx.get(BoardKind.contract, target);
+		assert.deepEqual(await pending.dashboardProposal!({}, ctx), proposal);
+		assert.equal(await pending.dashboardSession!({}, ctx), worker.session);
+		await setTime(proposal.expiresAt);
+		assert.equal(await pending.dashboardProposal!({}, ctx), null);
+		assert.equal(await pending.dashboardSession!({}, ctx), null);
+	}, context);
+	assert.deepEqual([left.calls, right.calls], [[], []]);
 });

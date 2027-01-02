@@ -1,27 +1,39 @@
 // Server-local only. The kind supplies the admitted person's ID, never one from the page.
+import { isDeepStrictEqual } from "node:util";
 import {
 	arr,
+	bool,
 	contribute,
 	eq,
 	type FacetHost,
+	gt,
 	inArray,
+	int,
 	json,
+	lte,
 	method,
 	nullable,
 	obj,
 	PersonId,
 	type PiRoamPrincipal,
+	queries,
+	query,
 	SessionId,
 	str,
 } from "@earendil-works/pi-roam/v1";
 import { PersonsRemoved } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { refusal, runRoam } from "../../../shared/roam.ts";
-import { BoardId } from "../contract.ts";
+import * as Stream from "effect/Stream";
+import { fromRoam, refusal, runRoam } from "../../../shared/roam.ts";
+import { valuesOf } from "../../../shared/watching.ts";
+import { BoardId, DashboardProposal } from "../contract.ts";
+import { Key } from "../model.ts";
 import { strataPlugin } from "../plugin.ts";
-import { DashboardBinding, validBinding } from "./dashboard-recipe.ts";
+import { DashboardBinding, validBinding, validRecipe } from "./dashboard-recipe.ts";
 
+export const proposalTtl = 7 * 86400000;
 const key = { board: BoardId, person: PersonId };
 const Saved = strataPlugin.table("dashboard-bindings", {
 	version: 1,
@@ -29,22 +41,54 @@ const Saved = strataPlugin.table("dashboard-bindings", {
 	key: ["board", "person"],
 	indexes: { by_person: ["person", "board"], by_session: ["session", "board", "person"] },
 });
-export const DashboardStore = strataPlugin.local("dashboard-store", {
+const Drafts = strataPlugin.table("dashboard-drafts", {
 	version: 1,
+	columns: { ...key, session: SessionId, due: int(), offer: json(DashboardProposal, { version: 1 }) },
+	key: ["board", "person"],
+	indexes: { by_due: ["due", "board", "person"] },
+});
+// A preference references the exact Saved row. Every replacement of that row, even an
+// identical re-save, deletes the preference in the same transaction. No old row opts in.
+const Visible = strataPlugin.table("dashboard-visible", {
+	version: 1,
+	columns: { ...key, session: SessionId, home: str(), base: int() },
+	key: ["board", "person"],
+	indexes: { by_person: ["person", "board"], by_session: ["session", "board", "person"] },
+});
+const scope = { ...key, base: int({ min: 1 }), home: Key, binding: DashboardBinding };
+export const DashboardStore = strataPlugin.local("dashboard-store", {
+	version: 2,
 	params: {},
 	members: {
 		load: method(obj(key), nullable(DashboardBinding)),
 		save: method(obj({ ...key, binding: DashboardBinding })),
 		remove: method(obj(key)),
+		proposal: method(obj(key), nullable(DashboardProposal)),
+		propose: method(obj({ ...key, offer: DashboardProposal })),
+		register: method(obj({ ...scope, id: Key })),
+		dismiss: method(obj({ ...key, id: Key })),
+		deadlines: queries(obj({ due: int() }), { next: obj({}) }),
+		sweep: method(obj({})),
+		auto: method(obj(scope), bool()),
+		setAuto: method(obj({ ...scope, enabled: bool() })),
+		disableAuto: method(obj(key)),
 		clear: method(obj({ board: BoardId })),
 		forgetSession: method(obj({ session: SessionId })),
 		forgetPersons: method(obj({ persons: arr(PersonId) })),
 	},
 });
-
-export function serveDashboardStore(host: FacetHost<PiRoamPrincipal>) {
+const unavailable = () => refusal("Dashboard registration unavailable.").cause;
+function live(offer: DashboardProposal, now: number) {
+	return offer.expiresAt > now && offer.expiresAt - now <= proposalTtl && validRecipe(offer.recipe);
+}
+export function serveDashboardStore(
+	host: FacetHost<PiRoamPrincipal>,
+	clock: Effect.Effect<number> = Clock.currentTimeMillis,
+) {
 	host.serve(DashboardStore, (_, self) => {
-		const rows = self.table(Saved);
+		const rows = self.table(Saved),
+			drafts = self.table(Drafts),
+			visible = self.table(Visible);
 		return {
 			load: (where, ctx) =>
 				self.tx(async (tx) => {
@@ -53,28 +97,139 @@ export function serveDashboardStore(host: FacetHost<PiRoamPrincipal>) {
 				}, ctx),
 			save: ({ board, person, binding }, ctx) =>
 				self.tx(async (tx) => {
-					if (!validBinding(binding)) return runRoam(Effect.fail(refusal("Invalid dashboard binding.")), ctx);
+					if (!validBinding(binding)) throw unavailable();
+					tx.delete(drafts, { board, person });
+					tx.delete(visible, { board, person });
 					tx.put(rows, { board, person, session: binding.session, binding });
 					return null;
 				}, ctx),
 			remove: (where, ctx) =>
 				self.tx(async (tx) => {
+					tx.delete(drafts, where);
+					tx.delete(visible, where);
 					tx.delete(rows, where);
+					return null;
+				}, ctx),
+			proposal: (where, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(drafts, where);
+					if (!row) return null;
+					if (live(row.offer, await runRoam(clock, ctx))) return row.offer;
+					tx.delete(drafts, where);
+					return null;
+				}, ctx),
+			propose: ({ board, person, offer }, ctx) =>
+				self.tx(async (tx) => {
+					// No receipt or disclosure of an existing registration, draft, or exhausted quota.
+					if (board !== offer.board || (await tx.get(rows, { board, person }))) return null;
+					const now = await runRoam(clock, ctx);
+					if (!live(offer, now)) return null;
+					const active = (
+						await tx.page(
+							drafts,
+							query(Drafts).where((r) => gt(r.due, now)),
+							128,
+						)
+					).items;
+					const previous = active.find((r) => r.board === board && r.person === person);
+					if (
+						previous
+							? previous.session !== offer.session
+							: active.length >= 128 || active.filter((r) => r.session === offer.session).length >= 16
+					)
+						return null;
+					tx.put(drafts, { board, person, session: offer.session, due: offer.expiresAt, offer });
+					return null;
+				}, ctx),
+			register: ({ board, person, id, base, home, binding }, ctx) =>
+				self.tx(async (tx) => {
+					const where = { board, person };
+					const offer = (await tx.get(drafts, where))?.offer;
+					if (
+						!offer ||
+						offer.id !== id ||
+						offer.board !== board ||
+						offer.session !== binding.session ||
+						offer.base !== base ||
+						offer.home !== home ||
+						!validBinding(binding) ||
+						(await tx.get(rows, where)) ||
+						!live(offer, await runRoam(clock, ctx))
+					)
+						throw unavailable();
+					// The recipient may edit the proposal before approving it. Only the explicitly reviewed binding is saved.
+					tx.delete(drafts, where);
+					tx.delete(visible, where);
+					tx.put(rows, { ...where, session: binding.session, binding });
+					return null;
+				}, ctx),
+			dismiss: ({ board, person, id }, ctx) =>
+				self.tx(async (tx) => {
+					const where = { board, person };
+					if ((await tx.get(drafts, where))?.offer.id === id) tx.delete(drafts, where);
+					return null;
+				}, ctx),
+			deadlines: self.queries(
+				drafts,
+				{ map: ({ due }) => ({ due }), reads: ["due"] },
+				{ next: (_args: Record<string, never>) => query(Drafts).orderBy((r) => r.due, "asc") },
+			),
+			sweep: (_, ctx) =>
+				self.tx(async (tx) => {
+					const now = await runRoam(clock, ctx);
+					tx.deleteWhere(drafts, (r) => lte(r.due, now));
+					return null;
+				}, ctx),
+			auto: ({ board, person, base, home, binding }, ctx) =>
+				self.tx(async (tx) => {
+					const where = { board, person };
+					const pref = await tx.get(visible, where);
+					return (
+						!!pref &&
+						pref.base === base &&
+						pref.home === home &&
+						pref.session === binding.session &&
+						binding.recipe.refresh !== 0 &&
+						validBinding(binding) &&
+						isDeepStrictEqual((await tx.get(rows, where))?.binding, binding)
+					);
+				}, ctx),
+			setAuto: ({ board, person, base, home, binding, enabled }, ctx) =>
+				self.tx(async (tx) => {
+					const where = { board, person };
+					if (!isDeepStrictEqual((await tx.get(rows, where))?.binding, binding)) throw unavailable();
+					if (enabled) {
+						if (binding.recipe.refresh === 0 || !validBinding(binding)) throw unavailable();
+						tx.put(visible, { ...where, session: binding.session, base, home });
+					} else tx.delete(visible, where);
+					return null;
+				}, ctx),
+			disableAuto: (where, ctx) =>
+				self.tx(async (tx) => {
+					tx.delete(visible, where);
 					return null;
 				}, ctx),
 			clear: ({ board }, ctx) =>
 				self.tx(async (tx) => {
 					tx.deleteWhere(rows, (r) => eq(r.board, board));
+					tx.deleteWhere(drafts, (r) => eq(r.board, board));
+					tx.deleteWhere(visible, (r) => eq(r.board, board));
 					return null;
 				}, ctx),
 			forgetSession: ({ session }, ctx) =>
 				self.tx(async (tx) => {
 					tx.deleteWhere(rows, (r) => eq(r.session, session));
+					tx.deleteWhere(drafts, (r) => eq(r.session, session));
+					tx.deleteWhere(visible, (r) => eq(r.session, session));
 					return null;
 				}, ctx),
 			forgetPersons: ({ persons }, ctx) =>
 				self.tx(async (tx) => {
-					if (persons.length) tx.deleteWhere(rows, (r) => inArray(r.person, persons));
+					if (persons.length) {
+						tx.deleteWhere(rows, (r) => inArray(r.person, persons));
+						tx.deleteWhere(drafts, (r) => inArray(r.person, persons));
+						tx.deleteWhere(visible, (r) => inArray(r.person, persons));
+					}
 					return null;
 				}, ctx),
 		};
@@ -87,5 +242,29 @@ export function serveDashboardStore(host: FacetHost<PiRoamPrincipal>) {
 		self.contribute(PersonsRemoved, async (persons, ctx) => {
 			await store.forgetPersons({ persons: [...persons] }, ctx);
 		});
+		// A single cancellable alarm for every addressed draft, including unopened boards after restart.
+		const next = self.liveQuery(store.deadlines.next, {}, { first: 1 });
+		self.onLive((ctx) =>
+			runRoam(
+				valuesOf(next).pipe(
+					Stream.switchMap(({ rows }) => {
+						const first = rows[0];
+						if (!first) return Stream.empty;
+						return Stream.fromEffect(
+							Effect.gen(function* () {
+								let delay = first.due - (yield* clock);
+								while (delay > 0) {
+									yield* Effect.sleep(Math.min(delay, proposalTtl));
+									delay = first.due - (yield* clock);
+								}
+								yield* fromRoam((call) => store.sweep({}, call));
+							}),
+						);
+					}),
+					Stream.runDrain,
+				),
+				ctx,
+			),
+		);
 	});
 }

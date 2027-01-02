@@ -108,7 +108,7 @@ const submit = Effect.fnUntraced(function* (input: Static<typeof Proposal>) {
 export const proposeDashboardTool = defineTool({
 	name: "propose-dashboard",
 	description:
-		"Offer one person an untrusted portable draft on a board in this session (Edit required). Ask before sending or replacing their pending draft. Use the board ID, base = current manifest.revision, recipient person ID and recipe object (parse the json from the offline dashboard tool first). Send only redacted templates and non-secret filters, never endpoints, credentials, bindings, data or approvals. Expires in one hour. Does not save, register or run anything. submitted acknowledges submission only. Delivery, eligibility and acceptance remain unknown. Do not retry.",
+		"At a person’s request, propose a portable dashboard on a board this session can edit. Confirm before sending or replacing their pending draft. Use board ID, base = current manifest.revision, recipient person ID and recipe (parse dashboard’s json). Calls may appear in transcripts: only redacted templates and non-secret filters, never endpoints, credentials, bindings or results. Draft persists up to 7 days; no saved settings, grants or reads. The person opens the board to review and enable. submitted confirms submission only, not delivery or acceptance. Do not retry.",
 	parameters: Proposal,
 	structuredOutputSchema: obj({ submitted: bool() }),
 	replay: "unsafe",

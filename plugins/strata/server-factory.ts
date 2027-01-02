@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { posix } from "node:path";
 import {
 	callerKeyOf,
@@ -8,6 +9,7 @@ import {
 	defineFacet,
 	type PiRoamPrincipal,
 	type Ctx,
+	type ThingId,
 	type PersonId,
 	type SessionId,
 } from "@earendil-works/pi-roam/v1";
@@ -22,6 +24,7 @@ import {
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
 import { McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
+import { holdDashboardWorker } from "./source/dashboard-lease.ts";
 import { ProposalAccess } from "./source/dashboard-proposals.ts";
 import { serveDashboard, DashboardAccess } from "./source/dashboard-server.ts";
 import { DashboardStore, serveDashboardStore } from "./source/dashboard-store.ts";
@@ -63,11 +66,11 @@ export function server(
 		const once = createOnce(clock, read);
 		const pilot = createPilot(clock, provider);
 		const mcp = serveMcp(host, clock, trustedMcp);
-		serveDashboardStore(host);
+		serveDashboardStore(host, clock);
 		const dashboard = serveDashboard(host, clock);
 		serveStore(host, clock, once, pilot);
 		thingServer(host, BoardKind, {
-			accepts: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {} },
+			accepts: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {} },
 			making: async ({ thing: board, input, by }, ctx) => {
 				// The make hook's principal is the server. Only `by` says who supplied the publication.
 				const maker = callerOf(by);
@@ -92,12 +95,53 @@ export function server(
 				const things = self.get(Things, {});
 				const registrations = self.get(DashboardStore, {});
 				const runtime = self.registry(ServerRuntime);
+				function proposalScope(session: SessionId, person: PersonId, ctx: Ctx<PiRoamPrincipal>) {
+					const { principal } = ctx;
+					const sender = fromRoam(async (call) => {
+						if (principal?.kind === "worker") {
+							const current = runtime.value.currentWorker(session);
+							if (current !== undefined && current !== ctx.incarnation) throw unavailable().cause;
+						}
+						const agent = await things.answerOf(
+							{ workspace: session, thing: board, callerKey: callerKeyOf({ kind: "agent", session }) },
+							call,
+						);
+						if (!agent?.ticks.includes("edit")) return null;
+						const home = await runtime.value.host.root(async (root) => {
+							const place = await root.get(ThingPlace, { thing: board });
+							if (place.state.value.kind !== "live" || !place.workspace.value) throw unavailable().cause;
+							return place.workspace.value;
+						}, call);
+						return { home, revision: await store.revision({ board }, call) };
+					}).pipe(Effect.timeout(2000), Effect.mapError(unavailable));
+					const recipientAllowed = fromRoam(async (call) => {
+						const recipient = callerKeyOf({ kind: "person", person });
+						const permissions = await things.answerOf(
+							{ workspace: session, thing: board, callerKey: recipient },
+							call,
+						);
+						if (!permissions?.ticks.includes("edit") || !permissions.ticks.includes("previewOnce")) return false;
+						const send = await runtime.value.host.root(async (root) => {
+							const { answer } = await root.get(SessionAccess, { session, callerKey: recipient });
+							return (await until(answer, (x) => x !== undefined, call))?.ticks.includes("send");
+						}, call);
+						return !!send;
+					}).pipe(Effect.timeout(2000), Effect.mapError(unavailable));
+					const eligible = recipientAllowed.pipe(
+						Effect.flatMap((ok) =>
+							ok
+								? fromRoam(async (call) => (await registrations.load({ board, person }, call)) === null)
+								: Effect.succeed(false),
+						),
+					);
+					return { session, board, person, sender, eligible, recipientAllowed, store: registrations };
+				}
 				function proposalCall<A>(
 					action: Effect.Effect<A, RoamError, ProposalAccess>,
 					ctx: Ctx<PiRoamPrincipal>,
 					target?: PersonId,
-					session: SessionId = sessionOf(workspace),
 				) {
+					const session = sessionOf(workspace);
 					const { principal } = ctx;
 					if (
 						target !== undefined
@@ -111,38 +155,53 @@ export function server(
 						return Promise.reject(unavailable().cause);
 					const person = principal?.kind === "person" ? principal.person : target;
 					if (person === undefined) return Promise.reject(unavailable().cause);
-					const sender = fromRoam(async (call) => {
-						if (principal?.kind === "worker") {
-							const current = runtime.value.currentWorker(session);
-							if (current !== undefined && current !== ctx.incarnation) throw unavailable().cause;
-						}
-						const agent = await things.answerOf(
-							{ workspace: session, thing: board, callerKey: callerKeyOf({ kind: "agent", session }) },
-							call,
-						);
-						if (!agent?.ticks.includes("edit")) throw unavailable().cause;
-						const home = await runtime.value.host.root(async (root) => {
-							const place = await root.get(ThingPlace, { thing: board });
-							if (place.state.value.kind !== "live" || !place.workspace.value) throw unavailable().cause;
-							return place.workspace.value;
-						}, call);
-						return { home, revision: await store.revision({ board }, call) };
-					}).pipe(Effect.timeout(2000), Effect.mapError(unavailable));
-					const eligible = fromRoam(async (call) => {
-						const recipient = callerKeyOf({ kind: "person", person });
-						const permissions = await things.answerOf(
-							{ workspace: session, thing: board, callerKey: recipient },
-							call,
-						);
-						if (!permissions?.ticks.includes("edit") || !permissions.ticks.includes("previewOnce")) return false;
-						const send = await runtime.value.host.root(async (root) => {
-							const { answer } = await root.get(SessionAccess, { session, callerKey: recipient });
-							return (await until(answer, (x) => x !== undefined, call))?.ticks.includes("send");
-						}, call);
-						return !!send && (await registrations.load({ board, person }, call)) === null;
-					}).pipe(Effect.timeout(2000), Effect.mapError(unavailable));
+					return runRoam(Effect.provideService(action, ProposalAccess, proposalScope(session, person, ctx)), ctx);
+				}
+				function route(ctx: Ctx<PiRoamPrincipal>, savedFirst: boolean) {
+					if (
+						ctx.principal?.kind !== "person" ||
+						caller.kind !== "person" ||
+						ctx.principal.person !== caller.person
+					)
+						return Promise.resolve(null);
+					const { person } = caller;
+					const actor = callerKeyOf(caller);
+					// A route is not a grant. Only name the registered or addressed session after
+					// checking this hold, the board home and that session. Never enumerate sessions.
 					return runRoam(
-						Effect.provideService(action, ProposalAccess, { session, board, person, sender, eligible }),
+						Effect.gen(function* () {
+							const saved = savedFirst
+								? yield* fromRoam((call) => registrations.load({ board, person }, call))
+								: null;
+							const session =
+								saved?.session ??
+								(yield* dashboard.proposals.candidate(registrations, board, person, workspace));
+							if (!session) return null;
+							const scope = proposalScope(session, person, ctx);
+							const proposal = saved
+								? null
+								: yield* dashboard.proposals.read.pipe(Effect.provideService(ProposalAccess, scope));
+							if (!saved && !proposal) return null;
+							const origin = yield* scope.sender;
+							if (!origin || (workspace !== origin.home && (!savedFirst || workspace !== session))) return null;
+							const home = yield* fromRoam((call) =>
+								things.answerOf({ workspace: origin.home, thing: board, callerKey: actor }, call),
+							);
+							if (!home?.ticks.includes("previewOnce") || !home.ticks.includes("edit")) return null;
+							if (!saved) return proposal?.home === origin.home ? session : null;
+							if (!(yield* scope.recipientAllowed)) return null;
+							for (const source of new Set(saved.bindings.map((b) => b.source))) {
+								const item = yield* fromRoam((call) =>
+									things.answerOf({ workspace: session, thing: source as ThingId, callerKey: actor }, call),
+								);
+								if (item?.kind !== McpServerKind.name || !item.ticks.includes("configure")) return null;
+							}
+							const current = yield* fromRoam((call) => registrations.load({ board, person }, call));
+							return isDeepStrictEqual(saved, current) ? session : null;
+						}).pipe(
+							Effect.timeout(5000),
+							Effect.orElseSucceed(() => null),
+						),
 						ctx,
 					);
 				}
@@ -169,6 +228,8 @@ export function server(
 					const access = DashboardAccess.of({
 						person: caller.person,
 						tab: ctx.incarnation,
+						scope: proposalScope(session, caller.person, ctx),
+						hold: (authorized) => holdDashboardWorker(runtime.value.host, session, authorized),
 						send,
 						configure: (source) =>
 							fromRoam(async (call) => {
@@ -252,30 +313,12 @@ export function server(
 				}
 				return {
 					proposeDashboard: (input, ctx) => proposalCall(dashboard.proposals.propose(input), ctx, input.person),
-					dashboardProposalSession: async (_, ctx) => {
-						if (
-							ctx.principal?.kind !== "person" ||
-							caller.kind !== "person" ||
-							ctx.principal.person !== caller.person
-						)
-							return null;
-						const session = dashboard.proposals.candidate(board, caller.person, workspace);
-						if (!session) return null;
-						return proposalCall(
-							Effect.gen(function* () {
-								const access = yield* ProposalAccess;
-								const current = yield* fromRoam((call) =>
-									things.answerOf({ workspace, thing: board, callerKey: callerKeyOf(caller) }, call),
-								);
-								if (!current?.ticks.includes("previewOnce") || !current.ticks.includes("edit")) return null;
-								const proposal = yield* dashboard.proposals.read;
-								return proposal?.home === workspace ? access.session : null;
-							}).pipe(Effect.orElseSucceed(() => null)),
-							ctx,
-							undefined,
-							session,
-						);
-					},
+					dashboardProposalSession: (_, ctx) => route(ctx, false),
+					dashboardSession: (_, ctx) => route(ctx, true),
+					dashboardAuto: ({ base }, ctx) => privateCall(dashboard.auto(base), ctx),
+					setDashboardAuto: (input, ctx) => privateCall(dashboard.setAuto(input), ctx),
+					approveDashboardAuto: ({ plan }, ctx) => privateCall(dashboard.approveAuto(plan), ctx),
+					holdDashboard: (input, ctx) => privateCall(dashboard.hold(input), ctx),
 					dashboardProposal: (_, ctx) => proposalCall(dashboard.proposals.read, ctx),
 					dismissDashboardProposal: ({ id }, ctx) => proposalCall(dashboard.proposals.dismiss(id), ctx),
 					registerDashboardProposal: (input, ctx) => privateCall(dashboard.save(input, input.id), ctx),

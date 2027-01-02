@@ -1,21 +1,24 @@
-// Registration persists a private recipe, never an approval. The page requests every cycle;
-// the only timer is for teardown. There is no automatic first read, retry or catch-up.
+// An explicit visible-visit preference may outlive a page, but its grants never do.
+// The page requests every cycle. The server never schedules, retries or catches up reads.
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
 	BACKGROUND_CONTEXT,
 	epochOf,
 	type FacetHost,
+	type PersonId,
+	type Reference,
 	type PiRoamPrincipal,
 	type ThingId,
 } from "@earendil-works/pi-roam/v1";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { RoamContext, refusal, type RoamError } from "../../../shared/roam.ts";
+import { RoamContext, fromRoam, refusal, type RoamError } from "../../../shared/roam.ts";
 import type { BoardId, DashboardPlan, DashboardResult } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { OnceAccess } from "../once.ts";
-import { serveProposals } from "./dashboard-proposals.ts";
+import type { DashboardStore } from "./dashboard-store.ts";
+import { ProposalAccess, serveProposals } from "./dashboard-proposals.ts";
 import { McpSession } from "./mcp-server.ts";
 import { dashboardArgs, dashboardWindow } from "./dashboard-args.ts";
 import { serveInbox, unavailable, type Inbox, type Cycle } from "./dashboard-mailbox.ts";
@@ -28,7 +31,9 @@ export class DashboardAccess extends Context.Service<
 	DashboardAccess,
 	{
 		tab: string;
-		person: string;
+		person: PersonId;
+		scope: ReturnType<typeof ProposalAccess.of> & { store: Reference<typeof DashboardStore> };
+		hold: (authorized: Effect.Effect<void, RoamError>) => Effect.Effect<null, RoamError>;
 		send: Effect.Effect<void, RoamError>;
 		configure: (source: ThingId) => Effect.Effect<void, RoamError>;
 		load: Effect.Effect<DashboardBinding | null, RoamError>;
@@ -43,6 +48,7 @@ interface Grant {
 	selected: Inbox["sources"];
 	plan: DashboardPlan;
 	binding: DashboardBinding;
+	automatic: boolean;
 	state: "prepared" | "approved" | "paused";
 	busy: boolean;
 	remaining: number;
@@ -83,7 +89,7 @@ export function projected(plan: DashboardPlan, window: DashboardResult["window"]
 }
 export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effect<number>) {
 	const grants = new Map<string, Grant>();
-	const proposals = serveProposals(host, clock);
+	const proposals = serveProposals(clock);
 	const { boxes, page } = serveInbox(host, () => {
 		for (const g of grants.values()) if (!present(g)) destroy(g);
 	});
@@ -107,6 +113,19 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 		grants.delete(g.plan.id);
 		clearTimeout(g.timer);
 		end(g);
+	}
+	// A suspended machine may return with the wall clock past the deadline before
+	// its teardown timers run. An old visit cannot reserve a slot in the meantime.
+	function prune(now: number, scope: Pick<DashboardPlan, "base" | "board" | "home">) {
+		for (const g of grants.values()) {
+			if (
+				now >= g.plan.expiresAt ||
+				performance.now() >= g.deadline ||
+				!present(g) ||
+				(g.plan.board === scope.board && (g.plan.base !== scope.base || g.plan.home !== scope.home))
+			)
+				destroy(g);
+		}
 	}
 	function invalidate(board: BoardId, person?: string) {
 		for (const g of grants.values()) if (g.plan.board === board && (!person || g.person === person)) destroy(g);
@@ -222,9 +241,11 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 				const access = yield* DashboardAccess;
 				if (proposal !== undefined && (yield* access.load) !== null) return yield* unavailable();
 				const before = yield* inspect(input);
-				const offered = ({ details, now }: typeof before) =>
-					proposal === undefined ||
-					proposals.matches(
+				const { details, now } = before;
+				if (
+					proposal !== undefined &&
+					!(yield* proposals.matches(
+						access.scope.store,
 						details.board,
 						access.person,
 						details.session,
@@ -232,18 +253,32 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 						details.home,
 						now,
 						proposal,
-					);
-				if (!offered(before)) return yield* unavailable();
+					))
+				)
+					return yield* unavailable();
 				yield* resolve(input.binding, before.now);
 				invalidate(before.details.board, access.person);
 				// Once a save commits, complete the recheck or clean up even if the page leaves.
 				yield* Effect.gen(function* () {
-					yield* access.save(input.binding);
+					if (proposal === undefined) yield* access.save(input.binding);
+					else
+						yield* fromRoam((call) =>
+							access.scope.store.register(
+								{
+									board: details.board,
+									person: access.person,
+									binding: input.binding,
+									id: proposal,
+									base: details.base,
+									home: details.home,
+								},
+								call,
+							),
+						);
 					yield* Effect.gen(function* () {
 						const after = yield* inspect(input);
-						if (!offered(after) || !isDeepStrictEqual(before.details, after.details) || before.box !== after.box)
+						if (!isDeepStrictEqual(before.details, after.details) || before.box !== after.box)
 							return yield* unavailable();
-						proposals.clear(before.details.board, access.person);
 					}).pipe(Effect.onError(() => access.remove.pipe(Effect.ignore)));
 				}).pipe(Effect.provideService(RoamContext, BACKGROUND_CONTEXT), Effect.uninterruptible);
 				return null;
@@ -255,10 +290,105 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 			const access = yield* DashboardAccess;
 			yield* check;
 			invalidate(board, access.person);
-			proposals.clear(board, access.person);
 			return yield* access.remove;
 		}),
 	);
+	// These checks do not require a running worker. They're also the gate *before* a
+	// cold SessionStart. The actual read still requires fresh, pinned live listings.
+	const preference = Effect.fnUntraced(function* (base: number, binding: DashboardBinding, home: string) {
+		const { store, board, person, session } = (yield* DashboardAccess).scope;
+		if (!binding.recipe.refresh || binding.session !== session) return false;
+		return yield* fromRoam((call) => store.auto({ board, person, base, binding, home }, call));
+	});
+	const canVisit = Effect.fnUntraced(function* (base: number, automatic: boolean) {
+		const { scope, load, send, tab } = yield* DashboardAccess;
+		const { board, store, session, person } = scope;
+		const { check } = yield* OnceAccess;
+		const { authorize } = yield* McpSession;
+		yield* send;
+		const { home, revision } = yield* check;
+		if (base !== revision || !page(board, session, person, tab)) return yield* unavailable();
+		const draft = automatic ? null : yield* fromRoam((call) => store.proposal({ board, person }, call));
+		const binding = yield* load;
+		if (!binding) {
+			if (!draft || draft.session !== session || draft.home !== home || draft.base !== base)
+				return yield* unavailable();
+			const sender = yield* scope.sender;
+			if (sender?.home !== home || sender.revision !== base || (yield* clock) >= draft.expiresAt)
+				return yield* unavailable();
+		} else {
+			if (binding.session !== session) return yield* unavailable();
+			yield* Effect.forEach(new Set(binding.bindings.map((b) => b.source)), (id) => authorize(id as ThingId), {
+				concurrency: 4,
+				discard: true,
+			});
+			if (automatic && !(yield* preference(base, binding, home))) return yield* unavailable();
+		}
+		if (!page(board, session, person, tab)) return yield* unavailable();
+		return { home, binding, draft };
+	}, Effect.mapError(unavailable));
+	const auto = (base: number) =>
+		canVisit(base, true).pipe(
+			Effect.as(true),
+			Effect.orElseSucceed(() => false),
+		);
+	const hold = Effect.fnUntraced(function* ({ base, automatic }: { base: number; automatic: boolean }) {
+		const access = yield* DashboardAccess;
+		const owner = yield* OnceAccess;
+		const session = yield* McpSession;
+		const first = yield* canVisit(base, automatic);
+		let saved = first.binding;
+		const authorized = Effect.gen(function* () {
+			const current = yield* canVisit(base, automatic);
+			if (
+				first.home !== current.home ||
+				(saved
+					? !isDeepStrictEqual(saved, current.binding)
+					: !current.binding && first.draft?.id !== current.draft?.id)
+			)
+				return yield* unavailable();
+			// An explicitly started proposal may become the person's own registration while held.
+			saved = current.binding;
+		}).pipe(
+			Effect.provideService(DashboardAccess, access),
+			Effect.provideService(OnceAccess, owner),
+			Effect.provideService(McpSession, session),
+		);
+		return yield* access.hold(authorized).pipe(Effect.timeoutOrElse({ duration: ttl + 300000, orElse: unavailable }));
+	});
+	const setAuto = (input: Registration & { enabled: boolean }) =>
+		exclusive(
+			Effect.gen(function* () {
+				const { base, binding, enabled } = input;
+				const { scope, load } = yield* DashboardAccess;
+				const { board, person, session, store } = scope;
+				if (binding.session !== session || !isDeepStrictEqual(binding, yield* load)) return yield* unavailable();
+				if (!enabled) {
+					yield* (yield* OnceAccess).check;
+					for (const g of grants.values())
+						if (g.automatic && g.person === person && g.plan.board === board) destroy(g);
+					return yield* fromRoam((call) => store.disableAuto({ board, person }, call));
+				}
+				if (!binding.recipe.refresh) return yield* unavailable();
+				const before = yield* inspect(input);
+				yield* resolve(binding, before.now);
+				return yield* Effect.gen(function* () {
+					yield* fromRoam((call) =>
+						store.setAuto({ board, person, base, home: before.details.home, binding, enabled: true }, call),
+					);
+					return yield* Effect.gen(function* () {
+						const after = yield* inspect(input);
+						if (!isDeepStrictEqual(before.details, after.details) || before.box !== after.box)
+							return yield* unavailable();
+						return null;
+					}).pipe(
+						Effect.onError(() =>
+							fromRoam((call) => store.disableAuto({ board, person }, call)).pipe(Effect.ignore),
+						),
+					);
+				}).pipe(Effect.provideService(RoamContext, BACKGROUND_CONTEXT), Effect.uninterruptible);
+			}),
+		);
 	function expire(id: string) {
 		return setTimeout(() => {
 			const grant = grants.get(id);
@@ -274,6 +404,7 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 				const { person, tab, box, selected, now, details } = yield* inspect({ base: input.base, binding });
 				yield* resolve(binding, now);
 				const plan: DashboardPlan = { ...details, id: randomUUID(), timeoutMs, expiresAt: epochOf(now + ttl) };
+				prune(now, plan);
 				if (grants.size >= 128 || Array.from(grants.values()).filter((g) => g.person === person).length >= 8)
 					return yield* unavailable();
 				const grant: Grant = {
@@ -283,6 +414,7 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 					selected,
 					binding,
 					plan,
+					automatic: false,
 					state: "prepared",
 					busy: false,
 					nextAt: now,
@@ -302,10 +434,11 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 			return yield* unavailable();
 		return g;
 	});
-	const verify = Effect.fnUntraced(function* (g: Grant) {
+	const verify = Effect.fnUntraced(function* (g: Grant, automatic = g.automatic) {
 		const access = yield* DashboardAccess;
 		if (!isDeepStrictEqual(yield* access.load, g.binding)) return yield* unavailable();
 		const { plan } = g;
+		if (automatic && !(yield* preference(plan.base, g.binding, plan.home))) return yield* unavailable();
 		const { details, now } = yield* inspect({ base: plan.base, binding: g.binding });
 		if (
 			grants.get(plan.id) !== g ||
@@ -326,15 +459,30 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 		},
 		Effect.orElseSucceed(() => false),
 	);
-	const approve = Effect.fnUntraced(function* (plan: DashboardPlan) {
+	const approve = Effect.fnUntraced(function* (plan: DashboardPlan, automatic = false) {
 		const g = yield* lookup(plan.id);
 		if (g.state !== "prepared") return yield* unavailable();
 		if (!isDeepStrictEqual(g.plan, plan)) {
 			destroy(g);
 			return yield* unavailable();
 		}
-		yield* verify(g).pipe(Effect.tapError(() => Effect.sync(() => destroy(g))));
+		const now = yield* verify(g, automatic).pipe(Effect.tapError(() => Effect.sync(() => destroy(g))));
+		prune(now, plan);
 		if (grants.get(plan.id) !== g || g.state !== "prepared") return yield* unavailable();
+		if (
+			automatic &&
+			Array.from(grants.values()).some(
+				(other) =>
+					other.automatic &&
+					other.state === "approved" &&
+					other.person === g.person &&
+					other.plan.board === plan.board,
+			)
+		) {
+			destroy(g);
+			return yield* unavailable();
+		}
+		g.automatic = automatic;
 		g.state = "approved";
 		return { id: plan.id };
 	});
@@ -418,13 +566,16 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 		prepare,
 		current,
 		approve,
+		approveAuto: (plan: DashboardPlan) => exclusive(approve(plan, true)),
+		auto,
+		setAuto,
+		hold,
 		refresh,
 		pause,
 		revoke,
 		proposals,
 		clear: (board: BoardId) => {
 			invalidate(board);
-			proposals.clear(board);
 		},
 	};
 }

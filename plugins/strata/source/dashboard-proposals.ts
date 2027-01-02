@@ -1,43 +1,39 @@
-// One addressed draft, never a shared board change. Only the recipient can see the opaque id.
+// One private addressed draft. Never a registration, an approval or a shared board change.
 import { randomUUID } from "node:crypto";
-import {
-	contribute,
-	epochOf,
-	type FacetHost,
-	type PersonId,
-	type PiRoamPrincipal,
-	type SessionId,
-} from "@earendil-works/pi-roam/v1";
-import { PersonsRemoved } from "@earendil-works/pi-roam/v1/server";
-import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
+import { BACKGROUND_CONTEXT, epochOf, type PersonId, type Reference, type SessionId } from "@earendil-works/pi-roam/v1";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import type { RoamError } from "../../../shared/roam.ts";
+import { RoamContext, fromRoam, type RoamError } from "../../../shared/roam.ts";
 import type { BoardId, DashboardProposal } from "../contract.ts";
-import { strataPlugin } from "../plugin.ts";
 import { exportDashboard } from "./dashboard-import.ts";
 import { unavailable } from "./dashboard-mailbox.ts";
+import { type DashboardStore, proposalTtl } from "./dashboard-store.ts";
 
-const ttl = 3600000;
-interface Address {
-	board: BoardId;
-	person: PersonId;
-	session: SessionId;
-}
+type Store = Pick<Reference<typeof DashboardStore>, "proposal" | "propose" | "dismiss">;
 export class ProposalAccess extends Context.Service<
 	ProposalAccess,
-	Address & {
-		sender: Effect.Effect<{ home: string; revision: number }, RoamError>;
+	{
+		board: BoardId;
+		person: PersonId;
+		session: SessionId;
+		store: Store;
+		// A confirmed denial is distinct from a temporary failure to check rights.
+		sender: Effect.Effect<{ home: string; revision: number } | null, RoamError>;
 		eligible: Effect.Effect<boolean, RoamError>;
 	}
 >()("regolith.strata/ProposalAccess") {}
-interface Pending extends Address {
-	offer: DashboardProposal;
-	timer: NodeJS.Timeout;
-	deadline: number;
-}
-export function serveProposals(host: FacetHost<PiRoamPrincipal>, clock: Effect.Effect<number>) {
-	const pending = new Set<Pending>();
+
+const lookup = (store: Store, board: BoardId, person: PersonId) =>
+	fromRoam((call) => store.proposal({ board, person }, call));
+
+const authorized = Effect.fnUntraced(function* (offer: DashboardProposal) {
+	const { eligible, sender } = yield* ProposalAccess;
+	if (!(yield* eligible)) return false;
+	const current = yield* sender;
+	return current?.home === offer.home && current.revision === offer.base;
+});
+
+export function serveProposals(clock: Effect.Effect<number>) {
 	const editing = new Set<string>();
 	const keyOf = (board: BoardId, person: string) => JSON.stringify([board, person]);
 	// Same lock as registration. A draft cannot race an ordinary save, remove, or another tab accepting it.
@@ -49,119 +45,91 @@ export function serveProposals(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 			() => Effect.sync(() => editing.delete(key)),
 		);
 	}
-	function drop(item: Pending) {
-		clearTimeout(item.timer);
-		pending.delete(item);
-	}
-	function clear(board: BoardId, person?: string) {
-		for (const item of pending)
-			if (item.board === board && (person === undefined || item.person === person)) drop(item);
-	}
-	contribute(host, strataPlugin.id("forget-proposals"), (self) => {
-		self.contribute(SessionRemoved, async (session) => {
-			for (const item of pending) if (item.session === session) drop(item);
-		});
-		self.contribute(PersonsRemoved, async (persons) => {
-			for (const item of pending) if (persons.includes(item.person)) drop(item);
-		});
-	});
-	function find(board: BoardId, person: string, session: SessionId) {
-		for (const item of pending)
-			if (item.board === board && item.person === person && item.session === session) return item;
-	}
-	function put({ board, person, session }: Address, offer: DashboardProposal) {
-		const previous = find(board, person, session);
-		if (previous) drop(previous);
-		if (pending.size >= 128 || Array.from(pending).filter((p) => p.session === session).length >= 16) return;
-		const item: Pending = {
-			board,
-			person,
-			session,
-			offer,
-			deadline: performance.now() + ttl,
-			timer: setTimeout(() => drop(item), ttl).unref(),
-		};
-		pending.add(item);
-	}
 	const propose = Effect.fnUntraced(function* ({ base, recipe }: Pick<DashboardProposal, "base" | "recipe">) {
-		const address = yield* ProposalAccess;
-		const { board, session, person } = address;
+		const { board, session, person, store, sender, eligible } = yield* ProposalAccess;
 		yield* Effect.try({ try: () => exportDashboard(recipe), catch: unavailable });
-		const { home, revision } = yield* address.sender;
-		if (base !== revision) return yield* unavailable();
+		const initial = yield* sender;
+		if (!initial || base !== initial.revision) return yield* unavailable();
+		const { home } = initial;
 		// A submission has no receipt: do not tell a worker about membership, existing drafts or saved bindings.
 		if (!person || person.length > 128) return null;
 		yield* exclusive(
 			board,
 			person,
 			Effect.gen(function* () {
-				if (!(yield* address.eligible)) return;
-				const latest = yield* address.sender;
-				const now = yield* clock;
-				if (latest.home === home && latest.revision === base)
-					put(address, {
-						board,
-						session,
-						id: randomUUID(),
-						base,
-						home,
-						recipe: structuredClone(recipe),
-						expiresAt: epochOf(now + ttl),
-					});
+				if (!(yield* eligible)) return;
+				const latest = yield* sender;
+				if (latest?.home !== home || latest.revision !== base) return;
+				const offer = {
+					board,
+					session,
+					id: randomUUID(),
+					base,
+					home,
+					recipe: structuredClone(recipe),
+					expiresAt: epochOf((yield* clock) + proposalTtl),
+				};
+				// Finish the recheck even if the worker leaves during commit. A concurrent deletion
+				// may have run its cleanup hook before the row became visible.
+				yield* Effect.gen(function* () {
+					yield* fromRoam((call) => store.propose({ board, person, offer }, call));
+					if (!(yield* authorized(offer)))
+						yield* fromRoam((call) => store.dismiss({ board, person, id: offer.id }, call));
+				}).pipe(Effect.provideService(RoamContext, BACKGROUND_CONTEXT), Effect.uninterruptible);
 			}),
 		).pipe(Effect.ignore);
 		return null;
 	}, Effect.mapError(unavailable));
-	function matches(
+	const matches = Effect.fnUntraced(function* (
+		store: Store,
 		board: BoardId,
-		person: string,
+		person: PersonId,
 		session: SessionId,
 		base: number,
 		home: string,
 		now: number,
 		id: string,
 	) {
-		const item = find(board, person, session);
+		const item = yield* lookup(store, board, person);
 		return (
 			!!item &&
-			item.offer.id === id &&
-			item.offer.home === home &&
-			item.offer.base === base &&
-			now < item.offer.expiresAt &&
-			performance.now() < item.deadline
-		);
-	}
-	const read = Effect.gen(function* () {
-		const { board, person, session, sender, eligible } = yield* ProposalAccess;
-		const item = find(board, person, session);
-		// A polling tab must not observe the intermediate saved row and revoke the offer
-		// while the registering tab still needs it for its post-commit check.
-		const busy = () => editing.has(keyOf(board, person));
-		if (!item || busy()) return null;
-		return yield* Effect.gen(function* () {
-			if (!(yield* eligible)) return yield* unavailable();
-			const { home, revision } = yield* sender;
-			if (!matches(board, person, session, revision, home, yield* clock, item.offer.id)) return yield* unavailable();
-			return busy() ? null : structuredClone(item.offer);
-		}).pipe(
-			Effect.tapError(() =>
-				Effect.sync(() => {
-					if (!busy()) drop(item);
-				}),
-			),
-			Effect.orElseSucceed(() => null),
+			item.board === board &&
+			item.session === session &&
+			item.id === id &&
+			item.home === home &&
+			item.base === base &&
+			now < item.expiresAt
 		);
 	});
 	const dismiss = Effect.fnUntraced(function* (id: string) {
-		const { board, person, session } = yield* ProposalAccess;
-		const item = find(board, person, session);
-		if (item?.offer.id === id) drop(item);
-		return null;
+		const { board, person, session, store } = yield* ProposalAccess;
+		return yield* exclusive(
+			board,
+			person,
+			Effect.gen(function* () {
+				const item = yield* lookup(store, board, person);
+				if (item?.session === session && item.id === id)
+					yield* fromRoam((call) => store.dismiss({ board, person, id }, call));
+				return null;
+			}),
+		);
+	}, Effect.mapError(unavailable));
+	const read = Effect.gen(function* () {
+		const { board, person, session, store } = yield* ProposalAccess;
+		const busy = () => editing.has(keyOf(board, person));
+		if (busy()) return null;
+		const item = yield* lookup(store, board, person);
+		if (!item || item.session !== session || busy()) return null;
+		// Timeouts and store failures hide the draft for this read, never delete it.
+		if (!(yield* authorized(item))) return yield* dismiss(item.id);
+		if (!(yield* matches(store, board, person, session, item.base, item.home, yield* clock, item.id))) return null;
+		return busy() ? null : item;
+	}).pipe(Effect.orElseSucceed(() => null));
+	// A home or session hold can learn only the route. The caller rechecks both sets of rights via read.
+	const candidate = Effect.fnUntraced(function* (store: Store, board: BoardId, person: PersonId, workspace: string) {
+		const item = yield* lookup(store, board, person);
+		if (!item || item.board !== board || (item.home !== workspace && item.session !== workspace)) return null;
+		return (yield* clock) < item.expiresAt ? item.session : null;
 	});
-	// A home hold can learn only which session to open. The caller rechecks both sets of rights.
-	function candidate(board: BoardId, person: PersonId, home: string) {
-		return Array.from(pending).findLast((p) => p.board === board && p.person === person && p.offer.home === home)
-			?.session;
-	}
-	return { exclusive, propose, read, dismiss, clear, matches, candidate };
+	return { exclusive, propose, read, dismiss, matches, candidate };
 }

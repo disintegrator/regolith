@@ -341,7 +341,14 @@ export const DashboardProposal = obj({
 	expiresAt: EpochMs,
 });
 export type DashboardProposal = Static<typeof DashboardProposal>;
-export const BoardKind = BoardKindV5.evolve((e) =>
+const proposalGives = [
+	...dashboardGives,
+	"dashboardProposalSession",
+	"dashboardProposal",
+	"dismissDashboardProposal",
+	"registerDashboardProposal",
+] as const;
+export const BoardKindV6 = BoardKindV5.evolve((e) =>
 	e
 		.addMembers({
 			methods: {
@@ -353,13 +360,29 @@ export const BoardKind = BoardKindV5.evolve((e) =>
 			},
 		})
 		.changeTick("edit", { gives: ["discuss", "pin", "revise", "rerun", "supply", "proposeDashboard"] })
+		.changeTick("previewOnce", { gives: [...proposalGives] }),
+);
+
+// An opt-in is scoped to one saved registration. The page must still request a new, bounded grant.
+export const BoardKind = BoardKindV6.evolve((e) =>
+	e
+		.addMembers({
+			methods: {
+				holdDashboard: method(obj({ base: registration.base, automatic: bool() })),
+				dashboardSession: method(obj({}), nullable(SessionId)),
+				dashboardAuto: method(obj({ base: registration.base }), bool()),
+				setDashboardAuto: method(obj({ ...registration, enabled: bool() })),
+				approveDashboardAuto: method(obj({ plan: DashboardPlan }), Receipt),
+			},
+		})
 		.changeTick("previewOnce", {
 			gives: [
-				...dashboardGives,
-				"dashboardProposalSession",
-				"dashboardProposal",
-				"dismissDashboardProposal",
-				"registerDashboardProposal",
+				...proposalGives,
+				"holdDashboard",
+				"dashboardSession",
+				"dashboardAuto",
+				"setDashboardAuto",
+				"approveDashboardAuto",
 			],
 		}),
 );
