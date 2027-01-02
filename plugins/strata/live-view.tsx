@@ -356,7 +356,6 @@ interface FeedProps {
 	read: Reader;
 	original?: Capture;
 	Content: ComponentType<InvestigationProps>;
-	engine: InvestigationProps["engine"];
 }
 
 const empty: InvestigationProps["review"] = { anchors: [], threads: [] };
@@ -444,7 +443,7 @@ function Age({ checked, created }: { checked: RefObject<number>; created: number
 }
 
 /** The outer key is the board, revision and original (if any). A held version never advances under a selection. */
-export function Feed({ board, read, original, Content, engine }: FeedProps) {
+export function Feed({ board, read, original, Content }: FeedProps) {
 	const { t } = useMessages(liveMessages);
 	const view = useMessages(viewMessages);
 	const { definition, revision } = board.held.data.manifest;
@@ -566,13 +565,7 @@ export function Feed({ board, read, original, Content, engine }: FeedProps) {
 				<Refresh {...{ root, read, known, checked, blocked, input, everyMs, setCapture, setError, attempt }} />
 			)}
 			{capture ? (
-				<Content
-					{...board}
-					engine={engine}
-					capture={capture}
-					review={empty}
-					preview={{ header, hold, generation }}
-				/>
+				<Content {...board} capture={capture} review={empty} preview={{ header, hold, generation }} />
 			) : (
 				<div className={`${styles.scroller} ${layout.pending}`} data-strata-loading="">
 					{problem ?? (

@@ -105,10 +105,31 @@ export function indexFrames(frames: Frames) {
 	return { trace: new TraceIndex(frames.spans), logs };
 }
 
-/** Derive highlights separately from what was actually selected. A correlation never becomes an implicit citation. */
+type TimeColumns = { starts?: Float64Array; ends?: Float64Array; times?: Float64Array };
+
+/** Only for one immutable capture. Build columns lazily for linked targets, never for the mutable log tail. */
+export function captureInspector(capture: Capture) {
+	const columns: TimeColumns = {};
+	return (engine: Engine, selection: Selection, panelId?: string, sourceId?: string) =>
+		collect(engine, capture, columns, selection, panelId, sourceId);
+}
+
+/** A one-off call always reads the current rows, even if the caller edited them in place. */
 export function highlights(
 	engine: Engine,
+	capture: Capture,
+	selection: Selection,
+	panelId?: string,
+	sourceId?: string,
+) {
+	return collect(engine, capture, {}, selection, panelId, sourceId);
+}
+
+/** Derive highlights separately from what was actually selected. A correlation never becomes an implicit citation. */
+function collect(
+	engine: Engine,
 	{ frames, definition }: Capture,
+	columns: TimeColumns,
 	selection: Selection,
 	panelId?: string,
 	sourceId?: string,
@@ -141,16 +162,13 @@ export function highlights(
 	if (selection.interval) {
 		const { from, to } = selection.interval;
 		if (toSpans) {
-			const starts = Float64Array.from(spans, (item) => item.start);
-			const ends = Float64Array.from(spans, (item) => item.start + item.durationMs);
-			for (const i of engine.intervals(starts, ends, from, to)) spanIds.add(spans[i].id);
+			columns.starts ??= Float64Array.from(spans, (item) => item.start);
+			columns.ends ??= Float64Array.from(spans, (item) => item.start + item.durationMs);
+			for (const i of engine.intervals(columns.starts, columns.ends, from, to)) spanIds.add(spans[i].id);
 		}
 		if (toLogs) {
-			const [first, last] = engine.range(
-				Float64Array.from(logs, (row) => row.at),
-				from,
-				to,
-			);
+			columns.times ??= Float64Array.from(logs, (row) => row.at);
+			const [first, last] = engine.range(columns.times, from, to);
 			for (let i = first; i < last; i++) rowIds.add(logs[i].id);
 		}
 	}

@@ -1,5 +1,5 @@
 import { epochPlus } from "@earendil-works/pi-roam/v1";
-import type { Engine } from "./engine-core.ts";
+import { type Engine, jsEngine } from "./engine-core.ts";
 import type { Block, Interval, Series, Unit } from "./model.ts";
 
 type Stream = Series | Block;
@@ -85,6 +85,9 @@ export function sourceSample(series: Stream, index: number) {
 		: { at: epochPlus(series.start, index * series.stepMs), value: series.values[index] };
 }
 
+// Tiny dashboard buckets cost less to scan inline than to cross the Wasm boundary.
+export const summaryThreshold = 256;
+
 export function columns(
 	series: Stream,
 	engine: Engine,
@@ -96,16 +99,10 @@ export function columns(
 	// Aligned half-open buckets overlap iff start < to and start + step > from.
 	// Keep the original timestamp even when the viewport cuts through a bucket.
 	const [start, end] = engine.range(times, from - series.stepMs + 1, to);
-	let first: number | undefined;
-	let low = Infinity;
-	let high = -Infinity;
-	for (let i = start; i < end; i++) {
-		const value = values[i];
-		if (!Number.isFinite(value)) continue;
-		first ??= value;
-		if (value < low) low = value;
-		if (value > high) high = value;
-	}
+	const { first, min, max } =
+		values.length >= summaryThreshold && engine.summary
+			? engine.summary(values, start, end)
+			: jsEngine.summary(values, start, end);
 	return {
 		series,
 		projections,
@@ -114,8 +111,8 @@ export function columns(
 		start,
 		end,
 		first,
-		min: first === undefined ? undefined : low,
-		max: first === undefined ? undefined : high,
+		min,
+		max,
 		latest: end > start ? sourceSample(series, end - 1) : undefined,
 	};
 }

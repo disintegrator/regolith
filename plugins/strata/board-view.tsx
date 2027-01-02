@@ -26,9 +26,18 @@ import { dashboardMessages } from "./dashboard-messages.ts";
 import { useDashboardSession } from "./dashboard-proposal.ts";
 import { Dashboard, DashboardEntry, SessionDashboard } from "./dashboard-view.tsx";
 import { McpPreview } from "./mcp-view.tsx";
-import { type Engine, jsEngine, loadEngine } from "./engine.ts";
+import type { Engine } from "./engine.ts";
+import { usePlotEngine } from "./use-plot-engine.ts";
 import { EvidenceLink, ReviewPanel, Tray } from "./evidence.tsx";
-import { expansion, highlights, indexFrames, instant, period, sceneTarget } from "./inspection.ts";
+import {
+	captureInspector,
+	expansion,
+	type highlights,
+	indexFrames,
+	instant,
+	period,
+	sceneTarget,
+} from "./inspection.ts";
 import type { Anchor, Capture, Focus, Manifest, Review } from "./model.ts";
 import { Feed, History, LiveLinks, type Preview, SavePreview } from "./live-view.tsx";
 import { liveMessages } from "./live-messages.ts";
@@ -151,7 +160,6 @@ function Evidence(props: Props) {
 		else if (latest) route.replace({ kind: "capture", capture: latest });
 	}, [automatic, latest, route, spot.kind, props.openDashboard]);
 	const read = held.can.read;
-	const engine = useEngine();
 	if (!read || spot.kind === "invalid") return <Unavailable {...props} />;
 	if (spot.kind === "latest" && !latest && !automatic)
 		return (
@@ -169,7 +177,6 @@ function Evidence(props: Props) {
 			read={read}
 			original={original}
 			Content={Investigation}
-			engine={engine}
 		/>
 	);
 	if (spot.kind === "live" || (spot.kind === "latest" && automatic))
@@ -178,7 +185,7 @@ function Evidence(props: Props) {
 	const meta = manifest.captures.find((item) => item.id === id);
 	if (!meta) return <Unavailable {...props} />;
 	if (spot.kind === "window") return <Repeat key={meta.id} {...props} meta={meta} read={read} dashboard={dashboard} />;
-	return <Load key={meta.id} {...props} read={read} meta={meta} engine={engine} />;
+	return <Load key={meta.id} {...props} read={read} meta={meta} />;
 }
 
 /** The original on a window route supplies a comparison, not permission to requery a missing source. */
@@ -201,18 +208,6 @@ function Repeat({
 	if (value === undefined) return <p role="status">{t("loading")}</p>;
 	if (!value?.definition.binding || value.id !== meta.id || expired) return <Unavailable {...props} />;
 	return dashboard(value);
-}
-
-function useEngine() {
-	const [engine, setEngine] = useState(jsEngine);
-	useEffect(() => {
-		const controller = new AbortController();
-		void loadEngine(controller.signal).then((next) => {
-			if (!controller.signal.aborted) setEngine(next);
-		});
-		return () => controller.abort();
-	}, []);
-	return engine;
 }
 
 function Unavailable(props: Props) {
@@ -238,7 +233,7 @@ function useExpired(expiresAt: Metadata["expiresAt"]) {
 	return expiresAt === expired;
 }
 
-function Load({ read, meta, engine, ...props }: Props & { read: Reader; meta: Metadata; engine: Engine }) {
+function Load({ read, meta, ...props }: Props & { read: Reader; meta: Metadata }) {
 	const { t } = useMessages(viewMessages);
 	const { id, expiresAt, reviewVersion } = meta;
 	const expired = useExpired(expiresAt);
@@ -280,7 +275,7 @@ function Load({ read, meta, engine, ...props }: Props & { read: Reader; meta: Me
 	return (
 		<>
 			{failure}
-			<Investigation {...props} {...{ meta, capture, review, active, engine }} />
+			<Investigation {...props} {...{ meta, capture, review, active }} />
 		</>
 	);
 }
@@ -291,13 +286,14 @@ export type InvestigationProps = Props & {
 	capture: Capture;
 	review: Review;
 	active?: Anchor;
-	engine: Engine;
 };
 export type Scene = InvestigationProps & {
+	engine: Engine;
 	/** Reset unfinished gestures and local searches on explicit restore/resume, never on discussion updates. */
 	reveal: number;
 	cursor: PlotCursor;
 	lookup: ReturnType<typeof indexFrames>;
+	inspect: ReturnType<typeof captureInspector>;
 	hold?: () => void;
 	focus: Focus;
 	update: (focus: Focus) => void;
@@ -307,7 +303,7 @@ export type Scene = InvestigationProps & {
 };
 
 function Investigation(props: InvestigationProps) {
-	const { active, review, route, engine, preview } = props;
+	const { active, review, route, preview } = props;
 	// Only transforms need expanded series. Plain plots read compact blocks directly.
 	const capture = useMemo(() => {
 		const { frames, definition } = props.capture;
@@ -322,6 +318,7 @@ function Investigation(props: InvestigationProps) {
 	const [reveal, revealAgain] = useState(0);
 	const { t: label } = useMessages(liveMessages);
 	const { frames, definition } = capture;
+	const engine = usePlotEngine(frames);
 	const { t } = useMessages(viewMessages);
 	const [focus, update] = useState<Focus>(() =>
 		active?.focus.selection.span
@@ -373,12 +370,15 @@ function Investigation(props: InvestigationProps) {
 		else root.current?.focus();
 	};
 	const lookup = useMemo(() => indexFrames(frames), [frames]);
-	const lights = useMemo(() => highlights(engine, capture, focus.selection), [engine, capture, focus.selection]);
+	const inspect = useMemo(() => captureInspector(capture), [capture]);
+	const lights = useMemo(() => inspect(engine, focus.selection), [engine, inspect, focus.selection]);
 	const scene: Scene = {
 		...props,
+		engine,
 		reveal,
 		capture,
 		lookup,
+		inspect,
 		cursor,
 		focus,
 		lights,
@@ -457,10 +457,10 @@ function Investigation(props: InvestigationProps) {
 }
 
 function Display({ scene, panel }: { scene: Scene; panel: Capture["definition"]["panels"][number] }) {
-	const { engine, capture, focus, hold } = scene;
+	const { engine, inspect, focus, hold } = scene;
 	const lights = useMemo(
-		() => highlights(engine, capture, focus.selection, panel.id, focus.panel),
-		[engine, capture, focus.selection, panel.id, focus.panel],
+		() => inspect(engine, focus.selection, panel.id, focus.panel),
+		[engine, inspect, focus.selection, panel.id, focus.panel],
 	);
 	const here: Scene = {
 		...scene,
