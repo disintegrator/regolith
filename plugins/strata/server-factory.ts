@@ -7,7 +7,7 @@ import {
 	contribute,
 	defineFacet,
 	type PiRoamPrincipal,
-	type Context,
+	type Ctx,
 } from "@earendil-works/pi-roam/v1";
 import {
 	callerOf,
@@ -20,6 +20,8 @@ import {
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
 import { McpServerKind } from "@earendil-works/pi-roam/v1/mcp";
+import { serveDashboard, DashboardAccess } from "./source/dashboard-server.ts";
+import { DashboardStore, serveDashboardStore } from "./source/dashboard-store.ts";
 import { serveMcp, McpSession, mcpUnavailable, validMcpId } from "./source/mcp-server.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -58,9 +60,11 @@ export function server(
 		const once = createOnce(clock, read);
 		const pilot = createPilot(clock, provider);
 		const mcp = serveMcp(host, clock, trustedMcp);
+		serveDashboardStore(host);
+		const dashboard = serveDashboard(host, clock);
 		serveStore(host, clock, once, pilot);
 		thingServer(host, BoardKind, {
-			accepts: { 1: {}, 2: {}, 3: {} },
+			accepts: { 1: {}, 2: {}, 3: {}, 4: {} },
 			making: async ({ thing: board, input, by }, ctx) => {
 				// The make hook's principal is the server. Only `by` says who supplied the publication.
 				const maker = callerOf(by);
@@ -76,15 +80,18 @@ export function server(
 			},
 			deleted: async (board, ctx) => {
 				mcp.clear(board);
+				dashboard.clear(board);
+				await (await ctx.get(DashboardStore, {})).clear({ board }, ctx);
 				await (await ctx.get(Store, {})).clear({ board }, ctx);
 			},
 			implement: ({ thing: board, workspace, caller, self }) => {
 				const store = self.get(Store, {});
 				const things = self.get(Things, {});
+				const registrations = self.get(DashboardStore, {});
 				const runtime = self.registry(ServerRuntime);
 				function privateCall<A>(
-					action: Effect.Effect<A, RoamError, OnceAccess | McpSession>,
-					ctx: Context & { readonly principal?: PiRoamPrincipal },
+					action: Effect.Effect<A, RoamError, OnceAccess | McpSession | DashboardAccess>,
+					ctx: Ctx<PiRoamPrincipal>,
 				) {
 					if (
 						caller.kind !== "person" ||
@@ -94,30 +101,53 @@ export function server(
 						return Promise.reject(unavailable().cause);
 					const actor = callerKeyOf(caller);
 					const session = sessionOf(workspace);
+					const send = fromRoam(async (call) => {
+						const send = await runtime.value.host.root(async (root) => {
+							const { answer } = await root.get(SessionAccess, { session, callerKey: actor });
+							return (await until(answer, (x) => x !== undefined, call))?.ticks.includes("send");
+						}, call);
+						if (!send) throw mcpUnavailable().cause;
+					}).pipe(Effect.timeout(2000), Effect.mapError(mcpUnavailable));
+					const key = { person: caller.person, board };
+					const access = DashboardAccess.of({
+						person: caller.person,
+						tab: ctx.incarnation,
+						send,
+						configure: (source) =>
+							fromRoam(async (call) => {
+								const person = await things.answerOf({ workspace, thing: source, callerKey: actor }, call);
+								if (person?.kind !== McpServerKind.name || !person.ticks.includes("configure"))
+									throw mcpUnavailable().cause;
+							}).pipe(Effect.timeout(2000), Effect.mapError(mcpUnavailable)),
+						load: fromRoam((call) => registrations.load(key, call)),
+						save: (binding) => fromRoam((call) => registrations.save({ ...key, binding }, call)),
+						remove: fromRoam((call) => registrations.remove(key, call)),
+					});
 					const authorize = McpSession.of({
 						session,
 						authorize: (source) =>
-							fromRoam(async (call) => {
-								const send = await runtime.value.host.root(async (root) => {
-									const { answer } = await root.get(SessionAccess, { session, callerKey: actor });
-									return (await until(answer, (x) => x !== undefined, call))?.ticks.includes("send");
-								}, call);
-								if (!send) throw mcpUnavailable().cause;
-								const agent = callerKeyOf({ kind: "agent", session });
-								const [person, worker, editor] = await Promise.all([
-									things.answerOf({ workspace, thing: source, callerKey: actor }, call),
-									things.answerOf({ workspace, thing: source, callerKey: agent }, call),
-									things.answerOf({ workspace, thing: board, callerKey: agent }, call),
-								]);
-								if (
-									person?.kind !== McpServerKind.name ||
-									!person.ticks.includes("configure") ||
-									!worker?.ticks.includes("use") ||
-									!editor?.ticks.includes("edit")
-								)
-									throw mcpUnavailable().cause;
-								return person.name;
-							}).pipe(Effect.timeout(2000), Effect.mapError(mcpUnavailable)),
+							send.pipe(
+								Effect.andThen(
+									fromRoam(async (call) => {
+										const agent = callerKeyOf({ kind: "agent", session });
+										const [person, worker, editor] = await Promise.all([
+											things.answerOf({ workspace, thing: source, callerKey: actor }, call),
+											things.answerOf({ workspace, thing: source, callerKey: agent }, call),
+											things.answerOf({ workspace, thing: board, callerKey: agent }, call),
+										]);
+										if (
+											person?.kind !== McpServerKind.name ||
+											!person.ticks.includes("configure") ||
+											!worker?.ticks.includes("use") ||
+											!editor?.ticks.includes("edit")
+										)
+											throw mcpUnavailable().cause;
+										return person.name;
+									}),
+								),
+								Effect.timeout(2000),
+								Effect.mapError(mcpUnavailable),
+							),
 					});
 					const check = fromRoam(async (call) => {
 						const answer = await things.answerOf({ workspace, thing: board, callerKey: actor }, call);
@@ -132,30 +162,49 @@ export function server(
 						return { home, revision };
 					}).pipe(Effect.timeout(2000), Effect.mapError(unavailable));
 					return runRoam(
-						Effect.provideService(Effect.provideService(action, McpSession, authorize), OnceAccess, {
-							board,
-							actor,
-							hold: workspace,
-							person: caller.person,
-							check,
-							// Keep a live view of the destination through commit. This is a last
-							// home check, not a transaction over the things layer's permissions.
-							publish: (id, bindHome) =>
-								fromRoam((call) =>
-									runtime.value.host.root(async (root) => {
-										const place = await root.get(ThingPlace, { thing: board });
-										const currentHome = () =>
-											place.state.value.kind === "live" ? place.workspace.value : undefined;
-										bindHome(currentHome);
-										if (beforeAppend) await beforeAppend(currentHome);
-										return store.appendOnce({ board, id }, call);
-									}, call),
-								),
-						}),
+						Effect.provideService(
+							Effect.provideService(
+								Effect.provideService(action, DashboardAccess, access),
+								McpSession,
+								authorize,
+							),
+							OnceAccess,
+							{
+								board,
+								actor,
+								hold: workspace,
+								person: caller.person,
+								check,
+								// Keep a live view of the destination through commit. This is a last
+								// home check, not a transaction over the things layer's permissions.
+								publish: (id, bindHome) =>
+									fromRoam((call) =>
+										runtime.value.host.root(async (root) => {
+											const place = await root.get(ThingPlace, { thing: board });
+											const currentHome = () =>
+												place.state.value.kind === "live" ? place.workspace.value : undefined;
+											bindHome(currentHome);
+											if (beforeAppend) await beforeAppend(currentHome);
+											return store.appendOnce({ board, id }, call);
+										}, call),
+									),
+							},
+						),
 						ctx,
 					);
 				}
 				return {
+					dashboardSources: (_, ctx) => privateCall(dashboard.sources, ctx),
+					dashboardTools: ({ source }, ctx) => privateCall(dashboard.tools(source), ctx),
+					loadDashboard: (_, ctx) => privateCall(dashboard.load, ctx),
+					saveDashboard: (input, ctx) => privateCall(dashboard.save(input), ctx),
+					removeDashboard: (_, ctx) => privateCall(dashboard.remove, ctx),
+					prepareDashboard: (input, ctx) => privateCall(dashboard.prepare(input), ctx),
+					approveDashboard: ({ plan }, ctx) => privateCall(dashboard.approve(plan), ctx),
+					refreshDashboard: ({ id }, ctx) => privateCall(dashboard.refresh(id), ctx),
+					dashboardCurrent: ({ id }, ctx) => privateCall(dashboard.current(id), ctx),
+					pauseDashboard: ({ id }, ctx) => privateCall(dashboard.pause(id), ctx),
+					revokeDashboard: ({ id }, ctx) => privateCall(dashboard.revoke(id), ctx),
 					mcpEnabled: (_, ctx) => privateCall(Effect.succeed(trustedMcp !== undefined), ctx),
 					mcpSources: (_, ctx) => privateCall(mcp.sources, ctx),
 					mcpCurrent: ({ id }, ctx) => privateCall(mcp.current(id), ctx),

@@ -26,7 +26,9 @@ import { demo } from "./checkout.ts";
 import { BoardId, BoardKind, Frozen, Receipt } from "./contract.ts";
 import { Definition, Frames, Interval, Key, Mark, Note, Panel, Publication, SupplyGeneration } from "./model.ts";
 import { preview, validatePublication } from "./planner.ts";
+import { serveDashboardWorker } from "./source/dashboard-worker.ts";
 import { serveMcpWorker } from "./source/mcp-worker.ts";
+import { dashboardTool } from "./worker-dashboard.ts";
 import { edited, EditResult, replacing } from "./worker-edits.ts";
 import { Cursor, Discussion, Inspection, PreviewPage, previewPage, untrusted } from "./worker-pages.ts";
 import { asWorker, inspect, publish, Published, readThread, registerExpander } from "./worker-reads.ts";
@@ -42,11 +44,13 @@ const base = { board: BoardId, base: int({ min: 1 }) };
 
 export default defineFacet((host, self) => {
 	serveMcpWorker(host);
+	serveDashboardWorker(host);
 	registerExpander(self);
 	thingTools(self, BoardKind, {
 		description:
 			"Strata: publish boards, preview synthetic signals, freeze and inspect metrics, traces and logs, mark evidence and answer questions. Synthetic or supplied data only.",
 		tools: ({ here }) => [
+			dashboardTool,
 			defineTool({
 				name: "preflight",
 				description:

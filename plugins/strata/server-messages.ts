@@ -1,4 +1,9 @@
 export const en = {
+	tickDashboard: "Preview and share synthetic counts, or authorize private source previews and live dashboards",
+	dashboardUnavailable: "The private dashboard is unavailable. Check the session, permissions and registered sources.",
+	dashboardTool: "A dashboard tool call failed. Live refresh stopped.",
+	dashboardReply: "A reply did not match the registered mapping or time window. Live refresh stopped.",
+	dashboardEmpty: "No samples were available for this time window. Live refresh stopped.",
 	mcpReply: "The reply did not match the expected format or time window.",
 	mcpTool: "The Datadog tool call failed.",
 	mcpNoData: "Datadog returned no counts for this time window.",
@@ -28,6 +33,14 @@ export const en = {
 	noAuthor: "Only people and session agents can add to a discussion.",
 };
 export const de = {
+	tickDashboard:
+		"Synthetische Zählwerte prüfen und teilen oder private Quellenvorschauen und Live-Dashboards erlauben",
+	dashboardUnavailable:
+		"Das private Dashboard ist nicht verfügbar. Prüfe Sitzung, Berechtigungen und registrierte Quellen.",
+	dashboardTool: "Ein Toolaufruf ist fehlgeschlagen. Live-Aktualisierung gestoppt.",
+	dashboardReply:
+		"Eine Antwort entsprach nicht der registrierten Zuordnung oder dem Zeitfenster. Live-Aktualisierung gestoppt.",
+	dashboardEmpty: "Für dieses Zeitfenster lagen keine Messwerte vor. Live-Aktualisierung gestoppt.",
 	mcpReply: "Die Antwort entsprach nicht dem erwarteten Format oder Zeitfenster.",
 	mcpTool: "Der Datadog-Toolaufruf ist fehlgeschlagen.",
 	mcpNoData: "Datadog hat für dieses Zeitfenster keine Zählwerte geliefert.",

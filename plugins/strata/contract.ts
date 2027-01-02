@@ -2,6 +2,7 @@ import {
 	arr,
 	bool,
 	editor,
+	EpochMs,
 	type IdOf,
 	int,
 	method,
@@ -27,8 +28,10 @@ import {
 	Publication,
 	Review,
 	SupplyGeneration,
+	Series,
 } from "./model.ts";
 import { strataPlugin } from "./plugin.ts";
+import { DashboardRecipe, DashboardBinding, dashboardLimits } from "./source/dashboard-recipe.ts";
 
 export const BoardView = strataPlugin.view("board");
 export const OnCapture = obj({ capture: Key });
@@ -217,7 +220,7 @@ export const McpPlan = obj({
 	buckets: int(),
 });
 export type McpPlan = Static<typeof McpPlan>;
-export const BoardKind = BoardKindV3.evolve((e) =>
+export const BoardKindV4 = BoardKindV3.evolve((e) =>
 	e
 		.addMembers({
 			methods: {
@@ -247,6 +250,81 @@ export const BoardKind = BoardKindV3.evolve((e) =>
 				"prepareMcp",
 				"approveMcp",
 				"revokeMcp",
+			],
+		}),
+);
+
+export const DashboardTool = obj({ name: Key, fingerprint: Key, inputSchema: str({ max: 8192 }) });
+export type DashboardTool = Static<typeof DashboardTool>;
+const registration = { base: int({ min: 1 }), binding: DashboardBinding };
+export const DashboardPlan = obj({
+	id: Key,
+	session: SessionId,
+	board: BoardId,
+	base: registration.base,
+	home: Key,
+	recipe: DashboardRecipe,
+	bindings: arr(obj({ alias: Key, source: Key, tool: Key, fingerprint: Key, name: mcpName, generation: Key }), {
+		min: 1,
+		max: dashboardLimits.panels,
+	}),
+	expiresAt: EpochMs,
+	timeoutMs: int(),
+});
+export type DashboardPlan = Static<typeof DashboardPlan>;
+export const DashboardPanels = arr(obj({ id: Key, series: arr(Series, { max: 100 }) }), {
+	min: 1,
+	max: dashboardLimits.panels,
+});
+export const DashboardResult = obj({ createdAt: EpochMs, window: Interval, panels: DashboardPanels });
+export type DashboardResult = Static<typeof DashboardResult>;
+export const BoardKind = BoardKindV4.evolve((e) =>
+	e
+		.addMembers({
+			methods: {
+				dashboardSources: method(obj({}), arr(obj({ id: Key, name: mcpName }), { max: 16 })),
+				dashboardTools: method(obj({ source: Key }), arr(DashboardTool, { max: 128 })),
+				saveDashboard: method(obj({ ...registration, trustReadOnly: bool() })),
+				loadDashboard: method(obj({}), nullable(DashboardBinding)),
+				removeDashboard: method(obj({})),
+				prepareDashboard: method(obj(registration), DashboardPlan),
+				approveDashboard: method(obj({ plan: DashboardPlan }), Receipt),
+				dashboardCurrent: method(Receipt, bool()),
+				refreshDashboard: method(Receipt, DashboardResult),
+				pauseDashboard: method(Receipt),
+				revokeDashboard: method(Receipt),
+			},
+		})
+		.changeTick("previewOnce", {
+			label: messages.message("tickDashboard"),
+			gives: [
+				"read",
+				"prepareOnce",
+				"approveOnce",
+				"revokeOnce",
+				"shareOnce",
+				"pilotAvailable",
+				"pilotCurrent",
+				"preparePilot",
+				"approvePilot",
+				"revokePilot",
+				"mcpEnabled",
+				"mcpSources",
+				"mcpCurrent",
+				"prepareMcp",
+				"approveMcp",
+				"revokeMcp",
+				"dashboardSources",
+				"dashboardTools",
+				"saveDashboard",
+				"loadDashboard",
+				"removeDashboard",
+				"prepareDashboard",
+				"approveDashboard",
+				"dashboardCurrent",
+				"refreshDashboard",
+				"pauseDashboard",
+				"revokeDashboard",
 			],
 		}),
 );
