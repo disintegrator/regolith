@@ -70,7 +70,7 @@ export function server(
 		const dashboard = serveDashboard(host, clock);
 		serveStore(host, clock, once, pilot);
 		thingServer(host, BoardKind, {
-			accepts: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {} },
+			accepts: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {}, 7: {} },
 			making: async ({ thing: board, input, by }, ctx) => {
 				// The make hook's principal is the server. Only `by` says who supplied the publication.
 				const maker = callerOf(by);
@@ -238,7 +238,13 @@ export function server(
 									throw mcpUnavailable().cause;
 							}).pipe(Effect.timeout(2000), Effect.mapError(mcpUnavailable)),
 						load: fromRoam((call) => registrations.load(key, call)),
-						save: (binding) => fromRoam((call) => registrations.save({ ...key, binding }, call)),
+						save: (binding, presentation) =>
+							fromRoam((call) =>
+								registrations.save(
+									{ ...key, binding, ...(presentation === undefined ? {} : { presentation }) },
+									call,
+								),
+							),
 						remove: fromRoam((call) => registrations.remove(key, call)),
 					});
 					const authorize = McpSession.of({
@@ -312,6 +318,12 @@ export function server(
 					);
 				}
 				return {
+					proposeDashboardWithViews: (input, ctx) =>
+						proposalCall(dashboard.proposals.propose(input), ctx, input.person),
+					saveDashboardWithViews: (input, ctx) => privateCall(dashboard.save(input), ctx),
+					registerDashboardProposalWithViews: (input, ctx) => privateCall(dashboard.save(input, input.id), ctx),
+					dashboardPresentation: (input, ctx) => privateCall(dashboard.presentation(input), ctx),
+					readDashboardRange: (input, ctx) => privateCall(dashboard.range(input), ctx),
 					proposeDashboard: (input, ctx) => proposalCall(dashboard.proposals.propose(input), ctx, input.person),
 					dashboardProposalSession: (_, ctx) => route(ctx, false),
 					dashboardSession: (_, ctx) => route(ctx, true),

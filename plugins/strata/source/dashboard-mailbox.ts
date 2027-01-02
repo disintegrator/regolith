@@ -25,6 +25,7 @@ export interface Cycle {
 	id: string;
 	plan: DashboardPlan;
 	window: DashboardResult["window"];
+	historicalTo?: DashboardResult["window"]["to"];
 	// -1 = unclaimed. Each call consumes the next panel index before dispatch.
 	next: number;
 	deadline: number;
@@ -109,9 +110,15 @@ export function serveInbox(host: FacetHost<PiRoamPrincipal>, prune: () => void) 
 					return;
 				return cycle;
 			}
-			const advance = Effect.fnUntraced(function* (id: string, incarnation: string, index: number) {
+			const advance = Effect.fnUntraced(function* (id: string, incarnation: string, index: number, legacy = false) {
 				const cycle = active(id, incarnation);
-				if (!cycle || cycle.next !== index || index >= cycle.plan.recipe.panels.length) return yield* unavailable();
+				if (
+					!cycle ||
+					(legacy && cycle.historicalTo !== undefined) ||
+					cycle.next !== index ||
+					index >= cycle.plan.recipe.panels.length
+				)
+					return yield* unavailable();
 				yield* cycle.check;
 				if (cycle !== active(id, incarnation) || cycle.next !== index) return yield* unavailable();
 				cycle.next++;
@@ -159,8 +166,17 @@ export function serveInbox(host: FacetHost<PiRoamPrincipal>, prune: () => void) 
 				},
 				claim: ({ id }, ctx) =>
 					runRoam(
-						advance(id, ctx.incarnation, -1).pipe(
+						advance(id, ctx.incarnation, -1, true).pipe(
 							Effect.map(({ plan, window }) => structuredClone({ plan, window })),
+						),
+						ctx,
+					),
+				claimCycle: ({ id }, ctx) =>
+					runRoam(
+						advance(id, ctx.incarnation, -1).pipe(
+							Effect.map(({ plan, window, historicalTo }) =>
+								structuredClone({ plan, window, historicalTo: historicalTo ?? null }),
+							),
 						),
 						ctx,
 					),

@@ -14,6 +14,8 @@ import {
 	method,
 	nullable,
 	obj,
+	opt,
+	type Tx,
 	PersonId,
 	type PiRoamPrincipal,
 	queries,
@@ -31,7 +33,14 @@ import { valuesOf } from "../../../shared/watching.ts";
 import { BoardId, DashboardProposal } from "../contract.ts";
 import { Key } from "../model.ts";
 import { strataPlugin } from "../plugin.ts";
-import { DashboardBinding, validBinding, validRecipe } from "./dashboard-recipe.ts";
+import {
+	DashboardBinding,
+	DashboardPresentation,
+	DashboardRecipe,
+	validPresentation,
+	validBinding,
+	validRecipe,
+} from "./dashboard-recipe.ts";
 
 export const proposalTtl = 7 * 86400000;
 const key = { board: BoardId, person: PersonId };
@@ -55,17 +64,35 @@ const Visible = strataPlugin.table("dashboard-visible", {
 	key: ["board", "person"],
 	indexes: { by_person: ["person", "board"], by_session: ["session", "board", "person"] },
 });
+// Separate v1 table: old registrations, proposals, worker plans and preferences do not change shape.
+// Rows are written and removed in the same transaction as their private parent.
+const Presentations = strataPlugin.table("dashboard-presentations", {
+	version: 1,
+	columns: { ...key, session: SessionId, due: int(), data: json(DashboardPresentation, { version: 1 }) },
+	key: ["board", "person"],
+	indexes: {
+		by_person: ["person", "board"],
+		by_session: ["session", "board", "person"],
+		by_due: ["due", "board", "person"],
+	},
+});
+const savedDue = Number.MAX_SAFE_INTEGER;
+const presentation = opt(DashboardPresentation);
 const scope = { ...key, base: int({ min: 1 }), home: Key, binding: DashboardBinding };
 export const DashboardStore = strataPlugin.local("dashboard-store", {
-	version: 2,
+	version: 3,
 	params: {},
 	members: {
 		load: method(obj(key), nullable(DashboardBinding)),
-		save: method(obj({ ...key, binding: DashboardBinding })),
+		save: method(obj({ ...key, binding: DashboardBinding, presentation })),
 		remove: method(obj(key)),
 		proposal: method(obj(key), nullable(DashboardProposal)),
-		propose: method(obj({ ...key, offer: DashboardProposal })),
-		register: method(obj({ ...scope, id: Key })),
+		propose: method(obj({ ...key, offer: DashboardProposal, presentation })),
+		register: method(obj({ ...scope, id: Key, presentation })),
+		presentation: method(
+			obj({ ...key, session: SessionId, recipe: DashboardRecipe, proposal: opt(Key) }),
+			nullable(DashboardPresentation),
+		),
 		dismiss: method(obj({ ...key, id: Key })),
 		deadlines: queries(obj({ due: int() }), { next: obj({}) }),
 		sweep: method(obj({})),
@@ -88,16 +115,76 @@ export function serveDashboardStore(
 	host.serve(DashboardStore, (_, self) => {
 		const rows = self.table(Saved),
 			drafts = self.table(Drafts),
-			visible = self.table(Visible);
+			visible = self.table(Visible),
+			presentations = self.table(Presentations);
+		type Owner = { board: BoardId; person: PersonId };
+		function putPresentation(tx: Tx, where: Owner, session: SessionId, due: number, data?: DashboardPresentation) {
+			if (data?.views || data?.sourceHints?.length) tx.put(presentations, { ...where, session, due, data });
+			else tx.delete(presentations, where);
+		}
+		async function savePresentation(
+			tx: Tx,
+			where: Owner,
+			binding: DashboardBinding,
+			data?: DashboardPresentation,
+			offer?: DashboardProposal,
+		) {
+			// A legacy client cannot implicitly erase metadata, or carry it onto a different recipe or connection.
+			if (data === undefined) {
+				const previous = await tx.get(presentations, where);
+				if (!previous) return;
+				const unchanged = offer
+					? isDeepStrictEqual(offer.recipe, binding.recipe)
+					: isDeepStrictEqual((await tx.get(rows, where))?.binding, binding);
+				if (!unchanged || previous.session !== binding.session) throw unavailable();
+				data = previous.data;
+			}
+			if (
+				!validPresentation(binding.recipe, data) ||
+				data.sourceHints?.some((h) => binding.bindings.find((b) => b.alias === h.alias)?.tool !== h.tool)
+			)
+				throw unavailable();
+			putPresentation(tx, where, binding.session, savedDue, data);
+		}
+
 		return {
 			load: (where, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(rows, where);
 					return row && validBinding(row.binding) ? row.binding : null;
 				}, ctx),
-			save: ({ board, person, binding }, ctx) =>
+			presentation: ({ board, person, session, recipe, proposal }, ctx) =>
+				self.tx(async (tx) => {
+					const where = { board, person };
+					const row = await tx.get(presentations, where);
+					if (!row || row.session !== session || !validPresentation(recipe, row.data)) return null;
+					if (proposal !== undefined) {
+						const offer = (await tx.get(drafts, where))?.offer;
+						if (
+							!offer ||
+							offer.id !== proposal ||
+							offer.session !== session ||
+							row.due !== offer.expiresAt ||
+							!live(offer, await runRoam(clock, ctx)) ||
+							!isDeepStrictEqual(offer.recipe, recipe)
+						)
+							return null;
+					} else {
+						const binding = (await tx.get(rows, where))?.binding;
+						if (
+							!binding ||
+							row.due !== savedDue ||
+							binding.session !== session ||
+							!isDeepStrictEqual(binding.recipe, recipe)
+						)
+							return null;
+					}
+					return row.data;
+				}, ctx),
+			save: ({ board, person, binding, presentation }, ctx) =>
 				self.tx(async (tx) => {
 					if (!validBinding(binding)) throw unavailable();
+					await savePresentation(tx, { board, person }, binding, presentation);
 					tx.delete(drafts, { board, person });
 					tx.delete(visible, { board, person });
 					tx.put(rows, { board, person, session: binding.session, binding });
@@ -108,6 +195,7 @@ export function serveDashboardStore(
 					tx.delete(drafts, where);
 					tx.delete(visible, where);
 					tx.delete(rows, where);
+					tx.delete(presentations, where);
 					return null;
 				}, ctx),
 			proposal: (where, ctx) =>
@@ -115,15 +203,17 @@ export function serveDashboardStore(
 					const row = await tx.get(drafts, where);
 					if (!row) return null;
 					if (live(row.offer, await runRoam(clock, ctx))) return row.offer;
+					tx.delete(presentations, where);
 					tx.delete(drafts, where);
 					return null;
 				}, ctx),
-			propose: ({ board, person, offer }, ctx) =>
+			propose: ({ board, person, offer, presentation }, ctx) =>
 				self.tx(async (tx) => {
 					// No receipt or disclosure of an existing registration, draft, or exhausted quota.
 					if (board !== offer.board || (await tx.get(rows, { board, person }))) return null;
 					const now = await runRoam(clock, ctx);
-					if (!live(offer, now)) return null;
+					if (!live(offer, now) || (presentation !== undefined && !validPresentation(offer.recipe, presentation)))
+						return null;
 					const active = (
 						await tx.page(
 							drafts,
@@ -138,10 +228,11 @@ export function serveDashboardStore(
 							: active.length >= 128 || active.filter((r) => r.session === offer.session).length >= 16
 					)
 						return null;
+					putPresentation(tx, { board, person }, offer.session, offer.expiresAt, presentation);
 					tx.put(drafts, { board, person, session: offer.session, due: offer.expiresAt, offer });
 					return null;
 				}, ctx),
-			register: ({ board, person, id, base, home, binding }, ctx) =>
+			register: ({ board, person, id, base, home, binding, presentation }, ctx) =>
 				self.tx(async (tx) => {
 					const where = { board, person };
 					const offer = (await tx.get(drafts, where))?.offer;
@@ -157,6 +248,7 @@ export function serveDashboardStore(
 						!live(offer, await runRoam(clock, ctx))
 					)
 						throw unavailable();
+					await savePresentation(tx, where, binding, presentation, offer);
 					// The recipient may edit the proposal before approving it. Only the explicitly reviewed binding is saved.
 					tx.delete(drafts, where);
 					tx.delete(visible, where);
@@ -166,7 +258,10 @@ export function serveDashboardStore(
 			dismiss: ({ board, person, id }, ctx) =>
 				self.tx(async (tx) => {
 					const where = { board, person };
-					if ((await tx.get(drafts, where))?.offer.id === id) tx.delete(drafts, where);
+					if ((await tx.get(drafts, where))?.offer.id === id) {
+						tx.delete(drafts, where);
+						tx.delete(presentations, where);
+					}
 					return null;
 				}, ctx),
 			deadlines: self.queries(
@@ -178,6 +273,7 @@ export function serveDashboardStore(
 				self.tx(async (tx) => {
 					const now = await runRoam(clock, ctx);
 					tx.deleteWhere(drafts, (r) => lte(r.due, now));
+					tx.deleteWhere(presentations, (r) => lte(r.due, now));
 					return null;
 				}, ctx),
 			auto: ({ board, person, base, home, binding }, ctx) =>
@@ -213,6 +309,7 @@ export function serveDashboardStore(
 				self.tx(async (tx) => {
 					tx.deleteWhere(rows, (r) => eq(r.board, board));
 					tx.deleteWhere(drafts, (r) => eq(r.board, board));
+					tx.deleteWhere(presentations, (r) => eq(r.board, board));
 					tx.deleteWhere(visible, (r) => eq(r.board, board));
 					return null;
 				}, ctx),
@@ -220,6 +317,7 @@ export function serveDashboardStore(
 				self.tx(async (tx) => {
 					tx.deleteWhere(rows, (r) => eq(r.session, session));
 					tx.deleteWhere(drafts, (r) => eq(r.session, session));
+					tx.deleteWhere(presentations, (r) => eq(r.session, session));
 					tx.deleteWhere(visible, (r) => eq(r.session, session));
 					return null;
 				}, ctx),
@@ -228,6 +326,7 @@ export function serveDashboardStore(
 					if (persons.length) {
 						tx.deleteWhere(rows, (r) => inArray(r.person, persons));
 						tx.deleteWhere(drafts, (r) => inArray(r.person, persons));
+						tx.deleteWhere(presentations, (r) => inArray(r.person, persons));
 						tx.deleteWhere(visible, (r) => inArray(r.person, persons));
 					}
 					return null;

@@ -8,6 +8,7 @@ import {
 	method,
 	nullable,
 	obj,
+	oneOf,
 	opt,
 	participant,
 	PersonId,
@@ -32,7 +33,12 @@ import {
 	Series,
 } from "./model.ts";
 import { strataPlugin } from "./plugin.ts";
-import { DashboardRecipe, DashboardBinding, dashboardLimits } from "./source/dashboard-recipe.ts";
+import {
+	DashboardPresentation,
+	DashboardRecipe,
+	DashboardBinding,
+	dashboardLimits,
+} from "./source/dashboard-recipe.ts";
 
 export const BoardView = strataPlugin.view("board");
 export const OnCapture = obj({ capture: Key });
@@ -364,7 +370,15 @@ export const BoardKindV6 = BoardKindV5.evolve((e) =>
 );
 
 // An opt-in is scoped to one saved registration. The page must still request a new, bounded grant.
-export const BoardKind = BoardKindV6.evolve((e) =>
+const visitGives = [
+	...proposalGives,
+	"holdDashboard",
+	"dashboardSession",
+	"dashboardAuto",
+	"setDashboardAuto",
+	"approveDashboardAuto",
+] as const;
+export const BoardKindV7 = BoardKindV6.evolve((e) =>
 	e
 		.addMembers({
 			methods: {
@@ -376,13 +390,45 @@ export const BoardKind = BoardKindV6.evolve((e) =>
 			},
 		})
 		.changeTick("previewOnce", {
+			gives: [...visitGives],
+		}),
+);
+
+// Presentation travels separately: v5–7 recipes, grants and worker queries retain their exact schemas.
+const presentationRegistration = { ...registration, trustReadOnly: bool(), presentation: DashboardPresentation };
+export const DashboardRange = obj({ ...registration, minutes: oneOf(15, 30, 60), to: nullable(EpochMs) });
+export type DashboardRange = Static<typeof DashboardRange>;
+export const BoardKind = BoardKindV7.evolve((e) =>
+	e
+		.addMembers({
+			methods: {
+				proposeDashboardWithViews: method(
+					obj({
+						base: registration.base,
+						person: PersonId,
+						recipe: DashboardRecipe,
+						presentation: DashboardPresentation,
+					}),
+				),
+				saveDashboardWithViews: method(obj(presentationRegistration)),
+				registerDashboardProposalWithViews: method(obj({ ...presentationRegistration, id: Key })),
+				dashboardPresentation: method(
+					obj({ base: registration.base, recipe: DashboardRecipe }),
+					nullable(DashboardPresentation),
+				),
+				readDashboardRange: method(DashboardRange, obj({ id: Key, snapshot: DashboardResult })),
+			},
+		})
+		.changeTick("edit", {
+			gives: ["discuss", "pin", "revise", "rerun", "supply", "proposeDashboard", "proposeDashboardWithViews"],
+		})
+		.changeTick("previewOnce", {
 			gives: [
-				...proposalGives,
-				"holdDashboard",
-				"dashboardSession",
-				"dashboardAuto",
-				"setDashboardAuto",
-				"approveDashboardAuto",
+				...visitGives,
+				"saveDashboardWithViews",
+				"registerDashboardProposalWithViews",
+				"dashboardPresentation",
+				"readDashboardRange",
 			],
 		}),
 );

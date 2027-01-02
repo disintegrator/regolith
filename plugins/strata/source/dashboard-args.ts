@@ -39,6 +39,37 @@ export function dashboardSlots({ from, to }: Interval) {
 	return slots;
 }
 
+// The end, not the beginning, must be within 30 days of the last complete minute.
+export function dashboardRangeEnd(to: number, now: number) {
+	const latest = Math.floor(now / stepMs) * stepMs;
+	return (
+		Number.isSafeInteger(now) &&
+		now <= 8640000000000000 &&
+		Number.isSafeInteger(to) &&
+		to >= 0 &&
+		to % stepMs === 0 &&
+		to <= latest &&
+		to >= latest - 30 * 86400000
+	);
+}
+
+// An ordinary one-shot recipe is still a rolling request. Only an explicit server range claim
+// pins a different end, and then only on the one-shot recipe derived for that claim.
+export function dashboardClaimWindow(
+	recipe: Pick<DashboardRecipe, "minutes" | "refresh">,
+	window: Interval,
+	historicalTo: number | null,
+	now: number,
+) {
+	return (
+		dashboardSlots(window) === recipe.minutes &&
+		window.to <= now &&
+		(historicalTo === null
+			? now - window.to < 180000
+			: recipe.refresh === 0 && historicalTo === window.to && dashboardRangeEnd(historicalTo, now))
+	);
+}
+
 export function dashboardArgs(
 	panel: DashboardPanel,
 	window: Interval,

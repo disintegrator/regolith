@@ -33,6 +33,7 @@ import {
 import { pluginRepository } from "../../../shared/testing.ts";
 import { BoardKind, type BoardId, type DashboardResult } from "../contract.ts";
 import { DashboardChannel } from "../source/dashboard-channel.ts";
+import { dashboardViews } from "../source/dashboard-views.ts";
 import type { DashboardBinding, DashboardRecipe } from "../source/dashboard-recipe.ts";
 import { tool as metricTool } from "./mcp-fixture.ts";
 import { jsEngine } from "../engine-core.ts";
@@ -40,6 +41,9 @@ import { channels, columns, path, plotCursor, scale } from "../plot.ts";
 import {
 	endpoint,
 	recipe,
+	historyRecipe,
+	mappedReply,
+	presentation,
 	groupedQuery,
 	groupedReply,
 	largeRecipe,
@@ -937,6 +941,245 @@ for (const cause of [
 		}
 	});
 }
+
+it("maps two historical sources to direct, overlay and ratio views with one read per source", async () => {
+	const { reply } = right.behavior;
+	const to = ids.epochMs(start - 29 * 86_400_000);
+	const from = to - 30 * 60_000;
+	try {
+		right.behavior.reply = async () => {
+			order.push(right.alias);
+			return mappedReply(right.calls.at(-1));
+		};
+		await onWorker((agent, ctx) =>
+			agent.proposeDashboardWithViews!({ base: 1, person: ann.person, recipe: historyRecipe, presentation }, ctx),
+		);
+		await onBoard(async (ref, ctx) => {
+			const before = ref.manifest!.value;
+			const proposal = await ref.dashboardProposal!({}, ctx);
+			assert.ok(proposal);
+			const addressed = { base: 1, recipe: proposal.recipe };
+			assert.deepEqual(await ref.dashboardPresentation!(addressed, ctx), presentation);
+			await onBoard(
+				async (peer, call) => assert.equal(await peer.dashboardPresentation!(addressed, call), null),
+				other,
+			);
+			const binding = await discover(ref, ctx, proposal.recipe);
+			await ref.registerDashboardProposalWithViews!(
+				{ base: 1, binding, id: proposal.id, presentation, trustReadOnly: true },
+				ctx,
+			);
+			const saved = await ref.dashboardPresentation!(addressed, ctx);
+			assert.deepEqual(saved, presentation);
+			assert.deepEqual([left.calls, right.calls], [[], []]);
+			const { id, snapshot } = await ref.readDashboardRange!({ base: 1, binding, minutes: 30, to }, ctx);
+			assert.deepEqual(snapshot.window, { from, to });
+			assert.deepEqual(order, ["left", "right"]);
+			for (const local of [left, right])
+				assert.deepEqual(local.calls, [
+					{ name: local.name, arguments: { start: from, end: to, sample: `${local.alias}:demo` } },
+				]);
+			assert.deepEqual(
+				snapshot.panels.map((p) => p.series.length),
+				[2, 2],
+			);
+			const result = dashboardViews({ ...binding.recipe, ...saved }, snapshot);
+			assert.ok(result);
+			assert.deepEqual(result.window, snapshot.window);
+			assert.deepEqual(
+				result.panels.map((p) => [p.id, p.series.length]),
+				[
+					["direct", 2],
+					["mapped", 2],
+					["combined", 4],
+					["ratio", 2],
+				],
+			);
+			const [direct, mapped, overlay, ratio] = result.panels;
+			assert.deepEqual(direct!.series[0]!.samples, snapshot.panels[0]!.series[0]!.samples);
+			assert.deepEqual(
+				mapped!.series
+					.find((s) => s.label === "north")!
+					.samples.slice(0, 4)
+					.map((p) => p.value),
+				[2, 0, null, 2],
+			);
+			assert.deepEqual(
+				overlay!.series.map((s) => s.label),
+				["Panel 1 · north", "Panel 1 · south", "Panel 2 · south", "Panel 2 · north"],
+			);
+			assert.deepEqual(
+				overlay!.series.map((s) => s.samples),
+				snapshot.panels.flatMap((p) => p.series.map((s) => s.samples)),
+			);
+			assert.deepEqual(
+				ratio!.series.map((s) => [s.label, s.unit]),
+				[
+					["north", "scalar"],
+					["south", "scalar"],
+				],
+			);
+			for (const series of ratio!.series) {
+				const expected = Array.from({ length: 30 }, (_, i) => ({
+					at: from + i * 60_000,
+					value: series.label === "south" ? (20 + i) / 4 : i === 1 || i === 2 ? null : i / 2,
+				}));
+				assert.deepEqual(series.samples, expected);
+			}
+			assert.doesNotMatch(JSON.stringify(result), /diagnostic|read_counts|read_metrics/);
+			assert.deepEqual(await ref.loadDashboard!({}, ctx), binding);
+			assert.deepEqual(ref.manifest!.value, before);
+			assert.equal(await ref.dashboardCurrent!({ id }, ctx), true);
+			await assert.rejects(ref.refreshDashboard!({ id }, ctx));
+			await setTime(start + 300_001);
+			assert.equal(await ref.dashboardCurrent!({ id }, ctx), false);
+		});
+		assert.deepEqual(order, ["left", "right"]);
+	} finally {
+		right.behavior.reply = reply;
+	}
+});
+
+it("keeps registered views on failed edits and refuses mismatched source hints", async () => {
+	await onBoard(async (ref, ctx) => {
+		const binding = await discover(ref, ctx, historyRecipe);
+		const input = { base: 1, binding, trustReadOnly: true };
+		const sourceHints = [left, right].map(({ name, alias }) => ({ alias, server: `Fixture ${alias}`, tool: name }));
+		const metadata = { ...presentation, sourceHints };
+		await ref.saveDashboardWithViews!({ ...input, presentation: metadata }, ctx);
+		const lookup = () => ref.dashboardPresentation!({ base: 1, recipe: historyRecipe }, ctx);
+		assert.deepEqual(await lookup(), metadata);
+		const mismatch = { ...sourceHints[0]!, server: sourceHints[1]!.server };
+		await assert.rejects(
+			ref.saveDashboardWithViews!({ ...input, presentation: { ...metadata, sourceHints: [mismatch] } }, ctx),
+		);
+		await assert.rejects(
+			ref.saveDashboardWithViews!(
+				{ ...input, presentation: { views: [{ ...presentation.views![0]!, inputs: ["missing"] }] } },
+				ctx,
+			),
+		);
+		const changed = { ...binding, recipe: { ...historyRecipe, title: "Edited" } };
+		await assert.rejects(ref.saveDashboard!({ ...input, binding: changed }, ctx));
+		assert.deepEqual(await lookup(), metadata);
+		assert.deepEqual(await ref.loadDashboard!({}, ctx), binding);
+		await ref.saveDashboardWithViews!({ ...input, presentation: {} }, ctx);
+		assert.equal((await lookup())?.views, undefined);
+	});
+	assert.deepEqual([left.calls, right.calls], [[], []]);
+});
+
+it("stops an earlier window between sources when another tab replaces the saved setup", async () => {
+	const { reply } = left.behavior;
+	const tab = await server.client(ann, context);
+	try {
+		await onBoard(async (ref, ctx) => {
+			const binding = await discover(ref, ctx);
+			const saved = { base: 1, binding, trustReadOnly: true };
+			await ref.saveDashboard!(saved, ctx);
+			const changed = { ...binding, recipe: { ...recipe, title: "Replacement" } };
+			const input = { base: 1, binding, minutes: 15 as const, to: ids.epochMs(start - 86_400_000) };
+			let replacement: Promise<unknown> | undefined;
+			left.behavior.reply = async (cancelled) => {
+				replacement = onBoard((peer, call) => peer.saveDashboard!({ ...saved, binding: changed }, call), tab);
+				await replacement;
+				return reply(cancelled);
+			};
+			await assert.rejects(ref.readDashboardRange!(input, ctx));
+			// The first tab can hear about the cancelled cycle before the saving tab gets its confirmation.
+			assert.ok(replacement);
+			await replacement;
+			assert.deepEqual(await ref.loadDashboard!({}, ctx), changed);
+			await assert.rejects(ref.readDashboardRange!(input, ctx));
+		});
+		assert.equal(left.calls.length, 1);
+		assert.equal(right.calls.length, 0);
+	} finally {
+		left.behavior.reply = reply;
+	}
+});
+
+it("rejects unregistered, out-of-scope and stale historical reads before dispatch", async () => {
+	await onBoard(async (ref, ctx) => {
+		const binding = await discover(ref, ctx);
+		const input = { base: 1, binding, minutes: 15 as const, to: ids.epochMs(start - 3_600_000) };
+		await assert.rejects(ref.readDashboardRange!(input, ctx));
+		await ref.saveDashboard!({ base: 1, binding, trustReadOnly: true }, ctx);
+		await onBoard(async (peer, call) => {
+			await assert.rejects(peer.readDashboardRange!(input, call));
+		}, other);
+		await onWorker(async (agent, call) => {
+			if (agent.readDashboardRange) await assert.rejects(agent.readDashboardRange(input, call));
+		});
+		for (const to of [start + 60_000, start - 1, start - 30 * 86_400_000 - 60_000])
+			await assert.rejects(ref.readDashboardRange!({ ...input, to: ids.epochMs(to) }, ctx));
+		const edited = {
+			...binding,
+			recipe: { ...binding.recipe, filters: [{ ...recipe.filters[0]!, value: "changed" }] },
+		};
+		await assert.rejects(ref.readDashboardRange!({ ...input, binding: edited }, ctx));
+		await role(second, false, "viewer");
+		try {
+			await assert.rejects(ref.readDashboardRange!(input, ctx));
+		} finally {
+			await role(second, false, "editor");
+		}
+		assert.ok((await ref.revise!({ base: 1, definition: ref.manifest!.value.definition }, ctx)).applied);
+		await assert.rejects(ref.readDashboardRange!(input, ctx));
+	});
+	assert.deepEqual([left.calls, right.calls], [[], []]);
+});
+
+it("rejects overlapping history reads and never turns a paused automatic grant back on", async () => {
+	const { reply } = left.behavior;
+	try {
+		await onBoard(async (ref, ctx) => {
+			const binding = await discover(ref, ctx);
+			const plan = await register(ref, ctx, binding);
+			await ref.setDashboardAuto!({ base: 1, binding, enabled: true }, ctx);
+			const grant = await ref.approveDashboardAuto!({ plan }, ctx);
+			await ref.pauseDashboard!(grant, ctx);
+			const request = { base: 1, binding, minutes: 15 as const, to: ids.epochMs(start - 3_600_000) };
+			const read = () => ref.readDashboardRange!(request, ctx);
+			let denied = false;
+			left.behavior.reply = async (cancelled) => {
+				if (left.calls.length === 1) {
+					await assert.rejects(read());
+					denied = true;
+				}
+				return reply(cancelled);
+			};
+			const { id, snapshot } = await read();
+			assert.ok(denied);
+			checkCycle(snapshot, request.to, 0);
+			await ref.revokeDashboard!({ id }, ctx);
+			assert.equal(await ref.dashboardAuto!({ base: 1 }, ctx), true);
+			await setTime(start + 60_000);
+			await assert.rejects(ref.refreshDashboard!(grant, ctx));
+			await ref.revokeDashboard!(grant, ctx);
+		});
+		assert.deepEqual(order, ["left", "right"]);
+	} finally {
+		left.behavior.reply = reply;
+	}
+});
+
+it("reads a one-shot latest range without modifying or reactivating the saved cadence", async () => {
+	await onBoard(async (ref, ctx) => {
+		const binding = await discover(ref, ctx);
+		await ref.saveDashboard!({ base: 1, binding, trustReadOnly: true }, ctx);
+		const { id, snapshot } = await ref.readDashboardRange!({ base: 1, binding, minutes: 60, to: null }, ctx);
+		assert.deepEqual(snapshot.window, { from: start - 3_600_000, to: start });
+		assert.equal(snapshot.panels[0]!.series[0]!.samples.length, 60);
+		await setTime(start + 60_000);
+		await assert.rejects(ref.refreshDashboard!({ id }, ctx));
+		assert.deepEqual(await ref.loadDashboard!({}, ctx), binding);
+		assert.equal(await ref.dashboardAuto!({ base: 1 }, ctx), false);
+		await ref.revokeDashboard!({ id }, ctx);
+		assert.equal(await ref.dashboardCurrent!({ id }, ctx), false);
+	});
+	assert.deepEqual(order, ["left", "right"]);
+});
 
 it("delivers seven grouped panels over the worker and page links and plots all 260 streams", async () => {
 	await page.root(async (call) => {

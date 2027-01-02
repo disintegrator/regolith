@@ -1,14 +1,21 @@
 // Offline. Import into the editor, never into a source binding. No lookup, interpolation or execution here.
 import * as Predicate from "effect/Predicate";
 import { formulaReference } from "./dashboard-formula.ts";
-import { dashboardLimits, type DashboardPanel, type DashboardRecipe, validRecipe } from "./dashboard-recipe.ts";
+import {
+	dashboardLimits,
+	type DashboardPanel,
+	type DashboardRecipe,
+	type DashboardPresentation,
+	validPresentation,
+	validRecipe,
+} from "./dashboard-recipe.ts";
 
 export const dashboardImportLimit = 524288;
 type Language = "en" | "de";
 const messages = {
 	invalid: [
-		"Check the dashboard JSON, size and filter values. Remove credentials and source bindings.",
-		"Dashboard-JSON, Größe und Filterwerte prüfen. Zugangsdaten und Quellenbindungen entfernen.",
+		"Check the dashboard JSON, size, filter values, views and source hints. Remove credentials and source bindings.",
+		"Dashboard-JSON, Größe, Filterwerte, Ansichten und Quellenhinweise prüfen. Zugangsdaten und Quellenbindungen entfernen.",
 	],
 	unsupported: [
 		"No supported timeseries. Check the metric queries and template variables.",
@@ -70,10 +77,19 @@ function portable(value: unknown) {
 }
 
 /** Export the recipe itself. Do not silently strip unknown fields from a binding, snapshot or newer format. */
-export function exportDashboard(recipe: DashboardRecipe, language: Language = "en"): string {
+export function exportDashboard(
+	recipe: DashboardRecipe,
+	language: Language = "en",
+	presentation?: DashboardPresentation,
+): string {
 	try {
 		inspect(recipe);
-		const text = JSON.stringify(portable(recipe), null, 2);
+		portable(recipe);
+		if (presentation !== undefined) {
+			inspect(presentation);
+			if (!validPresentation(recipe, presentation)) throw new Error();
+		}
+		const text = JSON.stringify({ ...recipe, presentation }, null, 2);
 		if (text.length <= dashboardImportLimit) return text;
 	} catch {
 		/* Never expose parser diagnostics. */
@@ -210,7 +226,7 @@ function convert(input: Record<string, unknown>, warnings: Set<Message>) {
 export function importDashboard(
 	raw: string,
 	language: Language = "en",
-): { recipe: DashboardRecipe; warnings: string[] } {
+): { recipe: DashboardRecipe; presentation?: DashboardPresentation; warnings: string[] } {
 	try {
 		if (raw.length > dashboardImportLimit) throw new Error();
 		const input: unknown = JSON.parse(raw);
@@ -221,6 +237,12 @@ export function importDashboard(
 		let encoded = 0;
 		for (const [token] of raw.matchAll(/"(?:[^"\\]|\\.)*"|:/g)) if (token === ":") encoded++;
 		if (encoded !== fields) throw new Error();
+		if ("presentation" in input) {
+			const { presentation, ...definition } = input;
+			const recipe = portable(definition);
+			if (!validPresentation(recipe, presentation)) throw new Error();
+			return { recipe, presentation, warnings: [] };
+		}
 		if ("version" in input || "panels" in input || !("widgets" in input))
 			return { recipe: portable(input), warnings: [] };
 		const warnings = new Set<Message>();

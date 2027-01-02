@@ -4,7 +4,12 @@ import { it } from "node:test";
 import { dashboardArgs, dashboardWindow } from "../source/dashboard-args.ts";
 import { safeFormula } from "../source/dashboard-formula.ts";
 import { dashboardImportLimit, exportDashboard, importDashboard } from "../source/dashboard-import.ts";
-import { dashboardLimits, type DashboardRecipe, validRecipe } from "../source/dashboard-recipe.ts";
+import {
+	dashboardLimits,
+	type DashboardPresentation,
+	type DashboardRecipe,
+	validRecipe,
+} from "../source/dashboard-recipe.ts";
 
 const query = "avg:fixture.signal{$zone} by {rack}.weighted()";
 const metric = { name: "sample", data_source: "metrics", query };
@@ -194,4 +199,27 @@ it("restricts portable formulas to bounded expressions on query0, not other name
 		"query0" + " + 2".repeat(150),
 	])
 		assert.equal(safeFormula(invalid), false);
+});
+
+it("round-trips custom views and logical hints without accepting hidden connections or dangling references", () => {
+	const presentation = {
+		views: [
+			{ id: "first", title: "First", inputs: ["a"], unit: "scalar", operation: "overlay", display: "line" },
+			{ id: "second", title: "Second", inputs: ["b"], unit: "count", operation: "overlay", display: "value" },
+		],
+		sourceHints: [{ alias: "two", server: "Metrics", tool: "read_counts" }],
+	} satisfies DashboardPresentation;
+	const text = exportDashboard(mixed, "en", presentation);
+	assert.deepEqual(JSON.parse(text), { ...mixed, presentation });
+	assert.deepEqual(importDashboard(text), { recipe: mixed, presentation, warnings: [] });
+	for (const invalid of [
+		{ ...presentation, views: presentation.views.slice(1) },
+		{ ...presentation, grant: true },
+		{ ...presentation, sourceHints: [{ ...presentation.sourceHints[0]!, source: "private-id" }] },
+		{ ...presentation, sourceHints: [{ ...presentation.sourceHints[0]!, alias: "unknown" }] },
+	]) {
+		assert.throws(() => importDashboard(JSON.stringify({ ...mixed, presentation: invalid })));
+		assert.throws(() => exportDashboard(mixed, "en", invalid));
+	}
+	assert.throws(() => importDashboard(JSON.stringify({ title: "Dashboard", widgets: [single], presentation })));
 });

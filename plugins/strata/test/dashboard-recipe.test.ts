@@ -8,6 +8,9 @@ import { BoardKind, DashboardPlan, DashboardPanels } from "../contract.ts";
 import { strataPlugin } from "../plugin.ts";
 import {
 	dashboardLimits,
+	type DashboardPresentation,
+	validPresentation,
+	validViews,
 	type DashboardBinding,
 	type DashboardRecipe,
 	type DashboardPanel,
@@ -374,5 +377,149 @@ it("never infers auto from a save; reloads only an exact opt-in and revokes it o
 			await clear();
 			assert.equal(await store.auto(scope, ctx), false);
 		}
+	}, context);
+});
+
+const overlay = {
+	id: "both",
+	title: "Together",
+	group: "Overview",
+	display: "line",
+	operation: "overlay",
+	inputs: [first.id, second.id],
+	unit: "count",
+} as const;
+const layout: DashboardPresentation = {
+	views: [
+		{ ...overlay, inputs: [...overlay.inputs] },
+		{
+			id: "fraction",
+			title: "Relative",
+			display: "value",
+			unit: "%",
+			operation: "percent",
+			inputs: [second.id, first.id],
+			align: "singleton",
+		},
+	],
+	sourceHints: [
+		{ alias: "left", server: "Example Metrics", tool: "read_counts" },
+		{ alias: "right", server: "Example Monitor", tool: datadogTool },
+	],
+};
+it("keeps views separate from legacy queries and rejects hidden inputs, incompatible units and unsafe source hints", () => {
+	assert.ok(validPresentation(recipe, layout));
+	assert.ok(validPresentation(recipe, {}));
+	assert.ok(!validRecipe({ ...recipe, ...layout }));
+	for (const operation of ["sum", "difference", "ratio", "percent", "overlay"]) {
+		const unit = operation === "ratio" ? "scalar" : operation === "percent" ? "%" : "count";
+		assert.ok(validPresentation(recipe, { views: [{ ...overlay, operation, unit }] }));
+	}
+	for (const changes of [
+		{ inputs: [first.id] },
+		{ inputs: [first.id, first.id, second.id] },
+		{ inputs: [first.id, "otherView"] },
+		{ operation: "eval" },
+		{ operation: "ratio" },
+		{ align: "position" },
+		{ unit: "ms" },
+		{ source: "secret" },
+	])
+		assert.ok(!validPresentation(recipe, { views: [{ ...overlay, ...changes }] }));
+	assert.ok(!validViews({ panels: [first, { ...second, unit: "ms" }], views: layout.views }));
+	assert.ok(!validPresentation(recipe, { views: [overlay, overlay] }));
+	assert.ok(
+		!validPresentation(recipe, { views: Array.from({ length: 17 }, (_, i) => ({ ...overlay, id: `v${i}` })) }),
+	);
+	const hint = layout.sourceHints![0]!;
+	for (const changes of [
+		{ alias: "missing" },
+		{ tool: "delete_metrics" },
+		{ tool: datadogTool },
+		{ server: "Bearer hidden" },
+		{ server: "https://example.invalid" },
+		{ server: "a".repeat(32) },
+		{ server: "00000000-0000-0000-0000-000000000000" },
+		{ source: "private" },
+		{ fingerprint: "hidden" },
+	])
+		assert.ok(!validPresentation(recipe, { sourceHints: [{ ...hint, ...changes }] }));
+	assert.ok(!validPresentation(recipe, { sourceHints: [hint, hint] }));
+	assert.ok(!validPresentation(recipe, { ...layout, binding }));
+});
+
+it("persists presentation only with the addressed draft or exact saved recipe, including across legacy writes", async (t) => {
+	let now = 1_000_000;
+	const root = fileURLToPath(new URL("../", import.meta.url));
+	const current = Effect.sync(() => now);
+	const k = await kindServer(
+		{ name: strataPlugin.name, root, server: defineFacet((host) => serveDashboardStore(host, current)) },
+		BoardKind,
+		context,
+	);
+	t.after(() => k.close());
+	const key = { board: ids.thing("layout", BoardKind), person: ids.person("reader") };
+	const offer = {
+		board: key.board,
+		id: "prop",
+		home: "home",
+		base: 2,
+		session: binding.session,
+		recipe,
+		expiresAt: ids.epochMs(now + proposalTtl),
+	};
+	const saved = { ...key, session: binding.session, recipe };
+	const draft = { ...saved, proposal: offer.id };
+	const changed = { ...binding, recipe: { ...recipe, title: "Amended" } };
+	const accept = { ...key, id: offer.id, base: offer.base, home: offer.home, binding };
+	await k.host.root(async (ctx) => {
+		const store = await ctx.get(DashboardStore, {});
+		await store.propose({ ...key, offer, presentation: layout }, ctx);
+		assert.deepEqual(await store.presentation(draft, ctx), layout);
+		for (const mismatch of [
+			{ person: ids.person("other") },
+			{ session: ids.session("other") },
+			{ proposal: "previous" },
+			{ recipe: changed.recipe },
+		])
+			assert.equal(await store.presentation({ ...draft, ...mismatch }, ctx), null);
+		assert.equal(await store.presentation(saved, ctx), null);
+		await assert.rejects(store.register({ ...accept, binding: changed }, ctx));
+		await store.register(accept, ctx);
+		assert.equal(await store.presentation(draft, ctx), null);
+		assert.deepEqual(await store.presentation(saved, ctx), layout);
+	}, context);
+	await k.reload();
+	await k.host.root(async (ctx) => {
+		const store = await ctx.get(DashboardStore, {});
+		now = offer.expiresAt;
+		await store.sweep({}, ctx);
+		assert.deepEqual(await store.presentation(saved, ctx), layout);
+		await store.save({ ...key, binding }, ctx);
+		await assert.rejects(store.save({ ...key, binding: changed }, ctx));
+		await assert.rejects(
+			store.save(
+				{
+					...key,
+					binding,
+					presentation: { sourceHints: [{ alias: "left", server: "Example Metrics", tool: "get_counts" }] },
+				},
+				ctx,
+			),
+		);
+		assert.deepEqual(await store.presentation(saved, ctx), layout);
+		await store.save({ ...key, binding: changed, presentation: layout }, ctx);
+		assert.equal(await store.presentation(saved, ctx), null);
+		assert.deepEqual(await store.presentation({ ...saved, recipe: changed.recipe }, ctx), layout);
+		await store.save({ ...key, binding, presentation: {} }, ctx);
+		assert.equal(await store.presentation(saved, ctx), null);
+		await store.remove(key, ctx);
+		now = 1_000_000;
+		await store.propose({ ...key, offer, presentation: layout }, ctx);
+		now = offer.expiresAt;
+		assert.equal(await store.presentation(draft, ctx), null);
+		await store.sweep({}, ctx);
+		await store.save({ ...key, binding }, ctx);
+		assert.equal(await store.presentation(saved, ctx), null);
 	}, context);
 });

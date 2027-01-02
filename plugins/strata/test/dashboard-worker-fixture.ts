@@ -1,6 +1,6 @@
 // Two separate synthetic MCP things, sharing only the HTTP protocol fixture and an ordered call log.
 import * as Schema from "effect/Schema";
-import type { DashboardRecipe } from "../source/dashboard-recipe.ts";
+import type { DashboardPresentation, DashboardRecipe } from "../source/dashboard-recipe.ts";
 import { fixture, response, tool } from "./mcp-fixture.ts";
 
 export const recipe: DashboardRecipe = {
@@ -51,14 +51,67 @@ export async function endpoint(alias: "left" | "right", order: string[]) {
 	local.behavior.reply = async () => {
 		order.push(alias);
 		const {
-			arguments: { start },
+			arguments: { start, end },
 		} = decode(local.calls.at(-1));
-		const rows = Array.from({ length: 15 }, (_, i) =>
+		const rows = Array.from({ length: Math.min(60, (end - start) / 60_000) }, (_, i) =>
 			["north", "south"].map((label, j) => ({ label, t: start + i * 60_000, v: offset + 20 * j + i })),
 		).flat();
 		return { content: [], structuredContent: { rows, unused: "private diagnostic" } };
 	};
 	return { ...local, alias, name };
+}
+
+// Two incompatible row layouts: milliseconds on the left, nested seconds on the right.
+const [direct, mapped] = recipe.panels;
+export const historyRecipe: DashboardRecipe = {
+	...recipe,
+	panels: [
+		direct!,
+		{
+			...mapped!,
+			query: {
+				kind: "json",
+				args: JSON.stringify({ start: "${from}", end: "${to}", sample: "right:${site}" }),
+				series: "payload.groups",
+				rows: "points",
+				label: "group",
+				time: "sec",
+				value: "reading",
+				timestamp: "s",
+			},
+		},
+	],
+};
+const both = historyRecipe.panels.map((panel) => panel.id);
+export const presentation: DashboardPresentation = {
+	views: [
+		{ id: "direct", title: "Original", display: "line", unit: "count", operation: "overlay", inputs: [both[0]!] },
+		{ id: "mapped", title: "Mapped", display: "points", unit: "count", operation: "overlay", inputs: [both[1]!] },
+		{ id: "combined", title: "Both", display: "line", unit: "count", operation: "overlay", inputs: both },
+		{
+			id: "ratio",
+			title: "Relative",
+			display: "line",
+			unit: "scalar",
+			operation: "ratio",
+			inputs: both,
+			align: "label",
+		},
+	],
+};
+export function mappedReply(request: unknown) {
+	const {
+		arguments: { start, end },
+	} = decode(request);
+	// Opposite label order, one absent minute, one zero denominator. Never align by position.
+	const groups = ["south", "north"].map((group) => ({
+		group,
+		points: Array.from({ length: Math.min(60, (end - start) / 60_000) }, (_, i) => ({
+			sec: start / 1000 + i * 60,
+			reading: group === "south" ? 4 : i === 1 ? 0 : 2,
+		})).filter((_, i) => group === "south" || i !== 2),
+	}));
+	return { content: [], structuredContent: { payload: { groups }, unused: "private mapped diagnostic" } };
 }
 
 // Reuse the synthetic MCP envelope. Only the rows inside it change for a grouped query.

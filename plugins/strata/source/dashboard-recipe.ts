@@ -235,3 +235,86 @@ export function validBinding(value: unknown): value is DashboardBinding {
 		)
 	);
 }
+
+// Never extend the v1 recipe in place: it is part of old board and worker contracts.
+// Presentation consumes already reviewed queries. It cannot add calls or confer access.
+export const DashboardView = obj({
+	id: str({ min: 1, max: 93, pattern: "^[a-zA-Z0-9_.:-]+$" }),
+	title,
+	description: opt(str({ max: 400 })),
+	group: opt(title),
+	display: oneOf("line", "points", "value"),
+	unit: Unit,
+	operation: oneOf("overlay", "sum", "difference", "ratio", "percent"),
+	inputs: arr(Key, { min: 1, max: dashboardLimits.panels }),
+	align: opt(oneOf("label", "singleton")),
+});
+export type DashboardView = Static<typeof DashboardView>;
+export const DashboardSourceHint = obj({ alias: identifier, server: title, tool: Key });
+export type DashboardSourceHint = Static<typeof DashboardSourceHint>;
+const viewList = arr(DashboardView, { min: 1, max: dashboardLimits.panels });
+export const DashboardPresentation = obj({
+	views: opt(viewList),
+	sourceHints: opt(arr(DashboardSourceHint, { max: dashboardLimits.panels })),
+});
+export type DashboardPresentation = Static<typeof DashboardPresentation>;
+
+/** Also usable while editing, before a query or its filter values are complete. */
+export function validViews({
+	panels,
+	views,
+}: Pick<DashboardRecipe, "panels"> & Pick<DashboardPresentation, "views">): boolean {
+	if (views === undefined) return true;
+	if (checkValue(viewList, views) !== undefined || new Set(views.map((v) => v.id)).size !== views.length) return false;
+	const units = new Map(panels.map((p) => [p.id, p.unit]));
+	const used = new Set<string>();
+	if (units.size !== panels.length || units.size > dashboardLimits.panels) return false;
+	for (const view of views) {
+		const { operation, inputs } = view;
+		if (
+			!safeName(view.id) ||
+			!safeText(view.title) ||
+			!safeText(view.description ?? "") ||
+			!safeText(view.group ?? "")
+		)
+			return false;
+		if (new Set(inputs).size !== inputs.length) return false;
+		if (operation !== "overlay" && (operation === "sum" ? inputs.length < 2 : inputs.length !== 2)) return false;
+		const unit = units.get(inputs[0]!);
+		if (unit === undefined || inputs.some((id) => units.get(id) !== unit)) return false;
+		if (view.unit !== (operation === "ratio" ? "scalar" : operation === "percent" ? "%" : unit)) return false;
+		for (const id of inputs) used.add(id);
+	}
+	// No hidden reads. Multiple views may use the same input, but none can name another view as an input.
+	return used.size === units.size;
+}
+
+// Names are hints for a human-visible match, never an address, thing ID or credential.
+function serverName(name: string) {
+	return (
+		safeText(name) &&
+		name.trim() === name &&
+		/^[\p{L}\p{N}][\p{L}\p{N} ._()-]*$/u.test(name) &&
+		!/(?:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|[a-f0-9]{24,}|\b\d{1,3}(?:\.\d{1,3}){3}\b)/i.test(name)
+	);
+}
+export function validPresentation(recipe: DashboardRecipe, value: unknown): value is DashboardPresentation {
+	if (checkValue(DashboardPresentation, value) !== undefined) return false;
+	const { views, sourceHints = [] } = value as DashboardPresentation;
+	if (new TextEncoder().encode(JSON.stringify(value)).length > 32768 || !validViews({ panels: recipe.panels, views }))
+		return false;
+	const aliases = new Set<string>();
+	for (const { alias, server, tool } of sourceHints) {
+		const input = recipe.panels.find((p) => p.source === alias);
+		if (
+			!input ||
+			aliases.has(alias) ||
+			!serverName(server) ||
+			!dashboardToolAllowed(tool) ||
+			(input.query.kind === "datadog") !== (tool === datadogTool)
+		)
+			return false;
+		aliases.add(alias);
+	}
+	return true;
+}

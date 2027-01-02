@@ -14,17 +14,25 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { RoamContext, fromRoam, refusal, type RoamError } from "../../../shared/roam.ts";
-import type { BoardId, DashboardPlan, DashboardResult } from "../contract.ts";
+import type { BoardId, DashboardPlan, DashboardResult, DashboardRange } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { OnceAccess } from "../once.ts";
 import type { DashboardStore } from "./dashboard-store.ts";
 import { ProposalAccess, serveProposals } from "./dashboard-proposals.ts";
 import { McpSession } from "./mcp-server.ts";
-import { dashboardArgs, dashboardWindow } from "./dashboard-args.ts";
+import { dashboardArgs, dashboardRangeEnd, dashboardWindow } from "./dashboard-args.ts";
 import { serveInbox, unavailable, type Inbox, type Cycle } from "./dashboard-mailbox.ts";
-import { dashboardLimits, validBinding, type DashboardBinding } from "./dashboard-recipe.ts";
+import {
+	dashboardLimits,
+	validBinding,
+	validPresentation,
+	type DashboardPresentation,
+	type DashboardRecipe,
+	type DashboardBinding,
+} from "./dashboard-recipe.ts";
 
 const ttl = 3600000;
+const rangeTtl = 300000;
 const timeoutMs = 30000;
 type Registration = { base: number; binding: DashboardBinding };
 export class DashboardAccess extends Context.Service<
@@ -37,7 +45,7 @@ export class DashboardAccess extends Context.Service<
 		send: Effect.Effect<void, RoamError>;
 		configure: (source: ThingId) => Effect.Effect<void, RoamError>;
 		load: Effect.Effect<DashboardBinding | null, RoamError>;
-		save: (binding: DashboardBinding) => Effect.Effect<null, RoamError>;
+		save: (binding: DashboardBinding, presentation?: DashboardPresentation) => Effect.Effect<null, RoamError>;
 		remove: Effect.Effect<null, RoamError>;
 	}
 >()("regolith.strata/DashboardAccess") {}
@@ -49,6 +57,7 @@ interface Grant {
 	plan: DashboardPlan;
 	binding: DashboardBinding;
 	automatic: boolean;
+	historicalTo?: DashboardResult["window"]["to"];
 	state: "prepared" | "approved" | "paused";
 	busy: boolean;
 	remaining: number;
@@ -165,7 +174,26 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 		},
 		Effect.orElseSucceed(() => []),
 	);
-	const inspect = Effect.fnUntraced(function* ({ base, binding }: Registration) {
+	const metadata = Effect.fnUntraced(function* (recipe: DashboardRecipe, proposal?: string) {
+		const { board, person, store, session } = (yield* DashboardAccess).scope;
+		return yield* fromRoam((call) =>
+			store.presentation({ board, person, session, recipe, ...(proposal === undefined ? {} : { proposal }) }, call),
+		);
+	});
+	function compatible(
+		recipe: DashboardRecipe,
+		bindings: DashboardPlan["bindings"],
+		presentation: DashboardPresentation | null,
+	) {
+		if (!presentation) return true;
+		return (
+			validPresentation(recipe, presentation) &&
+			(presentation.sourceHints ?? []).every((h) =>
+				bindings.some((b) => b.alias === h.alias && b.tool === h.tool && b.name === h.server),
+			)
+		);
+	}
+	const inspect = Effect.fnUntraced(function* ({ base, binding }: Registration, saving = false) {
 		const { board, check } = yield* OnceAccess;
 		const { session } = yield* McpSession;
 		const { person, tab } = yield* DashboardAccess;
@@ -179,6 +207,8 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 				return yield* unavailable();
 			bindings.push({ ...item, name: entry.name, generation: entry.row.generation });
 		}
+		if (!saving && !compatible(binding.recipe, bindings, yield* metadata(binding.recipe)))
+			return yield* unavailable();
 		const { home, revision } = yield* check;
 		const now = yield* clock;
 		const selected = rows.map((r) => r.row);
@@ -227,6 +257,25 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 		}
 		return null;
 	}).pipe(Effect.mapError(unavailable));
+	// Presentations have no authority. Resolve an exact saved or addressed recipe
+	// through the same checks as its ordinary person-only read.
+	const presentation = Effect.fnUntraced(function* ({ base, recipe }: { base: number; recipe: DashboardRecipe }) {
+		const { scope } = yield* DashboardAccess;
+		const { check } = yield* OnceAccess;
+		const saved = yield* load;
+		const readOffer = proposals.readStrict.pipe(Effect.provideService(ProposalAccess, scope));
+		const offered = saved ? null : yield* readOffer;
+		if (!isDeepStrictEqual((saved ?? offered)?.recipe, recipe)) return null;
+		const sidecar = yield* metadata(recipe, offered?.id);
+		// A concurrent edit or a failing metadata lookup must not silently replace
+		// transformed views with raw panels. Only a confirmed absence means null.
+		if (saved ? !isDeepStrictEqual(saved, yield* load) : offered?.id !== (yield* readOffer)?.id)
+			return yield* unavailable();
+		const { home, revision } = yield* check;
+		if (revision !== base || (offered && (offered.base !== base || offered.home !== home)))
+			return yield* unavailable();
+		return sidecar;
+	}, Effect.mapError(unavailable));
 	function exclusive<A, R>(action: Effect.Effect<A, RoamError, R>) {
 		return Effect.gen(function* () {
 			const { board } = yield* OnceAccess;
@@ -234,14 +283,19 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 			return yield* proposals.exclusive(board, person, action);
 		}).pipe(Effect.mapError(unavailable));
 	}
-	const save = (input: Registration & { trustReadOnly: boolean }, proposal?: string) =>
+	const save = (
+		input: Registration & { trustReadOnly: boolean; presentation?: DashboardPresentation },
+		proposal?: string,
+	) =>
 		exclusive(
 			Effect.gen(function* () {
 				if (!input.trustReadOnly) return yield* unavailable();
 				const access = yield* DashboardAccess;
 				if (proposal !== undefined && (yield* access.load) !== null) return yield* unavailable();
-				const before = yield* inspect(input);
+				const before = yield* inspect(input, true);
 				const { details, now } = before;
+				const views = input.presentation ?? (yield* metadata(input.binding.recipe, proposal));
+				if (!compatible(input.binding.recipe, details.bindings, views)) return yield* unavailable();
 				if (
 					proposal !== undefined &&
 					!(yield* proposals.matches(
@@ -260,7 +314,7 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 				invalidate(before.details.board, access.person);
 				// Once a save commits, complete the recheck or clean up even if the page leaves.
 				yield* Effect.gen(function* () {
-					if (proposal === undefined) yield* access.save(input.binding);
+					if (proposal === undefined) yield* access.save(input.binding, input.presentation);
 					else
 						yield* fromRoam((call) =>
 							access.scope.store.register(
@@ -269,6 +323,7 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 									person: access.person,
 									binding: input.binding,
 									id: proposal,
+									...(input.presentation === undefined ? {} : { presentation: input.presentation }),
 									base: details.base,
 									home: details.home,
 								},
@@ -389,21 +444,32 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 				}).pipe(Effect.provideService(RoamContext, BACKGROUND_CONTEXT), Effect.uninterruptible);
 			}),
 		);
-	function expire(id: string) {
+	function expire(id: string, lifetime: number) {
 		return setTimeout(() => {
 			const grant = grants.get(id);
 			if (grant) destroy(grant);
-		}, ttl).unref();
+		}, lifetime).unref();
 	}
-	const prepare = (input: Registration) =>
+	const prepare = (input: Registration, range?: DashboardRange) =>
 		exclusive(
 			Effect.gen(function* () {
 				const access = yield* DashboardAccess;
 				const binding = yield* access.load;
 				if (!binding || !isDeepStrictEqual(binding, input.binding)) return yield* unavailable();
 				const { person, tab, box, selected, now, details } = yield* inspect({ base: input.base, binding });
-				yield* resolve(binding, now);
-				const plan: DashboardPlan = { ...details, id: randomUUID(), timeoutMs, expiresAt: epochOf(now + ttl) };
+				// Historical requests override time only. Keep binding untouched so every
+				// validation compares the original registration, including its cadence.
+				const recipe = range ? { ...binding.recipe, minutes: range.minutes, refresh: 0 as const } : binding.recipe;
+				if (range?.to != null && !dashboardRangeEnd(range.to, now)) return yield* unavailable();
+				const window = yield* resolve({ ...binding, recipe }, range?.to ?? now);
+				const lifetime = range ? rangeTtl : ttl;
+				const plan: DashboardPlan = {
+					...details,
+					recipe,
+					id: randomUUID(),
+					timeoutMs,
+					expiresAt: epochOf(now + lifetime),
+				};
 				prune(now, plan);
 				if (grants.size >= 128 || Array.from(grants.values()).filter((g) => g.person === person).length >= 8)
 					return yield* unavailable();
@@ -415,12 +481,13 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 					binding,
 					plan,
 					automatic: false,
-					state: "prepared",
+					...(range ? { historicalTo: window.to } : {}),
+					state: range ? "approved" : "prepared",
 					busy: false,
 					nextAt: now,
-					remaining: binding.recipe.refresh === 0 ? 1 : 3600 / binding.recipe.refresh,
-					deadline: performance.now() + ttl,
-					timer: expire(plan.id),
+					remaining: recipe.refresh === 0 ? 1 : 3600 / recipe.refresh,
+					deadline: performance.now() + lifetime,
+					timer: expire(plan.id, lifetime),
 				};
 				grants.set(plan.id, grant);
 				return structuredClone(plan);
@@ -503,7 +570,8 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 				Effect.tapError(() => Effect.sync(() => destroy(g))),
 			);
 			const start = yield* check;
-			const window = yield* resolve(g.binding, start);
+			if (g.historicalTo !== undefined && !dashboardRangeEnd(g.historicalTo, start)) return yield* unavailable();
+			const window = yield* resolve({ ...g.binding, recipe: g.plan.recipe }, g.historicalTo ?? start);
 			const { box, plan } = g;
 			if (
 				grants.get(plan.id) !== g ||
@@ -521,6 +589,7 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 				id: randomUUID(),
 				plan,
 				window,
+				...(g.historicalTo === undefined ? {} : { historicalTo: g.historicalTo }),
 				deadline,
 				next: -1,
 				check,
@@ -547,6 +616,12 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 			Effect.onError(() => Effect.sync(() => destroy(g))),
 		);
 	});
+	const range = Effect.fnUntraced(function* (input: DashboardRange) {
+		const { id } = yield* prepare(input, input);
+		const snapshot = yield* refresh(id);
+		// The only capability delivered is for visibility checks and revocation.
+		return { id, snapshot };
+	});
 	const pause = Effect.fnUntraced(function* (id: string) {
 		const g = yield* lookup(id);
 		if (g.busy || g.state !== "approved") destroy(g);
@@ -559,6 +634,8 @@ export function serveDashboard(host: FacetHost<PiRoamPrincipal>, clock: Effect.E
 	});
 	return {
 		sources,
+		range,
+		presentation,
 		tools,
 		save,
 		remove,

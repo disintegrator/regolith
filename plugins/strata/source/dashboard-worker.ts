@@ -23,7 +23,7 @@ import { BoardKind, DashboardPanels, type DashboardPlan, type DashboardResult } 
 import type { Interval } from "../model.ts";
 import { strataPlugin } from "../plugin.ts";
 import { dashboardSeries } from "./dashboard-adapter.ts";
-import { dashboardArgs, dashboardSlots } from "./dashboard-args.ts";
+import { dashboardArgs, dashboardClaimWindow } from "./dashboard-args.ts";
 import { catalog, type Entry, type Inventory } from "./dashboard-catalog.ts";
 import { DashboardChannel } from "./dashboard-channel.ts";
 import { dashboardLimits, validBinding } from "./dashboard-recipe.ts";
@@ -42,7 +42,12 @@ const toolError = Schema.is(Schema.Struct({ isError: Schema.Literal(true) }));
 
 // Resolve the entire graph before the first external send. Even two tools on
 // the same server must match their own exact binding. No panel depends on a reply.
-function prepare(plan: DashboardPlan, window: Interval, entries: ReadonlyMap<string, Entry>) {
+function prepare(
+	plan: DashboardPlan,
+	window: Interval,
+	historicalTo: number | null,
+	entries: ReadonlyMap<string, Entry>,
+) {
 	const { recipe, session, bindings } = plan;
 	const now = epochNow();
 	const binding = {
@@ -54,9 +59,7 @@ function prepare(plan: DashboardPlan, window: Interval, entries: ReadonlyMap<str
 		!validBinding(binding) ||
 		plan.timeoutMs !== timeoutMs ||
 		plan.expiresAt <= now ||
-		dashboardSlots(window) !== recipe.minutes ||
-		window.to > now ||
-		now - window.to >= 180000
+		!dashboardClaimWindow(recipe, window, historicalTo, now)
 	)
 		throw unavailable().cause;
 	return recipe.panels.map((panel) => {
@@ -90,9 +93,11 @@ const read = Effect.fnUntraced(function* (
 ) {
 	const { runtime, channel } = bridge;
 	if (ctx.principal?.kind !== "worker" || ctx.principal.session !== runtime.session) return yield* unavailable();
-	const { plan, window } = yield* fromRoam((call) => channel.claim({ id }, call));
+	// A server without the range-aware claim must not be asked to reinterpret a nonce.
+	if (!channel.claimCycle) return yield* unavailable();
+	const { plan, window, historicalTo } = yield* fromRoam((call) => channel.claimCycle({ id }, call));
 	if (plan.session !== runtime.session || plan.id === id) return yield* unavailable();
-	const calls = yield* Effect.try({ try: () => prepare(plan, window, entries), catch: unavailable });
+	const calls = yield* Effect.try({ try: () => prepare(plan, window, historicalTo, entries), catch: unavailable });
 	const sources = [...new Set(calls.map((c) => c.entry))];
 	const board = yield* fromRoam(() => getThingWith(BoardKind, plan.board, "edit", ctx));
 	const live = () =>

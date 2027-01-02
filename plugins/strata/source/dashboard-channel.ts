@@ -2,6 +2,8 @@
 import {
 	arr,
 	bool,
+	EpochMs,
+	evolve,
 	int,
 	method,
 	nullable,
@@ -18,7 +20,7 @@ import { dashboardLimits } from "./dashboard-recipe.ts";
 
 const Report = obj({ id: Key, generation: Key, tools: arr(DashboardTool, { max: 128 }) });
 export type DashboardReport = Static<typeof Report>;
-export const DashboardChannel = strataPlugin.remote("dashboard-channel", {
+export const DashboardChannelV1 = strataPlugin.remote("dashboard-channel", {
 	version: 1,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
@@ -32,3 +34,8 @@ export const DashboardChannel = strataPlugin.remote("dashboard-channel", {
 		fail: method(obj({ id: Key, reason: oneOf("tool", "reply", "empty") })),
 	},
 });
+
+// Old workers understand only rolling reads. Do not change their claim response in place.
+export const DashboardChannel = evolve(DashboardChannelV1, (e) =>
+	e.addMethod("claimCycle", Receipt, obj({ plan: DashboardPlan, window: Interval, historicalTo: nullable(EpochMs) })),
+);

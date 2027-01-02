@@ -15,7 +15,8 @@ import {
 import { fauxAssistantMessage, fauxText, fauxToolCall, withChordHost } from "@earendil-works/pi-roam/v1/worker";
 import { pluginRepository } from "../../../shared/testing.ts";
 import { BoardKind } from "../contract.ts";
-import { proposeDashboardTool } from "../worker-dashboard.ts";
+import { importDashboard } from "../source/dashboard-import.ts";
+import { dashboardTool, proposeDashboardTool } from "../worker-dashboard.ts";
 
 it("submits a portable recipe privately through the worker with no replay or recipient oracle", async (t) => {
 	assert.equal(proposeDashboardTool.replay, "unsafe");
@@ -94,5 +95,27 @@ it("submits a portable recipe privately through the worker with no replay or rec
 		);
 		assert.deepEqual(gone.structuredOutput, rejected);
 		assert.deepEqual(gone.output, [{ type: "text", text: JSON.stringify(rejected) }]);
+
+		const example = await dashboardTool.execute({ example: "multi-source" }, undefined as never, context);
+		assert.ok(example.structuredOutput?.valid);
+		const { recipe, presentation } = importDashboard(example.structuredOutput.json);
+		assert.ok(presentation);
+		const propose = (spec: typeof presentation) =>
+			proposeDashboardTool.execute(
+				{ board, person: ann.person, base: 1, recipe, presentation: spec },
+				undefined as never,
+				withChordHost(worker.host, context),
+			);
+		assert.deepEqual((await propose(presentation)).structuredOutput, { submitted: true });
+		const replacement = await ref.dashboardProposal!({}, ctx);
+		assert.deepEqual(replacement?.recipe, recipe);
+		assert.deepEqual(await ref.dashboardPresentation!({ base: 1, recipe }, ctx), presentation);
+		const bad = await propose({
+			sourceHints: [{ alias: "sender", server: "https://discard.invalid", tool: "get_datadog_metric" }],
+		});
+		assert.deepEqual(bad.structuredOutput, rejected);
+		assert.deepEqual(bad.output, [{ type: "text", text: JSON.stringify(rejected) }]);
+		assert.equal((await ref.dashboardProposal!({}, ctx))?.id, replacement?.id);
+		assert.equal(await ref.loadDashboard!({}, ctx), null);
 	}, context);
 });
